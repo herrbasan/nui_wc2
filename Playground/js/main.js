@@ -338,6 +338,7 @@ const navigationData = [
 			{ label: 'App Window', href: '#page=addons/app-window' },
 			{ label: 'Code Editor', href: '#page=addons/code-editor' },
 			{ label: 'Context Menu', href: '#page=addons/context-menu' },
+			{ label: 'Context Toolbar', href: '#page=addons/context-toolbar' },
 			{ label: 'File List', href: '#page=addons/file-list' },
 			{ label: 'File Tree', href: '#page=addons/file-tree' },
 			{ label: 'Graph', href: '#page=addons/graph' },

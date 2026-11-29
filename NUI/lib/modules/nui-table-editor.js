@@ -1,4 +1,6 @@
 import { nui } from '../../nui.js';
+import { tableToMarkdown } from '../../markdown.js';
+import { makeContextButton, makeContextSegment, makeContextSeparator } from './nui-context-toolbar.js';
 
 /**
  * nui-table-editor — progressive enhancement for a native <table>. The table IS
@@ -110,33 +112,8 @@ function cloneRow(template, cells) {
 
 // ── GFM pipe-table serialization ──────────────────────────────────────────────
 
-const ALIGN_DELIM = { left: ':---', center: ':---:', right: '---:', none: '---' };
-
-function escapeCell(text) {
-	return text.replace(/\|/g, '\\|');
-}
-
-/**
- * Serialize to a GitHub Flavored Markdown pipe table.
- *
- * GFM has exactly one header row; a table without <thead> is emitted with an empty
- * header so the output stays valid and round-trips. Alignment is per column and
- * lives in the delimiter row.
- */
 function exportMarkdown(table) {
-	const cols = colCount(table);
-	if (cols === 0) return '';
-	const head = hasHeader(table) ? Array.from(table.tHead.rows[0].cells) : [];
-	const pad = (arr) => Array.from({ length: cols }, (_, i) => (arr[i] ? cellText(arr[i]) : ''));
-	const headCells = pad(head);
-	const lines = [
-		`| ${headCells.map(escapeCell).join(' | ')} |`,
-		`| ${headCells.map((_, c) => ALIGN_DELIM[cellAt(table, -1, c)?.getAttribute('data-align') || 'left'] || ALIGN_DELIM.left).join(' | ')} |`
-	];
-	for (const tr of bodyRows(table)) {
-		lines.push(`| ${pad(tr.cells).map(escapeCell).join(' | ')} |`);
-	}
-	return lines.join('\n');
+	return tableToMarkdown(table);
 }
 
 // ── The editor ────────────────────────────────────────────────────────────────
@@ -159,7 +136,9 @@ function setupTableEditor(table, options = {}) {
 	// NOT aria-hidden: this carries the real toolbar and the edge buttons, which
 	// must stay keyboard-reachable. The zone hides itself via opacity/visibility.
 	const overlay = el('div', 'nte-overlay');
-	const zone = el('div', 'nte-zone', { role: 'toolbar', 'aria-label': 'Table controls' });
+	const zone = document.createElement('nui-context-toolbar');
+	zone.className = 'nte-zone';
+	zone.setAttribute('aria-label', 'Table controls');
 	overlay.appendChild(zone);
 	const colGrips = el('div', 'nte-col-grips');
 	const rowGrips = el('div', 'nte-row-grips');
@@ -181,6 +160,7 @@ function setupTableEditor(table, options = {}) {
 
 	let range = null;
 	let activeCell = null;
+	let controlsAllowed = true;
 	// The anchor/extent of a pointer drag across cells, and whether the drag has
 	// actually crossed a cell boundary yet.
 	let gesture = null;
@@ -241,6 +221,21 @@ function setupTableEditor(table, options = {}) {
 		};
 	}
 
+	function emitSelection() {
+		const multi = range && (range.minRow !== range.maxRow || range.minCol !== range.maxCol);
+		const wholeTable = Boolean(multi && range.minRow === (hasHeader(table) ? -1 : 0) &&
+			range.maxRow === bodyRows(table).length - 1 && range.minCol === 0 && range.maxCol === colCount(table) - 1);
+		table.dispatchEvent(new CustomEvent('nui-selection-change', {
+			bubbles: true,
+			composed: true,
+			detail: {
+				range: range ? { ...range } : null,
+				wholeTable,
+				duringGesture: Boolean(gesture?.active)
+			}
+		}));
+	}
+
 	function applyRange(r) {
 		range = r;
 		table.querySelectorAll('[data-selected]').forEach(c => c.removeAttribute('data-selected'));
@@ -261,6 +256,7 @@ function setupTableEditor(table, options = {}) {
 			// rebuild them or they stay on screen over an unselected table.
 			buildGrips();
 			updateZone();
+			emitSelection();
 			return;
 		}
 
@@ -284,6 +280,7 @@ function setupTableEditor(table, options = {}) {
 		activeCell = cellAt(table, r.minRow, r.minCol) || null;
 		if (!multi) activeCell?.setAttribute('data-active', '');
 		updateZone();
+		emitSelection();
 	}
 
 	function clearSelection() {
@@ -434,7 +431,7 @@ function setupTableEditor(table, options = {}) {
 		const refocus = zone.contains(focused) ? zoneKeyOf(focused) : null;
 		zone.textContent = '';
 		if (!range) {
-			zone.classList.remove('is-active');
+			zone.open = false;
 			return;
 		}
 
@@ -442,70 +439,62 @@ function setupTableEditor(table, options = {}) {
 		// control reads the first and applies to all of them.
 		const align = cellAt(table, range.minRow, range.minCol)?.getAttribute('data-align') || 'left';
 
-		const seg = el('div', 'nte-seg', { role: 'group', 'aria-label': 'Column alignment' });
-		for (const [value, iconName, text] of [
-			['left', 'format_align_left', 'Align left'],
-			['center', 'format_align_center', 'Align centre'],
-			['right', 'format_align_right', 'Align right']
-		]) {
-			const btn = el('button', 'nte-seg-btn', {
-				type: 'button',
-				'aria-label': text,
-				title: text,
-				'aria-pressed': String(align === value),
-				'data-align-value': value
-			});
-			btn.appendChild(icon(iconName));
-			seg.appendChild(btn);
-		}
-		zone.appendChild(seg);
+		zone.appendChild(makeContextSegment(document, {
+			label: 'Column alignment',
+			items: [
+				['left', 'format_align_left', 'Align left'],
+				['center', 'format_align_center', 'Align centre'],
+				['right', 'format_align_right', 'Align right']
+			].map(([value, iconName, text]) => ({
+				icon: iconName,
+				label: text,
+				pressed: align === value,
+				className: 'nte-seg-btn',
+				attrs: { 'data-align-value': value }
+			}))
+		}));
 
-		zone.appendChild(el('span', 'nte-zone-sep'));
+		zone.appendChild(makeContextSeparator(document));
 
-		const headerBtn = el('button', 'nte-zone-btn', {
-			type: 'button',
-			'aria-pressed': String(hasHeader(table)),
-			title: 'Toggle header row',
-			'aria-label': 'Toggle header row',
-			'data-action-header': ''
-		});
-		headerBtn.appendChild(icon('view_column'));
-		headerBtn.appendChild(el('span', 'nte-zone-label', { textContent: 'Header row' }));
-		zone.appendChild(headerBtn);
+		zone.appendChild(makeContextButton(document, {
+			icon: 'view_column', text: 'Header row', label: 'Toggle header row',
+			pressed: hasHeader(table), className: 'nte-zone-btn',
+			attrs: { 'data-action-header': '' }
+		}));
 
 		// Insert relative to the SELECTION, which is the whole reason these controls
 		// live here and not on the table's edges: an edge affordance can only mean
 		// "at the end". Plain inserts AFTER the band, Ctrl+click BEFORE it.
-		zone.appendChild(el('span', 'nte-zone-sep'));
+		zone.appendChild(makeContextSeparator(document));
 		for (const [axis, text, iconName] of [
 			['row', 'Row', ICON_ADD],
 			['col', 'Column', ICON_ADD]
 		]) {
-			const btn = el('button', 'nte-zone-btn nte-zone-add', {
-				type: 'button',
-				'data-action-add': axis,
-				'aria-label': `Insert a ${text.toLowerCase()} after the selection — hold Ctrl to insert before`,
-				title: `Insert ${text.toLowerCase()} after selection · Ctrl-click to insert before`
-			});
-			btn.appendChild(icon(iconName));
-			btn.appendChild(el('span', 'nte-zone-label', { textContent: text }));
-			zone.appendChild(btn);
+			zone.appendChild(makeContextButton(document, {
+				icon: iconName, text,
+				label: `Insert ${text.toLowerCase()} after selection · Ctrl-click to insert before`,
+				className: 'nte-zone-btn nte-zone-add',
+				attrs: {
+					'data-action-add': axis,
+					'aria-label': `Insert a ${text.toLowerCase()} after the selection — hold Ctrl to insert before`
+				}
+			}));
 		}
 
 		// Paste appears only once a band has been copied: a control that is always
 		// present but usually inert has to be read before it can be used.
 		if (copied) {
-			zone.appendChild(el('span', 'nte-zone-sep'));
+			zone.appendChild(makeContextSeparator(document));
 			const label = copied.kind === 'row' ? 'row' : 'column';
 			const plural = copied.cells.length > 1 ? `${copied.cells.length} ${label}s` : label;
-			const pasteBtn = el('button', 'nte-zone-btn nte-zone-add', {
-				type: 'button',
-				'data-action-paste': copied.kind,
+			const pasteBtn = makeContextButton(document, {
+				icon: ICON_COPY, text: 'Paste', className: 'nte-zone-btn nte-zone-add',
+				attrs: {
+					'data-action-paste': copied.kind,
 				'aria-label': `Paste a copy of the copied ${label} after the selection — hold Ctrl to paste before`,
 				title: `Paste copied ${plural} after selection · Ctrl-click to paste before`
+				}
 			});
-			pasteBtn.appendChild(icon(ICON_COPY));
-			pasteBtn.appendChild(el('span', 'nte-zone-label', { textContent: 'Paste' }));
 			zone.appendChild(pasteBtn);
 		}
 
@@ -513,7 +502,7 @@ function setupTableEditor(table, options = {}) {
 		// surface must not reflow in response to the state it reports on, or
 		// reaching for a button becomes a moving target.
 
-		zone.classList.add('is-active');
+		zone.open = controlsAllowed;
 
 		// Put focus back on the control that had it, so pressing one zone button
 		// does not silently move the user out of the toolbar.
@@ -532,7 +521,7 @@ function setupTableEditor(table, options = {}) {
 	function hideZone() {
 		// A live selection keeps its panel: the controls apply to what is selected.
 		if (range) return;
-		zone.classList.remove('is-active');
+		zone.open = false;
 	}
 
 	// ── Structure operations ───────────────────────────────────────────────────
@@ -893,9 +882,21 @@ function setupTableEditor(table, options = {}) {
 		sel.addRange(range);
 	}
 
+	function caretCell(event) {
+		const direct = event.target.closest?.('th,td');
+		if (direct && table.contains(direct)) return direct;
+		// A nested contenteditable host can retain DOM focus while the caret is in
+		// its cell. Keyboard and clipboard events then target the host, not the cell.
+		const node = window.getSelection()?.anchorNode;
+		const element = node?.nodeType === 1 ? node : node?.parentElement;
+		const cell = element?.closest('th,td');
+		return cell && table.contains(cell) ? cell : null;
+	}
+
 	function onKeyDown(e) {
-		const cell = e.target.closest('th,td');
-		if (!cell || !table.contains(cell)) return;
+		if (e.defaultPrevented) return;
+		const cell = caretCell(e);
+		if (!cell) return;
 
 		if (e.key === 'Tab') {
 			e.preventDefault();
@@ -945,8 +946,9 @@ function setupTableEditor(table, options = {}) {
 	}
 
 	function onPaste(e) {
-		const cell = e.target.closest('th,td');
-		if (!cell || !table.contains(cell)) return;
+		if (e.defaultPrevented) return;
+		const cell = caretCell(e);
+		if (!cell) return;
 		const text = e.clipboardData?.getData('text/plain');
 		// Only a genuine spreadsheet/TSV payload is handled. A single-line
 		// paste stays a normal paste so inline formatting and URLs survive.
@@ -1273,6 +1275,7 @@ function setupTableEditor(table, options = {}) {
 		// read as "clicked outside a cell" and clear the range just drawn.
 		suppressNextClick = true;
 		position();
+		emitSelection();
 	}
 
 	// The drag ends from the DOCUMENT, in the capture phase. It must not be bound to
@@ -1292,8 +1295,11 @@ function setupTableEditor(table, options = {}) {
 	if (editable) {
 		table.querySelectorAll('th,td').forEach(cell => cell.setAttribute('contenteditable', 'true'));
 	}
-	on(table, 'keydown', onKeyDown);
-	on(table, 'paste', onPaste);
+	const keyPasteTarget = hostOwned ? host : table;
+	on(keyPasteTarget, 'keydown', onKeyDown, hostOwned);
+	// Capture inside an outer editing host: the host owns the DOM focus and is the
+	// event target, so table-bubble listeners would never see the caret's cell.
+	on(keyPasteTarget, 'paste', onPaste, hostOwned);
 	// Escape is also honoured from the chrome. Pressing a zone button leaves focus
 	// on that button, which is outside the table, so the table's keydown never sees
 	// the key -- and with the selection now surviving those clicks, Escape from the
@@ -1473,6 +1479,11 @@ function setupTableEditor(table, options = {}) {
 		refresh,
 		position,
 		exportMarkdown: () => exportMarkdown(table),
+		clearSelection() { clearSelection(); hideZone(); },
+		setControlsVisible(visible) {
+			controlsAllowed = Boolean(visible);
+			zone.open = controlsAllowed && Boolean(range);
+		},
 		get isHeader() { return hasHeader(table); },
 		destroy() {
 			if (destroyed) return;

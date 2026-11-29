@@ -1786,6 +1786,32 @@ nui.registerPage('addons/code-editor', {
 	}
 });
 
+nui.registerPage('addons/context-toolbar', {
+	html: 'addons/context-toolbar.html',
+	async init(element) {
+		if (!document.querySelector('link[data-context-toolbar-css]')) {
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = '../NUI/css/modules/nui-context-toolbar.css';
+			link.dataset.contextToolbarCss = '';
+			document.head.appendChild(link);
+		}
+		if (!customElements.get('nui-context-toolbar')) await import('../../NUI/lib/modules/nui-context-toolbar.js');
+		await customElements.whenDefined('nui-context-toolbar');
+		const toolbar = element.querySelector('#ct-demo');
+		const toggle = element.querySelector('#ct-toggle');
+		toggle.querySelector('button').addEventListener('click', () => {
+			toolbar.open = !toolbar.open;
+			toggle.querySelector('button').textContent = toolbar.open ? 'Hide controls' : 'Show controls';
+		});
+		toolbar.addEventListener('click', event => {
+			const button = event.target.closest('button[data-toggle]');
+			if (!button || button.disabled) return;
+			button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+		});
+	}
+});
+
 nui.registerPage('addons/context-menu', {
 	html: 'addons/context-menu.html',
 	init(element, params, nui) {
@@ -3769,6 +3795,13 @@ nui.registerPage('experiments/format-roundtrip', {
 nui.registerPage('experiments/table-editor', {
 	html: 'experiments/table-editor.html',
 	async init(element, params, nui) {
+		if (!document.querySelector('link[data-context-toolbar-css]')) {
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = '../NUI/css/modules/nui-context-toolbar.css';
+			link.dataset.contextToolbarCss = '';
+			document.head.appendChild(link);
+		}
 		// The dev auto-loader resolves NUI/lib/modules/{tag}.js for addon elements in
 		// the DOM, but the stylesheet is a separate concern and is linked explicitly.
 		if (!document.querySelector('link[data-table-editor-css]')) {
@@ -3816,6 +3849,13 @@ nui.registerPage('experiments/table-editor', {
 nui.registerPage('experiments/doc-editor', {
 	html: 'experiments/doc-editor.html',
 	async init(element, params, nui) {
+		if (!document.querySelector('link[data-context-toolbar-css]')) {
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = '../NUI/css/modules/nui-context-toolbar.css';
+			link.dataset.contextToolbarCss = '';
+			document.head.appendChild(link);
+		}
 		// The dev auto-loader resolves NUI/lib/modules/{tag}.js for addon elements in
 		// the DOM, but the stylesheet is a separate concern and is linked explicitly.
 		if (!document.querySelector('link[data-doc-editor-css]')) {
@@ -3827,6 +3867,13 @@ nui.registerPage('experiments/doc-editor', {
 		}
 		if (!customElements.get('nui-doc-editor')) {
 			await import('../../NUI/lib/modules/nui-doc-editor.js');
+		}
+		if (!document.querySelector('link[data-table-editor-css]')) {
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = '../NUI/css/modules/nui-table-editor.css';
+			link.dataset.tableEditorCss = '';
+			document.head.appendChild(link);
 		}
 		await customElements.whenDefined('nui-doc-editor');
 
@@ -3854,6 +3901,12 @@ nui.registerPage('experiments/doc-editor', {
 			'',
 			'> A blockquote keeps its own voice,',
 			'> even across lines.',
+			'',
+			'| Feature | State | Count |',
+			'| :--- | :---: | ---: |',
+			'| Embedded tables | **live** | 3 |',
+			'| Escaped pipe | left \\| right | 2 |',
+			'| Inline code | `a_b` | 1 |',
 			''
 		].join('\n');
 

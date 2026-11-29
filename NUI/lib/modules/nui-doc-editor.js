@@ -7,6 +7,8 @@
 // the history.
 
 import { markdownToHtml } from '../../markdown.js';
+import { setupTableEditor } from './nui-table-editor.js';
+import { makeContextButton, makeContextSeparator } from './nui-context-toolbar.js';
 import {
 	saveSelection,
 	restoreSelection,
@@ -66,7 +68,7 @@ function setupDocEditor(host) {
 	surface.setAttribute('aria-label', 'Document editor');
 	// Tab is claimed by list indenting, so the way out has to be stated where a
 	// screen reader will find it (WCAG 2.1.2, no keyboard trap).
-	surface.setAttribute('aria-description', 'Inside lists, Tab indents and Shift+Tab outdents. Press Escape then Tab to leave the editor.');
+	surface.setAttribute('aria-description', 'Inside lists, Tab indents and Shift+Tab outdents. In tables, Tab walks cells. Press Escape then Tab to leave the editor.');
 
 	const chrome = doc.createElement('div');
 	chrome.className = 'nde-chrome';
@@ -75,7 +77,7 @@ function setupDocEditor(host) {
 	// that true even if the chrome is ever nested inside the editable surface.
 	chrome.setAttribute('data-nde-chrome', '');
 
-	const toolbar = doc.createElement('div');
+	const toolbar = doc.createElement('nui-context-toolbar');
 	toolbar.className = 'nde-toolbar';
 	toolbar.setAttribute('role', 'toolbar');
 	toolbar.setAttribute('aria-label', 'Text formatting');
@@ -110,7 +112,7 @@ function setupDocEditor(host) {
 	linkBar.appendChild(cancelButton);
 
 	const modeSep = makeSeparator(doc);
-	modeSep.className = 'nde-sep nde-mode-sep';
+	modeSep.classList.add('nde-mode-sep');
 
 	const contextRow = doc.createElement('div');
 	contextRow.className = 'nde-context-row';
@@ -156,7 +158,9 @@ function setupDocEditor(host) {
 	chrome.appendChild(blockDel);
 	chrome.appendChild(dropLine);
 
-	// A re-setup must never leave two surfaces behind.
+	// A re-setup must never leave two surfaces behind. Destroy the old table
+	// instances first: their document/window listeners are not children to remove.
+	for (const table of host.querySelectorAll('table')) table._nuiTableEditor?.destroy();
 	for (const stale of host.querySelectorAll('.nde-surface, .nde-chrome')) stale.remove();
 	host.appendChild(surface);
 	host.appendChild(chrome);
@@ -181,15 +185,17 @@ function setupDocEditor(host) {
 	// bar was opened for, so a caret move to another block closes it.
 	let blockBarOpen = false;
 	let blockBarBlockEl = null;
-	// The <hr> the user is acting on. A divider holds no caret, so the browser
-	// selection cannot express "this block is selected" — this can.
+	// The object block the user is acting on. Dividers and whole tables have no
+	// caret-based selection state, so the surface carries it explicitly.
 	let selectedVoid = null;
+	let selectedCellRange = null;
 
 	let history = [];
 	let historyIndex = -1;
 	let inputTimer = null;
 	let pendingInput = false;
 	let tabEscapeArmed = false;
+	const tableEditors = new Set();
 
 	// ── trailing landing paragraph ─────────────────────────────────────────
 
@@ -226,15 +232,74 @@ function setupDocEditor(host) {
 		const last = surface.lastElementChild;
 		if (last && last.tagName === 'P' && isEmptyParagraph(last)) {
 			last.setAttribute('data-nde-trailing', '');
-			return;
+		} else {
+			surface.appendChild(makeTrailingParagraph());
 		}
-		surface.appendChild(makeTrailingParagraph());
+		syncTableEditors();
+	}
+
+	function syncTableEditors() {
+		for (const api of [...tableEditors]) {
+			if (surface.contains(api.table)) continue;
+			api.destroy();
+			tableEditors.delete(api);
+		}
+		for (const table of surface.querySelectorAll('table')) {
+			for (const cell of table.querySelectorAll('th,td')) {
+				// Nested editability makes a cell a real focus target for the table
+				// component's keyboard walk; the document surface still owns input.
+				if (cell.getAttribute('contenteditable') !== 'true') cell.setAttribute('contenteditable', 'true');
+				if (!cell.firstChild) cell.appendChild(doc.createElement('br'));
+			}
+			const api = setupTableEditor(table, { editable: false, chromeHost: chrome });
+			api.overlay.setAttribute('contenteditable', 'false');
+			api.overlay.setAttribute('data-nde-chrome', '');
+			tableEditors.add(api);
+		}
+	}
+
+	function destroyTableEditors() {
+		for (const api of tableEditors) api.destroy();
+		tableEditors.clear();
+	}
+
+	function snapshotHtml() {
+		const clone = surface.cloneNode(true);
+		for (const table of clone.querySelectorAll('table')) {
+			table.removeAttribute('data-nui-table-editor');
+			table.removeAttribute('data-nte-multi');
+			table.style.removeProperty('user-select');
+			if (!table.getAttribute('style')) table.removeAttribute('style');
+			for (const cell of table.querySelectorAll('th,td')) {
+				cell.removeAttribute('contenteditable');
+				cell.removeAttribute('data-selected');
+				cell.removeAttribute('data-active');
+				if (!cell.firstChild) cell.appendChild(doc.createElement('br'));
+			}
+		}
+		for (const selected of clone.querySelectorAll('[data-nde-selected]')) selected.removeAttribute('data-nde-selected');
+		return clone.innerHTML;
+	}
+
+	function isObjectBlock(el) {
+		return Boolean(el && (el.tagName === 'HR' || el.tagName === 'TABLE'));
+	}
+
+	function syncTableControls(extent) {
+		const inlineOrObject = extent && extent.topBlock && extent.topBlock.tagName === 'TABLE' &&
+			(extent.kind === 'inline-partial' || extent.kind === 'whole-block');
+		const hidden = new Set();
+		if (inlineOrObject) hidden.add(extent.topBlock);
+		if (extent && extent.hasTable) {
+			for (const block of extent.topBlocks) if (block.tagName === 'TABLE') hidden.add(block);
+		}
+		for (const api of tableEditors) api.setControlsVisible(!hidden.has(api.table));
 	}
 
 	// ── toolbar state ──────────────────────────────────────────────────────
 
 	function hideToolbar() {
-		toolbar.classList.remove('is-open');
+		toolbar.open = false;
 	}
 
 	function syncToolbarState(state) {
@@ -358,23 +423,15 @@ function setupDocEditor(host) {
 	// ── parent-block controls ──────────────────────────────────────────────
 
 	function contextButton(cmd, label, opts = {}) {
-		const button = doc.createElement('button');
-		button.type = 'button';
-		button.className = opts.icon ? 'nde-btn' : 'nde-btn nde-btn-text';
-		button.setAttribute('data-block-cmd', cmd);
 		const title = opts.title || label;
-		button.setAttribute('title', title);
-		button.setAttribute('aria-label', title);
-		if (opts.pressed) button.setAttribute('aria-pressed', 'true');
-		if (opts.disabled) button.disabled = true;
-		if (opts.icon) {
-			const glyph = doc.createElement('nui-icon');
-			glyph.setAttribute('name', opts.icon);
-			button.appendChild(glyph);
-		} else {
-			button.textContent = label;
-		}
-		return button;
+		return makeContextButton(doc, {
+			icon: opts.icon || null,
+			text: opts.icon ? null : label,
+			label: title,
+			pressed: opts.pressed ? true : null,
+			disabled: Boolean(opts.disabled),
+			attrs: { 'data-block-cmd': cmd }
+		});
 	}
 
 	// Rebuilding the row on every scroll frame would tear buttons out from under a
@@ -484,7 +541,7 @@ function setupDocEditor(host) {
 		blockDel.classList.add('is-visible');
 	}
 
-	// ── void-block selection (<hr>) ────────────────────────────────────────
+	// ── object-block selection (<hr> and whole <table>) ─────────────────────
 
 	function clearVoidSelection() {
 		if (!selectedVoid) return;
@@ -492,13 +549,15 @@ function setupDocEditor(host) {
 		selectedVoid = null;
 	}
 
-	function selectVoidBlock(hr) {
-		if (!hr || !hr.isConnected) return;
-		if (selectedVoid && selectedVoid !== hr) selectedVoid.removeAttribute('data-nde-selected');
-		selectedVoid = hr;
-		hr.setAttribute('data-nde-selected', 'true');
-		// No caret can live in a divider: the text selection is dropped, but the
-		// surface keeps focus so its keydown listener still sees Backspace/arrows.
+	function selectVoidBlock(block) {
+		if (!block || !block.isConnected) return;
+		selectedCellRange = null;
+		if (selectedVoid && selectedVoid !== block) selectedVoid.removeAttribute('data-nde-selected');
+		selectedVoid = block;
+		block.setAttribute('data-nde-selected', 'true');
+		if (block.tagName === 'TABLE') block._nuiTableEditor?.clearSelection();
+		// Object selection lives outside the browser's text selection, while the
+		// focused surface continues to receive Backspace, arrows and Escape.
 		const sel = window.getSelection();
 		if (sel) sel.removeAllRanges();
 		surface.focus();
@@ -526,21 +585,12 @@ function setupDocEditor(host) {
 		return length;
 	}
 
-	function editableBlockNear(hr, direction) {
-		let before = null;
-		for (const block of getEditableBlocks(surface)) {
-			const rel = block.compareDocumentPosition(hr);
-			if (direction < 0) {
-				if (rel & Node.DOCUMENT_POSITION_FOLLOWING) before = block;
-			} else if (rel & Node.DOCUMENT_POSITION_PRECEDING) {
-				return block;
-			}
-		}
-		return direction < 0 ? before : null;
-	}
-
 	function moveCaretOutOfVoid(direction) {
-		const target = editableBlockNear(selectedVoid, direction);
+		const blocks = [...surface.children];
+		const index = blocks.indexOf(selectedVoid);
+		const neighbour = index === -1 ? null : blocks[index + direction];
+		const editable = neighbour ? getEditableBlocks(neighbour) : [];
+		const target = direction < 0 ? editable[editable.length - 1] : editable[0];
 		clearVoidSelection();
 		if (target) placeCaret(target, direction < 0 ? blockTextLength(target) : 0);
 		else surface.focus();
@@ -548,12 +598,12 @@ function setupDocEditor(host) {
 	}
 
 	function deleteSelectedVoid() {
-		const hr = selectedVoid;
-		if (!hr || !hr.isConnected) return;
+		const block = selectedVoid;
+		if (!block || !block.isConnected) return;
 		flushInput();
 		const saved = saveSelection(surface);
 		if (saved && history[historyIndex]) history[historyIndex].saved = saved;
-		const removed = deleteBlock(surface, hr);
+		const removed = deleteBlock(surface, block);
 		clearVoidSelection();
 		if (!removed.changed) { syncChrome(); return; }
 		ensureTrailingSpace();
@@ -828,7 +878,7 @@ function setupDocEditor(host) {
 				ensureTrailingSpace();
 				// Re-selecting the moved block keeps the band handles on what the
 				// user just dragged, instead of dropping the chrome behind.
-				if (state.block.tagName === 'HR') selectVoidBlock(state.block);
+				if (isObjectBlock(state.block)) selectVoidBlock(state.block);
 				else selectWholeBlock(state.block);
 				pushHistory();
 				emitChange('input');
@@ -862,7 +912,10 @@ function setupDocEditor(host) {
 			return;
 		}
 
-		if (doc.activeElement !== surface) {
+		const activeElement = doc.activeElement;
+		if (activeElement !== surface && !surface.contains(activeElement)) {
+			syncTableControls(null);
+			selectedCellRange = null;
 			clearVoidSelection();
 			blockBarOpen = false;
 			hideToolbar();
@@ -873,26 +926,40 @@ function setupDocEditor(host) {
 		}
 
 		if (selectedVoid) {
-			// A divider has no text extent: its own band handles are the whole
-			// chrome. The extent below is what the grip and the × act on.
+			syncTableControls({ kind: 'whole-block', topBlock: selectedVoid });
+			// Object selection has no inline extent: its own band handles are the
+			// whole chrome. The extent below is what the grip and the × act on.
 			blockBarOpen = false;
 			hideToolbar();
 			hideGutter();
 			const extent = {
-				kind: 'void-block',
+				kind: 'object-block',
 				blockEl: selectedVoid,
 				topBlock: selectedVoid,
 				bandTarget: selectedVoid,
-				blockKind: 'hr'
+				blockKind: selectedVoid.tagName.toLowerCase()
 			};
 			currentExtent = extent;
 			showBandHandles(extent);
 			return;
 		}
 
+		if (selectedCellRange && !selectedCellRange.isConnected) selectedCellRange = null;
+		if (selectedCellRange) {
+			// A table range owns the intent even if Chromium creates a caret during
+			// pointer-up/click. Never let that caret reopen inline document chrome.
+			currentExtent = { kind: 'none' };
+			hideToolbar();
+			hideGutter();
+			hideBandHandles();
+			syncTableControls(null);
+			return;
+		}
+
 		const saved = saveSelection(surface);
 		const extent = detectSelectionExtent(surface, saved);
 		currentExtent = extent;
+		syncTableControls(extent);
 
 		if (extent.kind === 'none') {
 			blockBarOpen = false;
@@ -912,13 +979,19 @@ function setupDocEditor(host) {
 
 		if (extent.kind === 'block-caret') {
 			hideBandHandles();
+			if (extent.topBlock && extent.topBlock.tagName === 'TABLE') {
+				blockBarOpen = false;
+				hideToolbar();
+				hideGutter();
+				return;
+			}
 			if (blockBarOpen && blockBarBlockEl !== extent.blockEl) blockBarOpen = false;
 			showGutter(extent.blockEl, 'block');
 			if (blockBarOpen) {
 				renderContextRow(extent);
 				toolbar.dataset.mode = 'block';
 				positionToolbarAboveBlock(extent.topBlock);
-				toolbar.classList.add('is-open');
+				toolbar.open = true;
 			} else {
 				hideToolbar();
 			}
@@ -930,6 +1003,11 @@ function setupDocEditor(host) {
 		hideBandHandles();
 
 		if (extent.kind === 'whole-block') {
+			if (extent.blockKind === 'table') {
+				hideToolbar();
+				showBandHandles(extent);
+				return;
+			}
 			if (extent.blockKind === 'pre') {
 				// Inline marks cannot exist in a code block, so this is the
 				// context row alone — never the format row.
@@ -942,7 +1020,7 @@ function setupDocEditor(host) {
 				toolbar.dataset.mode = 'whole-block';
 			}
 			positionToolbar(null, saved);
-			toolbar.classList.add('is-open');
+			toolbar.open = true;
 			showBandHandles(extent);
 			return;
 		}
@@ -950,10 +1028,10 @@ function setupDocEditor(host) {
 		if (extent.kind === 'multi-block') {
 			lastSelection = saved;
 			syncToolbarState(querySelectionState(surface, saved));
-			renderContextRow(extent);
-			toolbar.dataset.mode = 'whole-block';
+			if (!extent.hasTable) renderContextRow(extent);
+			toolbar.dataset.mode = extent.hasTable ? 'inline' : 'whole-block';
 			positionToolbar(null, saved);
-			toolbar.classList.add('is-open');
+			toolbar.open = true;
 			return;
 		}
 
@@ -961,7 +1039,7 @@ function setupDocEditor(host) {
 		syncToolbarState(querySelectionState(surface, saved));
 		toolbar.dataset.mode = 'inline';
 		positionToolbar(null, saved);
-		toolbar.classList.add('is-open');
+		toolbar.open = true;
 	}
 
 	function onSelectionChange() {
@@ -983,7 +1061,7 @@ function setupDocEditor(host) {
 		linkInput.value = state.href || '';
 		linkInput.setCustomValidity('');
 		toolbar.dataset.mode = 'link';
-		toolbar.classList.add('is-open');
+		toolbar.open = true;
 		positionToolbar(linkAnchorRect);
 		linkInput.focus();
 		linkInput.select();
@@ -1281,7 +1359,7 @@ function setupDocEditor(host) {
 			return;
 		}
 		const blockEl = getEditableBlocks(surface)[saved.focus.block];
-		if (!blockEl || blockEl.tagName === 'PRE' || blockEl.closest('code') || caretInsideCode()) {
+		if (!blockEl || blockEl.tagName === 'PRE' || blockEl.closest('code') || blockEl.closest('table') || caretInsideCode()) {
 			if (menuState && menuState.mode === 'slash') closeMenu();
 			return;
 		}
@@ -1496,7 +1574,7 @@ function setupDocEditor(host) {
 
 	function snapshot(savedOverride) {
 		return {
-			html: surface.innerHTML,
+			html: snapshotHtml(),
 			saved: savedOverride ?? saveSelection(surface)
 		};
 	}
@@ -1527,8 +1605,10 @@ function setupDocEditor(host) {
 	}
 
 	function restoreEntry(entry) {
+		destroyTableEditors();
 		surface.innerHTML = entry.html;
 		clearVoidSelection();
+		selectedCellRange = null;
 		ensureTrailingSpace();
 		surface.focus();
 		if (entry.saved) restoreSelection(surface, entry.saved);
@@ -1559,6 +1639,51 @@ function setupDocEditor(host) {
 			bubbles: true,
 			detail: { type }
 		}));
+	}
+
+	function onTableSelectionChange(event) {
+		if (!event.target || event.target.tagName !== 'TABLE' || !surface.contains(event.target)) return;
+		event.stopPropagation();
+		const detail = event.detail;
+		if (!detail || detail.duringGesture) return;
+		const range = detail.range;
+		const multiCell = Boolean(range && (range.minRow !== range.maxRow || range.minCol !== range.maxCol));
+		if (multiCell && !detail.wholeTable) {
+			selectedCellRange = event.target;
+			syncChrome();
+			return;
+		}
+		if (!multiCell && selectedCellRange === event.target) {
+			selectedCellRange = null;
+			syncChrome();
+		}
+		// A cell-range drag removes the browser text selection by design. Once the
+		// whole grid is covered, hand the object to the document's move/delete model.
+		if (detail.wholeTable && selectedVoid !== event.target) selectVoidBlock(event.target);
+	}
+
+	function onTableChange(event) {
+		if (!event.target || event.target.tagName !== 'TABLE' || !surface.contains(event.target)) return;
+		event.stopPropagation();
+		const type = event.detail && event.detail.type;
+		if (type === 'content') {
+			// Cell typing already arrived as the surface's input event. The table's
+			// debounce is only the flush trigger; it is not a second document change.
+			flushInput();
+			return;
+		}
+		// Structure events arrive after mutation. A pending cell edit therefore
+		// groups with that operation instead of pretending a pre-mutation snapshot
+		// was taken; undo remains coherent and the table is re-enhanced on restore.
+		if (inputTimer) {
+			clearTimeout(inputTimer);
+			inputTimer = null;
+		}
+		pendingInput = false;
+		ensureTrailingSpace();
+		pushHistory();
+		emitChange(type || 'table');
+		syncChrome();
 	}
 
 	// ── input handling ─────────────────────────────────────────────────────
@@ -1768,6 +1893,9 @@ function setupDocEditor(host) {
 	}
 
 	function onPaste(event) {
+		// The table component consumes spreadsheet/TSV paste first; the document's
+		// semantic HTML pipeline must not insert that same payload a second time.
+		if (event.defaultPrevented) return;
 		event.preventDefault();
 		flushInput();
 		if (history[historyIndex]) history[historyIndex].saved = saveSelection(surface);
@@ -2006,11 +2134,12 @@ function setupDocEditor(host) {
 		const blocks = getEditableBlocks(surface);
 		const block = blocks[probe.focus.block];
 		if (!block) return false;
-		// A divider is invisible to block merging, so Backspace at the head of the
-		// block below it selects the divider instead of silently doing nothing.
+		// An object block is invisible to text merging: Backspace at the head of
+		// the following block selects it instead of silently doing nothing.
 		const top = topLevelOf(block);
+		if (top && top.tagName === 'TABLE' && getEditableBlocks(top)[0] !== block) return false;
 		const prevEl = top && top.previousElementSibling;
-		if (prevEl && prevEl.tagName === 'HR') {
+		if (isObjectBlock(prevEl)) {
 			selectVoidBlock(prevEl);
 			return true;
 		}
@@ -2029,8 +2158,12 @@ function setupDocEditor(host) {
 		if (!block) return false;
 		if (probe.focus.offset !== blockTextLength(block)) return false;
 		const top = topLevelOf(block);
+		if (top && top.tagName === 'TABLE') {
+			const cells = getEditableBlocks(top);
+			if (cells[cells.length - 1] !== block) return false;
+		}
 		const nextEl = top && top.nextElementSibling;
-		if (!nextEl || nextEl.tagName !== 'HR') return false;
+		if (!isObjectBlock(nextEl)) return false;
 		selectVoidBlock(nextEl);
 		return true;
 	}
@@ -2043,15 +2176,35 @@ function setupDocEditor(host) {
 		const bq = block.tagName === 'BLOCKQUOTE' ? block : block.closest('blockquote');
 		if (!bq || !surface.contains(bq)) return false;
 		if (block.tagName !== 'BLOCKQUOTE' && block.tagName !== 'P') return false;
-		if (!isBlankBlock(block)) return false;
 		flushInput();
 		const saved = saveSelection(surface) || probe;
 		const plan = () => {
-			const p = doc.createElement('p');
-			p.appendChild(doc.createElement('br'));
-			if (block === bq) bq.parentNode.replaceChild(p, bq);
-			else splitContainer(bq, block, p);
-			return p;
+			if (isBlankBlock(block)) {
+				const p = doc.createElement('p');
+				p.appendChild(doc.createElement('br'));
+				if (block === bq) bq.parentNode.replaceChild(p, bq);
+				else splitContainer(bq, block, p);
+				return p;
+			}
+
+			// Chromium splits a contenteditable blockquote at the container boundary.
+			// Convert inline-only quotes to a paragraph first, then split THAT paragraph
+			// and keep both halves inside the quote. Inline marks survive extraction.
+			let paragraph = block;
+			if (block === bq) {
+				paragraph = doc.createElement('p');
+				while (bq.firstChild) paragraph.appendChild(bq.firstChild);
+				bq.appendChild(paragraph);
+				// Re-map the logical caret after re-parenting: a range anchored on the
+				// old blockquote element otherwise falls outside the new paragraph.
+				placeCaret(paragraph, probe.focus.offset);
+			}
+			const sel = window.getSelection();
+			const caretRange = sel.getRangeAt(0).cloneRange();
+			const tail = splitBlockTail(paragraph, caretRange);
+			if (!hasRealContent(paragraph)) paragraph.appendChild(doc.createElement('br'));
+			bq.insertBefore(tail, paragraph.nextSibling);
+			return tail;
 		};
 		return runStructural(plan, saved);
 	}
@@ -2072,6 +2225,24 @@ function setupDocEditor(host) {
 			if (holdsCaret) restore = p;
 		}
 		if (restore) caretToStart(restore);
+	}
+
+	function onSurfaceKeyDownCapture(event) {
+		if (event.key !== 'Tab' || !tabEscapeArmed || event.ctrlKey || event.metaKey || event.altKey) return;
+		const block = currentBlock();
+		if (!block || (block.tagName !== 'TD' && block.tagName !== 'TH')) return;
+		// The table walks/appends cells, and its chrome is focusable too. Escape
+		// therefore moves focus beyond the WHOLE host, not merely past the cell.
+		tabEscapeArmed = false;
+		event.preventDefault();
+		event.stopPropagation();
+		const focusable = [...doc.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])')]
+			.filter(el => !host.contains(el) && el.getClientRects().length);
+		const relation = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+		const candidates = focusable.filter(el => host.compareDocumentPosition(el) & relation);
+		const target = event.shiftKey ? candidates[candidates.length - 1] : candidates[0];
+		if (target) target.focus();
+		else if (doc.activeElement && typeof doc.activeElement.blur === 'function') doc.activeElement.blur();
 	}
 
 	function onKeyDown(event) {
@@ -2164,14 +2335,14 @@ function setupDocEditor(host) {
 			if (toolbar.dataset.mode === 'link') { closeLinkBar(true); return; }
 			blockBarOpen = false;
 			gutterBtn.setAttribute('aria-expanded', 'false');
-			const toolbarWasOpen = toolbar.classList.contains('is-open');
+			const toolbarWasOpen = toolbar.open;
 			hideToolbar();
 			// With nothing open to dismiss, Escape arms a one-shot Tab: Tab is
 			// otherwise taken by list indenting, and a keyboard user needs a stated
 			// way out (WCAG 2.1.2).
 			if (!toolbarWasOpen) {
 				const block = currentBlock();
-				if (block && block.tagName === 'LI') tabEscapeArmed = true;
+				if (block && (block.tagName === 'LI' || block.tagName === 'TD' || block.tagName === 'TH')) tabEscapeArmed = true;
 			}
 		}
 		if (!mod && !event.altKey && event.key === 'Backspace') {
@@ -2240,6 +2411,36 @@ function setupDocEditor(host) {
 		syncChrome();
 	}
 
+	function editableBlockBeside(table, direction) {
+		let before = null;
+		for (const block of getEditableBlocks(surface)) {
+			if (table.contains(block)) continue;
+			const relation = block.compareDocumentPosition(table);
+			if (direction < 0 && relation & Node.DOCUMENT_POSITION_FOLLOWING) before = block;
+			if (direction > 0 && relation & Node.DOCUMENT_POSITION_PRECEDING) return block;
+		}
+		return direction < 0 ? before : null;
+	}
+
+	function onSurfaceClick(event) {
+		if (event.target !== surface) return;
+		const sel = window.getSelection();
+		if (sel && !sel.isCollapsed) return;
+		for (const table of surface.querySelectorAll(':scope > table')) {
+			const rect = table.getBoundingClientRect();
+			const marginTop = parseFloat(getComputedStyle(table).marginTop) || 0;
+			const marginBottom = parseFloat(getComputedStyle(table).marginBottom) || 0;
+			const direction = event.clientY < rect.top && event.clientY >= rect.top - marginTop ? -1 :
+				event.clientY > rect.bottom && event.clientY <= rect.bottom + marginBottom ? 1 : 0;
+			if (!direction) continue;
+			const target = editableBlockBeside(table, direction);
+			if (!target) return;
+			placeCaret(target, direction < 0 ? blockTextLength(target) : 0);
+			syncChrome();
+			return;
+		}
+	}
+
 	function onPointerUp() {
 		isPointerDown = false;
 		syncChrome();
@@ -2259,14 +2460,14 @@ function setupDocEditor(host) {
 	// which means the click never arrives and the button does nothing.
 	function keepSelection(event) {
 		const target = event.target;
-		if (target && target.closest && target.closest('.nde-btn')) event.preventDefault();
+		if (target && target.closest && target.closest('.nct-btn')) event.preventDefault();
 	}
 
 	// The selection is captured on pointerdown because that is the last moment
 	// it is guaranteed to still be live inside the surface.
 	function captureSelection(event) {
 		const target = event.target;
-		if (!target || !target.closest || !target.closest('.nde-btn')) return;
+		if (!target || !target.closest || !target.closest('.nct-btn')) return;
 		const saved = saveSelection(surface);
 		if (saved && !saved.collapsed) lastSelection = saved;
 	}
@@ -2289,7 +2490,7 @@ function setupDocEditor(host) {
 			return;
 		}
 
-		const button = target.closest('.nde-btn');
+		const button = target.closest('.nct-btn');
 		if (!button) return;
 		const cmd = button.getAttribute('data-cmd');
 		if (!cmd) return;
@@ -2355,10 +2556,14 @@ function setupDocEditor(host) {
 	}
 
 	surface.addEventListener('input', onInput);
+	surface.addEventListener('keydown', onSurfaceKeyDownCapture, true);
 	surface.addEventListener('keydown', onKeyDown);
+	surface.addEventListener('nui-selection-change', onTableSelectionChange);
+	surface.addEventListener('nui-change', onTableChange);
 	surface.addEventListener('paste', onPaste);
 	surface.addEventListener('cut', onCut);
 	surface.addEventListener('pointerdown', onPointerDown);
+	surface.addEventListener('click', onSurfaceClick);
 	surface.addEventListener('blur', onSurfaceBlur);
 	surface.addEventListener('focus', onSurfaceFocus);
 
@@ -2412,7 +2617,7 @@ function setupDocEditor(host) {
 	if (resizeObserver) resizeObserver.observe(host);
 
 	ensureTrailingSpace();
-	history = [{ html: surface.innerHTML, saved: null }];
+	history = [{ html: snapshotHtml(), saved: null }];
 	historyIndex = 0;
 
 	// ── public surface ─────────────────────────────────────────────────────
@@ -2425,15 +2630,17 @@ function setupDocEditor(host) {
 		pendingInput = false;
 		closeLinkBar(false);
 		closeMenu();
+		destroyTableEditors();
 		surface.innerHTML = markdownToHtml(markdown || '', { frontmatter: 'strip' });
 		ensureTrailingSpace();
-		history = [{ html: surface.innerHTML, saved: null }];
+		history = [{ html: snapshotHtml(), saved: null }];
 		historyIndex = 0;
 		lastSelection = null;
 		currentExtent = { kind: 'none' };
 		blockBarOpen = false;
 		blockBarBlockEl = null;
 		clearVoidSelection();
+		selectedCellRange = null;
 		hideToolbar();
 		hideGutter();
 		hideBandHandles();
@@ -2454,10 +2661,14 @@ function setupDocEditor(host) {
 		if (resizeObserver) resizeObserver.disconnect();
 
 		surface.removeEventListener('input', onInput);
+		surface.removeEventListener('keydown', onSurfaceKeyDownCapture, true);
 		surface.removeEventListener('keydown', onKeyDown);
+		surface.removeEventListener('nui-selection-change', onTableSelectionChange);
+		surface.removeEventListener('nui-change', onTableChange);
 		surface.removeEventListener('paste', onPaste);
 		surface.removeEventListener('cut', onCut);
 		surface.removeEventListener('pointerdown', onPointerDown);
+		surface.removeEventListener('click', onSurfaceClick);
 		surface.removeEventListener('blur', onSurfaceBlur);
 		surface.removeEventListener('focus', onSurfaceFocus);
 
@@ -2492,6 +2703,7 @@ function setupDocEditor(host) {
 		hideGutter();
 		hideBandHandles();
 		clearVoidSelection();
+		destroyTableEditors();
 
 		document.removeEventListener('selectionchange', onSelectionChange);
 		document.removeEventListener('pointerdown', onDocPointerDown);
@@ -2508,37 +2720,19 @@ function setupDocEditor(host) {
 }
 
 function makeButton(doc, cmd, icon, label) {
-	const button = doc.createElement('button');
-	button.type = 'button';
-	button.className = 'nde-btn';
-	button.setAttribute('data-cmd', cmd);
-	button.setAttribute('title', label);
-	button.setAttribute('aria-label', label);
-	button.setAttribute('aria-pressed', 'false');
-	const glyph = doc.createElement('nui-icon');
-	glyph.setAttribute('name', icon);
-	button.appendChild(glyph);
-	return button;
+	return makeContextButton(doc, {
+		icon, label, pressed: false, attrs: { 'data-cmd': cmd }
+	});
 }
 
 function makeActionButton(doc, action, label, icon) {
-	const button = doc.createElement('button');
-	button.type = 'button';
-	button.className = 'nde-btn';
-	button.setAttribute('data-link-action', action);
-	button.setAttribute('title', label);
-	button.setAttribute('aria-label', label);
-	const glyph = doc.createElement('nui-icon');
-	glyph.setAttribute('name', icon);
-	button.appendChild(glyph);
-	return button;
+	return makeContextButton(doc, {
+		icon, label, attrs: { 'data-link-action': action }
+	});
 }
 
 function makeSeparator(doc) {
-	const sep = doc.createElement('span');
-	sep.className = 'nde-sep';
-	sep.setAttribute('aria-hidden', 'true');
-	return sep;
+	return makeContextSeparator(doc);
 }
 
 class NuiDocEditor extends HTMLElement {

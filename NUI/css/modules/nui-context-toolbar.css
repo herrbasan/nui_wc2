@@ -1,0 +1,141 @@
+/* Shared contextual editing chrome. Hosts position the element and decide when it
+   opens; this file owns the pill, controls, states and motion. */
+
+nui-context-toolbar {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-eighth);
+	width: fit-content;
+	max-width: 100%;
+	padding: calc(var(--nui-space-eighth) * 3);
+	background-color: var(--color-base);
+	color: var(--text-color);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius3);
+	box-shadow: 0 1px 2px var(--shadow-color), 0 4px 12px var(--shadow-color);
+	font-size: var(--font-size-small);
+	opacity: 0;
+	transform: translateY(var(--nui-space-quarter));
+	pointer-events: none;
+	visibility: hidden;
+	transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1), transform 140ms cubic-bezier(0.2, 0, 0, 1), visibility 140ms cubic-bezier(0.2, 0, 0, 1), margin-bottom 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+nui-context-toolbar[open] {
+	opacity: 1;
+	transform: translateY(0);
+	pointer-events: auto;
+	visibility: visible;
+}
+
+nui-context-toolbar [data-toolbar-row] {
+	align-items: center;
+	gap: var(--nui-space-eighth);
+}
+
+nui-context-toolbar .nct-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-eighth);
+	min-width: 0;
+	min-height: 0;
+	height: 1.75rem;
+	padding: 0 var(--nui-space-half);
+	appearance: none;
+	background-color: transparent;
+	color: var(--text-color-dim);
+	border: 0;
+	border-radius: var(--border-radius2);
+	cursor: pointer;
+	font: inherit;
+	line-height: 1;
+	white-space: nowrap;
+	transition: background-color 100ms cubic-bezier(0.2, 0, 0, 1), color 100ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+nui-context-toolbar .nct-icon-btn {
+	width: 1.875rem;
+	padding: 0;
+}
+
+nui-context-toolbar .nct-btn:hover {
+	background-color: var(--color-shade2);
+	color: var(--text-color);
+}
+
+nui-context-toolbar .nct-btn[aria-pressed="true"] {
+	background-color: var(--color-shade4);
+	color: var(--text-color);
+}
+
+nui-context-toolbar .nct-btn:focus-visible {
+	outline: var(--border-thickness) solid var(--text-color-dim);
+	outline-offset: var(--nui-space-eighth);
+}
+
+nui-context-toolbar .nct-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+	pointer-events: none;
+}
+
+nui-context-toolbar .nct-btn nui-icon {
+	display: block;
+	width: 1rem;
+	height: 1rem;
+	margin: 0;
+	top: 0;
+	color: inherit;
+}
+
+nui-context-toolbar .nct-btn nui-icon svg {
+	display: block;
+}
+
+nui-context-toolbar .nct-seg {
+	display: flex;
+	align-items: center;
+	gap: 1px;
+	padding: var(--nui-space-eighth);
+	background-color: var(--color-shade1);
+	border-radius: var(--border-radius2);
+}
+
+nui-context-toolbar .nct-seg .nct-btn {
+	height: 1.625rem;
+	border-radius: var(--border-radius1);
+}
+
+nui-context-toolbar .nct-sep {
+	width: 1px;
+	align-self: stretch;
+	margin: calc(var(--nui-space-eighth) * 2);
+	background-color: var(--border-shade1);
+	flex: none;
+}
+
+nui-context-toolbar input {
+	min-width: 0;
+	height: 1.75rem;
+	padding: 0 var(--nui-space-half);
+	background-color: var(--color-shade1);
+	color: var(--text-color);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	font: inherit;
+	font-size: var(--font-size-small);
+	outline: none;
+}
+
+nui-context-toolbar input:focus {
+	border-color: var(--text-color-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	nui-context-toolbar,
+	nui-context-toolbar .nct-btn {
+		transition: none;
+	}
+}

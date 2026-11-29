@@ -1,0 +1,42 @@
+<script type="application/ld+json">
+{
+  "@context": "nui",
+  "@type": "Component",
+  "name": "nui-context-toolbar",
+  "group": "addons",
+  "description": "Shared contextual editing toolbar surface, buttons, segments, separators, inputs, and open/pressed states.",
+  "events": [],
+  "innerElement": null,
+  "imports": {
+    "js": "NUI/lib/modules/nui-context-toolbar.js",
+    "css": "NUI/css/modules/nui-context-toolbar.css"
+  }
+}
+</script>
+
+<nui-details summary="LLM Guide - Context Toolbar" src="../documentation/addons/context-toolbar.md" lazy></nui-details>
+
+<header>
+	<h1>Context Toolbar</h1>
+	<p class="lead">One visual system for selection- and intent-driven editing controls, shared by the table and document editors.</p>
+</header>
+
+<section>
+	<h2>States</h2>
+	<p>Click a control to toggle its pressed state. The component supplies the surface, hover, focus, pressed and disabled styling; the host owns commands and positioning.</p>
+	<div class="demo-actions">
+		<nui-button id="ct-toggle" variant="outline"><button type="button">Hide controls</button></nui-button>
+	</div>
+	<div class="demo-area">
+		<nui-context-toolbar id="ct-demo" open aria-label="Formatting controls">
+			<div class="nct-seg" role="group" aria-label="Alignment">
+				<button type="button" class="nct-btn nct-icon-btn" data-toggle aria-pressed="true" aria-label="Align left" title="Align left"><nui-icon name="format_align_left"></nui-icon></button>
+				<button type="button" class="nct-btn nct-icon-btn" data-toggle aria-pressed="false" aria-label="Align centre" title="Align centre"><nui-icon name="format_align_center"></nui-icon></button>
+				<button type="button" class="nct-btn nct-icon-btn" data-toggle aria-pressed="false" aria-label="Align right" title="Align right"><nui-icon name="format_align_right"></nui-icon></button>
+			</div>
+			<span class="nct-sep" aria-hidden="true"></span>
+			<button type="button" class="nct-btn" data-toggle aria-pressed="false" aria-label="Toggle header row" title="Toggle header row"><nui-icon name="view_column"></nui-icon><span class="nct-label">Header row</span></button>
+			<button type="button" class="nct-btn" disabled aria-label="Unavailable action" title="Unavailable action"><nui-icon name="close"></nui-icon><span class="nct-label">Disabled</span></button>
+		</nui-context-toolbar>
+	</div>
+</section>

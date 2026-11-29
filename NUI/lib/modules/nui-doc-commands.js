@@ -25,6 +25,7 @@ export const DOC_COMMANDS = [
 	{ id: 'ol', group: 'Blocks', label: 'Numbered list', icon: 'format_list_numbered', aliases: ['ol', 'number', 'numbered', 'ordered', '1'], kind: 'convert' },
 	{ id: 'blockquote', group: 'Blocks', label: 'Blockquote', icon: 'format_quote', aliases: ['quote', 'blockquote', 'callout', '>'], kind: 'convert' },
 	{ id: 'code', group: 'Blocks', label: 'Code block', icon: 'code', aliases: ['code', 'pre', 'fence', 'snippet'], kind: 'insert' },
+	{ id: 'table', group: 'Blocks', label: 'Table', icon: 'grid_on', aliases: ['table', 'grid', 'columns'], kind: 'insert' },
 	{ id: 'hr', group: 'Blocks', label: 'Divider', icon: 'drag_handle', aliases: ['hr', 'divider', 'rule', 'line', '---'], kind: 'insert' }
 ];
 
@@ -360,6 +361,7 @@ export function getTopLevelBlocks(surface) {
 
 function blockKindOf(el) {
 	const tag = el.tagName;
+	if (tag === 'TABLE') return 'table';
 	if (tag === 'H1') return 'h1';
 	if (tag === 'H2') return 'h2';
 	if (tag === 'H3') return 'h3';
@@ -369,6 +371,10 @@ function blockKindOf(el) {
 	if (tag === 'LI') return el.parentElement && el.parentElement.tagName === 'OL' ? 'ol' : 'ul';
 	if (typeof el.closest === 'function' && el.closest('blockquote')) return 'blockquote';
 	return 'p';
+}
+
+function wholeBlockKind(blockEl, topBlock) {
+	return topBlock && topBlock.tagName === 'TABLE' ? 'table' : blockKindOf(blockEl);
 }
 
 function hasNestedList(listEl) {
@@ -439,6 +445,12 @@ export function detectSelectionExtent(surface, saved) {
 	if (range.startBlock === range.endBlock) {
 		const len = inlineTextLen(startEl);
 		const topBlock = topLevelBlockOf(surface, startEl);
+		// Selecting one cell's text is always an inline edit, even when every
+		// character is selected. A table object is selected only across all its
+		// cells or through the explicit object-boundary gesture.
+		if (topBlock && topBlock.tagName === 'TABLE') {
+			return { kind: 'inline-partial', blockEl: startEl, topBlock, blockKind: blockKindOf(startEl) };
+		}
 		if (len > 0 && range.startOffset === 0 && range.endOffset >= len) {
 			let bandTarget = topBlock;
 			if (startEl.tagName === 'LI' && topBlock && LIST_TAGS.has(topBlock.tagName)) {
@@ -447,7 +459,7 @@ export function detectSelectionExtent(surface, saved) {
 			const wholeList = Boolean(topBlock && LIST_TAGS.has(topBlock.tagName) && bandTarget === topBlock);
 			return {
 				kind: 'whole-block', blockEl: startEl, topBlock, bandTarget,
-				blockKind: blockKindOf(startEl),
+				blockKind: wholeBlockKind(startEl, topBlock),
 				isWholeList: wholeList,
 				...listFlags(startEl, wholeList, topBlock)
 			};
@@ -463,7 +475,7 @@ export function detectSelectionExtent(surface, saved) {
 			const wholeList = LIST_TAGS.has(topBlock.tagName);
 			return {
 				kind: 'whole-block', blockEl: startEl, topBlock, bandTarget: topBlock,
-				blockKind: blockKindOf(startEl),
+				blockKind: wholeBlockKind(startEl, topBlock),
 				isWholeList: wholeList,
 				...listFlags(startEl, wholeList, topBlock)
 			};
@@ -479,7 +491,8 @@ export function detectSelectionExtent(surface, saved) {
 	return {
 		kind: 'multi-block', blockEl: startEl, topBlock,
 		blocks: blocks.slice(range.startBlock, range.endBlock + 1),
-		topBlocks
+		topBlocks,
+		hasTable: topBlocks.some(block => block.tagName === 'TABLE' || Boolean(block.querySelector('table')))
 	};
 }
 
@@ -561,6 +574,9 @@ export function transformMultipleBlocks(surface, topBlocks, commandId, doc = sur
 		wanted.has(node) && !(node.tagName === 'P' && node.hasAttribute('data-nde-trailing'))
 	);
 	if (!blocks.length) return { changed: false };
+	// A table is an object boundary: prose transforms must never dissolve it into
+	// cells or move a cell out of its grid as a side effect of a wider selection.
+	if (blocks.some(block => block.tagName === 'TABLE' || Boolean(block.querySelector('table')))) return { changed: false };
 
 	const items = extractLeafItems(blocks);
 	if (!items.length) return { changed: false };
@@ -836,6 +852,37 @@ export function executeDocCommand(surface, commandId, { blockEl, slashRange = nu
 			top.parentNode.insertBefore(pre, top.nextSibling);
 		}
 		return { changed: true, focusEl: code, caretOffset: 0 };
+	}
+
+	if (commandId === 'table') {
+		const table = doc.createElement('table');
+		table.className = 'nui-table';
+		const thead = doc.createElement('thead');
+		const headerRow = doc.createElement('tr');
+		const tbody = doc.createElement('tbody');
+		const makeCell = tag => {
+			const cell = doc.createElement(tag);
+			cell.setAttribute('data-align', 'left');
+			cell.appendChild(doc.createElement('br'));
+			return cell;
+		};
+		for (let i = 0; i < 3; i += 1) headerRow.appendChild(makeCell('th'));
+		thead.appendChild(headerRow);
+		for (let row = 0; row < 2; row += 1) {
+			const tr = doc.createElement('tr');
+			for (let col = 0; col < 3; col += 1) tr.appendChild(makeCell('td'));
+			tbody.appendChild(tr);
+		}
+		table.appendChild(thead);
+		table.appendChild(tbody);
+		if (empty) {
+			const target = hoistOutOfContainers(blockEl, doc);
+			target.parentNode.replaceChild(table, target);
+		} else {
+			const top = topLevelAncestor(blockEl, surface);
+			top.parentNode.insertBefore(table, top.nextSibling);
+		}
+		return { changed: true, focusEl: headerRow.firstElementChild, caretOffset: 0 };
 	}
 
 	if (commandId === 'hr') {

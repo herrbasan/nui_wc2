@@ -5,6 +5,8 @@
 // same number the equivalent DOM text-node walk produces. Selection mapping depends on
 // that identity — the two must never drift.
 
+import { tableToMarkdown } from '../../markdown.js';
+
 const BOOL_MARKS = ['strong', 'em', 'del', 'code'];
 
 const LEAF_BLOCKS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'PRE', 'DT', 'DD']);
@@ -682,6 +684,7 @@ function serializeBlock(el) {
 	if (LIST_TAGS.has(el.tagName)) return listLines(el, 0).join('\n');
 	if (el.tagName === 'PRE') return fencedBlock(el);
 	if (el.tagName === 'HR') return '---';
+	if (el.tagName === 'TABLE') return tableToMarkdown(el, cell => inlineMarkdown(cell));
 	if (el.tagName === 'LI') return inlineMarkdown(el).trim();
 	if (defaultsToParagraph(el) && !hasBlockChild(el)) return inlineMarkdown(el).trim();
 	const inner = blockChildren(el).map(child => serializeBlock(child)).filter(Boolean).join('\n\n');
@@ -695,6 +698,9 @@ function tidyMarkdown(text) {
 
 export function domToMarkdown(root) {
 	if (!root) return '';
+	if (root.nodeType === 1 && root.tagName === 'TABLE') {
+		return tableToMarkdown(root, cell => inlineMarkdown(cell));
+	}
 	// A root that is itself a single block (or a container of inline content) must not
 	// have its <strong>/<a> children mistaken for blocks.
 	if (root.nodeType === 1 && (LEAF_BLOCKS.has(root.tagName) || !hasBlockChild(root))) {

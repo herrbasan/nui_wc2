@@ -229,7 +229,7 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 	pointer-events: auto;
 }
 
-.nte-overlay.is-hovered .nte-zone.is-active {
+.nte-overlay.is-hovered .nte-zone[open] {
 	pointer-events: auto;
 }
 
@@ -484,67 +484,11 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 	bottom: 100%;
 	left: 0;
 	right: 0;
-	/* Centred over the table. `fit-content` + `margin-inline: auto` rather than
-	   the usual `left: 50%` + `translateX(-50%)`: the transform here already
-	   carries the appear animation, and giving one property two jobs is how a
-	   later edit silently kills the fade. Auto inline margins are the centering
-	   that needs nothing but the box. `margin-inline` rather than `margin`, so the
-	   `margin-bottom` that clears the column grips is left alone. */
 	width: fit-content;
 	margin-inline: auto;
-	display: flex;
-	align-items: center;
-	gap: var(--nui-space-eighth);
 	max-height: 4rem;
-	/* Room to breathe. 3px was tight enough that the controls read as a strip of
-	   icons rather than a control surface. Expressed through the spacing scale so
-	   it stays in step with the theme rather than freezing a pixel value. */
-	padding: calc(var(--nui-space-eighth) * 3);
-	/* Sit close to the table by default. The toolbar is anchored to the table's top
-	   edge and floats just above it; a generous gap read as a separate object
-	   belonging to the page rather than a control belonging to this table. The old
-	   value cleared a column grip unconditionally, which spent 18px of separation
-	   on the ~90% of selections where there is no grip to clear. */
 	margin-bottom: var(--nui-space-half);
-	background-color: var(--color-base);
-	/* One device pixel, not a hairline-plus: --border-thickness is the thinnest
-	   line the device can draw. The step up from --border-shade1 is deliberate --
-	   shade1 was too close to the surface to give the pill a defined edge, and
-	   shade2 is the same step this library's other floating surfaces use
-	   (nui-dropdown, nui-file-tree, nui-blocks-editor), so the toolbar reads as
-	   chrome of the same weight rather than as an outline nobody drew on purpose. */
-	border: var(--border-thickness) solid var(--border-shade2);
-	border-radius: var(--border-radius3);
-	box-shadow: 0 1px 2px var(--shadow-color), 0 4px 12px var(--shadow-color);
 	z-index: 26;
-	/* It never animates its own height. `height: 0 -> auto` cannot be interpolated,
-	   so the browser snaps it — the single biggest source of the flicker this
-	   component had. The box is always full size; opacity and a small lift do the
-	   appearing, and because the zone is absolutely positioned, a full-size box at
-	   rest costs the document nothing. */
-	opacity: 0;
-	transform: translateY(var(--nui-space-quarter));
-	pointer-events: none;
-	/* `visibility` is what actually takes the idle toolbar out of the a11y tree
-	   and off the tab order -- `opacity: 0` does neither, so without this the
-	   hidden controls are still focusable and still announced, and Tab walks
-	   through buttons the user cannot see. It transitions alongside opacity so the
-	   fade is unaffected, and it is flipped back on by .is-active below. */
-	visibility: hidden;
-	/* `margin-bottom` is in the list because the zone's clearance is conditional
-	   (see .nte-overlay:has(.nte-col-grip) below). The lift is a movement, so it
-	   moves: without this the zone jumps 10px the instant a column grip appears,
-	   which reads as a glitch rather than as the toolbar making room. It is
-	   animated as a margin rather than a transform offset because the transform is
-	   already spoken for by the appear lift above. */
-	transition: opacity 140ms var(--nte-ease), transform 140ms var(--nte-ease), visibility 140ms var(--nte-ease), margin-bottom 140ms var(--nte-ease);
-}
-
-.nte-zone.is-active {
-	opacity: 1;
-	transform: translateY(0);
-	pointer-events: auto;
-	visibility: visible;
 }
 
 /* Lift the zone ONLY when a column grip is actually in the band above the table.
@@ -566,103 +510,6 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 	margin-bottom: calc(var(--nte-band) + var(--nui-space-half));
 }
 
-/* Separator: a single hairline, inset from the edges so it reads as a division
-   inside the pill rather than a rule drawn across it.
-
-   `width` stays 1px on purpose: this is a RULE, not a measurement. A hairline that
-   scaled with the user's font size would stop being a hairline. Box shadows below
-   are the same case -- blur radii and offsets are ink, not spacing. */
-.nte-zone-sep {
-	width: 1px;
-	align-self: stretch;
-	margin: calc(var(--nui-space-eighth) * 2) calc(var(--nui-space-eighth) * 2);
-	background-color: var(--border-shade1);
-	flex: none;
-}
-
-/* Segmented control: the three alignments are one control with three positions,
-   so they share one well and are divided from each other, not from the toolbar.
-   The well's own padding is kept tight so the group reads as a single object
-   inside the zone rather than three floating buttons with air between them. */
-.nte-seg {
-	display: flex;
-	align-items: center;
-	/* The hairline between two segments of ONE control is a rule, so it stays 1px;
-	   the well's own padding is spacing and scales. */
-	gap: 1px;
-	padding: var(--nui-space-eighth);
-	background-color: var(--color-shade1);
-	border-radius: var(--border-radius2);
-}
-
-.nte-seg-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 1.875rem;
-	height: 1.625rem;
-	padding: 0;
-	background-color: transparent;
-	color: var(--text-color-dim);
-	border: 0;
-	border-radius: var(--border-radius1);
-	cursor: pointer;
-	transition: background-color 100ms var(--nte-ease), color 100ms var(--nte-ease);
-}
-
-.nte-seg-btn:hover {
-	background-color: var(--color-shade2);
-	color: var(--text-color);
-}
-
-/* Pressed means ON, and the zone is full of controls that are all capable of
-   being on -- three alignments, the header toggle, and the grips below. So
-   "on" is ONE look everywhere, from the token the decision log already
-   assigns to it, and it is the same value whether the control sits on the
-   segmented well or on the zone itself. */
-.nte-seg-btn[aria-pressed="true"] {
-	background-color: var(--nte-on-bg, var(--color-shade3));
-	color: var(--text-color);
-}
-
-/* The alignment marks are real sprite icons (format_align_left/center/right),
-   sized down to the button. The sprite symbol is 24x24 with generous padding
-   around the marks, so at the default --icon-size the marks look tiny and lost
-   in a 1.5rem button. */
-.nte-seg-btn nui-icon {
-	width: 1rem;
-	height: 1rem;
-	display: block;
-}
-
-.nte-zone-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--nui-space-eighth);
-	height: 1.75rem;
-	padding: 0 var(--nui-space-half);
-	background-color: transparent;
-	color: var(--text-color-dim);
-	border: 0;
-	border-radius: var(--border-radius2);
-	cursor: pointer;
-	font: inherit;
-	font-size: var(--font-size-small);
-	line-height: 1;
-	white-space: nowrap;
-	transition: background-color 100ms var(--nte-ease), color 100ms var(--nte-ease);
-}
-
-.nte-zone-btn:hover {
-	background-color: var(--color-shade2);
-	color: var(--text-color);
-}
-
-.nte-zone-btn[aria-pressed="true"] {
-	background-color: var(--nte-on-bg, var(--color-shade3));
-	color: var(--text-color);
-}
-
 /* The insert controls are ordinary zone buttons and were left that way. The
    experiment gave their text and icon a green and the verdict was that it cost
    more than it paid: two more colours competing with the alignment group and the
@@ -677,9 +524,7 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 .nte-row-grip:focus-visible,
 .nte-col-grip:focus-visible,
 .nte-row-del:focus-visible,
-.nte-col-del:focus-visible,
-.nte-seg-btn:focus-visible,
-.nte-zone-btn:focus-visible {
+.nte-col-del:focus-visible {
 	outline: var(--border-thickness) solid var(--nte-active-ring, var(--text-color-dim));
 	outline-offset: var(--nui-space-eighth);
 }

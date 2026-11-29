@@ -12,9 +12,13 @@
 This is an addon module. Load both the JS and CSS before use:
 
 ```html
+<link rel="stylesheet" href="NUI/css/modules/nui-context-toolbar.css">
 <link rel="stylesheet" href="NUI/css/modules/nui-table-editor.css">
 <script type="module" src="NUI/lib/modules/nui-table-editor.js"></script>
 ```
+
+The table module imports `nui-context-toolbar.js` itself. Both editors use the shared
+`open` property and `aria-pressed` states; only geometry and selection remain local.
 
 ## Design Philosophy
 
@@ -94,17 +98,24 @@ import { setupTableEditor } from 'NUI/lib/modules/nui-table-editor.js';
 const editor = setupTableEditor(document.querySelector('table'));
 editor.exportMarkdown();  // → GFM pipe table
 editor.refresh();         // re-apply attributes and re-measure
+editor.clearSelection();  // clear the cell range and hide its controls
+editor.setControlsVisible(false); // host temporarily owns the contextual intent
 editor.destroy();         // remove all chrome, restore the DOM
 ```
 
 `options.chromeHost` sets which ancestor the overlay anchors to — required when
 the table's parent is a scroll container that would clip the chrome.
+`setControlsVisible(false)` hides the zone without discarding the cell range. The
+document editor uses this while inline text formatting owns the current intent.
 
 ### Inside a contenteditable host
 
-If the table has a `contenteditable` ancestor, the component **adds UI only**. It
-never sets `contenteditable` and never takes over keys: editability and keyboard
-handling stay with the host. Pass `editable: false` to be explicit.
+If the table has a `contenteditable` ancestor, the component **adds UI only** to the
+cell markup. It never sets `contenteditable`; the host owns cell editability. The
+component still owns its cell-walk keys (Tab, Enter and arrows). When the outer host
+retains DOM focus, those key/paste listeners run at the host in capture phase and
+resolve the caret's cell. An embedding host that claims Tab elsewhere must provide a
+keyboard escape — the document editor uses `Esc` then `Tab`. Pass `editable: false` to be explicit.
 
 ### The wrapper element API
 
@@ -129,6 +140,11 @@ and the host snapshots.
 | `header` | Header row toggled | `action` |
 | `reorder` | Row or column dragged | `kind`, `from`, `to` |
 
+Selection changes use a separate `nui-selection-change` event with `{ range,
+wholeTable, duringGesture }`. A range gesture removes the browser text selection, so
+an embedding document editor listens for `wholeTable` after pointer-up and converts it
+to its object-level move/delete selection. Selection events never create history.
+
 ```javascript
 table.addEventListener('nui-change', (e) => {
     if (e.detail.type === 'structure') save();
@@ -139,7 +155,11 @@ table.addEventListener('nui-change', (e) => {
 
 `exportMarkdown()` returns a GitHub Flavored Markdown pipe table. GFM has exactly
 one header row, so a headerless table is emitted with an empty header to stay
-valid. Alignment becomes the delimiter row:
+valid. Alignment becomes the delimiter row; a cell with no `data-align` emits an
+unadorned `---`, while explicit left alignment emits `:---`. Pipes are escaped,
+cell newlines flatten to spaces, and ragged rows are padded to the table width.
+The serializer is shared with `<nui-doc-editor>` as `tableToMarkdown()` in
+`NUI/markdown.js`:
 
 ```markdown
 | Component | Status | Lines |

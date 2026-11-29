@@ -1,7 +1,11 @@
 <header>
 	<h1>Doc Editor</h1>
-	<p class="lead">Rendered-surface WYSIWYG document editor — the editing surface <em>is</em> the rendered document. Slice 3: cursor-proximate parent-block controls plus whole-block drag and delete bands.</p>
+	<p class="lead">Rendered-surface WYSIWYG document editor — the editing surface <em>is</em> the rendered document. Slice 4: embedded table editing with GFM round-trip and unified undo.</p>
 </header>
+
+<div class="demo-callout">
+	<strong>Slice 4 — tables:</strong> type <code>/table</code> on an empty line, or use the gutter <code>+</code>. Cells keep inline formatting; row/column controls, alignment and the header toggle come from <code>nui-table-editor</code>. <code>Tab</code> walks cells; <code>Esc</code> then <code>Tab</code> leaves the editor. Backspace at the start of the block below a table selects the whole table for move/delete.
+</div>
 
 <div class="demo-callout">
 	<strong>Slice 3 feel-check — one gesture model, no menu hunting:</strong>

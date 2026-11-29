@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"generated": "2026-11-15T19:30:20.973Z",
+	"generated": "2026-11-29T17:13:28.023Z",
 	"source": "Playground/pages/**",
 	"components": [
 		{
@@ -721,6 +721,22 @@
 			"page": "addons/context-menu",
 			"demoPath": "Playground/pages/addons/context-menu.html",
 			"docPath": "documentation/addons/context-menu.md"
+		},
+		{
+			"@context": "nui",
+			"@type": "Component",
+			"name": "nui-context-toolbar",
+			"group": "addons",
+			"description": "Shared contextual editing toolbar surface, buttons, segments, separators, inputs, and open/pressed states.",
+			"events": [],
+			"innerElement": null,
+			"imports": {
+				"js": "NUI/lib/modules/nui-context-toolbar.js",
+				"css": "NUI/css/modules/nui-context-toolbar.css"
+			},
+			"page": "addons/context-toolbar",
+			"demoPath": "Playground/pages/addons/context-toolbar.html",
+			"docPath": "documentation/addons/context-toolbar.md"
 		},
 		{
 			"@context": "nui",

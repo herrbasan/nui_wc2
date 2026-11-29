@@ -64,6 +64,17 @@ nui-doc-editor {
 	background-color: color-mix(in srgb, var(--color-shade5) 16%, transparent);
 }
 
+/* Thirty pixels clear the 24px column handles with a small prose gap. The
+   floating toolbar may overlap; only the structural handles need reserved space. */
+.nde-surface > table {
+	margin-block: 30px;
+}
+
+.nde-surface > table[data-nde-selected="true"] {
+	outline: var(--border-thickness) solid var(--border-shade3);
+	outline-offset: var(--nui-space-quarter);
+}
+
 /* The chrome layer floats over the document. It never takes layout space and
    never intercepts a click unless a control inside it is actually hovered.
    It must not clip: the toolbar can extend past the host's edges. */
@@ -77,21 +88,9 @@ nui-doc-editor {
 
 .nde-toolbar {
 	position: absolute;
+	z-index: 30;
 	top: 0;
 	left: 0;
-	display: flex;
-	align-items: center;
-	gap: var(--nui-space-eighth);
-	padding: calc(var(--nui-space-eighth) * 3);
-	background-color: var(--color-base);
-	border: var(--border-thickness) solid var(--border-shade2);
-	border-radius: var(--border-radius3);
-	box-shadow: 0 1px 2px var(--shadow-color), 0 4px 12px var(--shadow-color);
-	opacity: 0;
-	transform: translateY(var(--nui-space-quarter));
-	pointer-events: none;
-	visibility: hidden;
-	transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1), transform 140ms cubic-bezier(0.2, 0, 0, 1), visibility 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* Placed below the selection instead of above it, it grows downward. */
@@ -99,11 +98,8 @@ nui-doc-editor {
 	transform: translateY(calc(var(--nui-space-quarter) * -1));
 }
 
-.nde-toolbar.is-open {
-	opacity: 1;
+.nde-toolbar[open] {
 	transform: translateY(0);
-	pointer-events: auto;
-	visibility: visible;
 }
 
 .nde-toolbar-row,
@@ -145,104 +141,13 @@ nui-doc-editor {
 	display: block;
 }
 
-.nde-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 0;
-	min-height: 0;
-	width: 1.875rem;
-	height: 1.75rem;
-	padding: 0;
-	background-color: transparent;
-	color: var(--text-color-dim);
-	border: 0;
-	border-radius: var(--border-radius2);
-	cursor: pointer;
-	appearance: none;
-	font: inherit;
-	line-height: 1;
-	transition: background-color 100ms cubic-bezier(0.2, 0, 0, 1), color 100ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.nde-btn:hover {
-	background-color: var(--color-shade2);
-	color: var(--text-color);
-}
-
-.nde-btn[aria-pressed="true"] {
-	background-color: var(--color-shade4);
-	color: var(--text-color);
-}
-
-.nde-btn:focus-visible {
-	outline: var(--border-thickness) solid var(--text-color-dim);
-	outline-offset: var(--nui-space-eighth);
-}
-
-/* A word-shaped button (H1, P, Exit) is as wide as its label, not the icon grid. */
-.nde-btn-text {
-	width: auto;
-	min-width: 1.75rem;
-	padding: 0 var(--nui-space-quarter);
-	font-size: var(--font-size-xsmall);
-	font-weight: 600;
-}
-
-.nde-btn:disabled {
-	opacity: 0.35;
-	cursor: default;
-	pointer-events: none;
-}
-
-.nde-btn nui-icon {
-	width: 1rem;
-	height: 1rem;
-	display: block;
-	margin: 0;
-	top: 0;
-}
-
-.nde-sep {
-	width: 1px;
-	align-self: stretch;
-	margin: calc(var(--nui-space-eighth) * 2);
-	background-color: var(--border-shade1);
-	flex: none;
-}
-
 .nde-link-input {
 	min-width: 14rem;
-	height: 1.75rem;
-	padding: 0 var(--nui-space-half);
-	background-color: var(--color-shade1);
-	color: var(--text-color);
-	border: var(--border-thickness) solid var(--border-shade2);
-	border-radius: var(--border-radius2);
-	font: inherit;
-	font-size: var(--font-size-small);
-	outline: none;
-}
-
-.nde-link-input:focus {
-	border-color: var(--text-color-dim);
 }
 
 .nde-lang-input {
 	width: 5.5rem;
-	height: 1.75rem;
 	padding: 0 var(--nui-space-quarter);
-	background-color: var(--color-shade1);
-	color: var(--text-color);
-	border: var(--border-thickness) solid var(--border-shade2);
-	border-radius: var(--border-radius2);
-	font: inherit;
-	font-size: var(--font-size-small);
-	outline: none;
-}
-
-.nde-lang-input:focus {
-	border-color: var(--text-color-dim);
 }
 
 /* ── Slice 2: gutter "+" and the slash command menu ────────────────────────── */
@@ -321,6 +226,7 @@ nui-doc-editor {
 .nde-block-grip,
 .nde-block-del {
 	position: absolute;
+	z-index: 31;
 	top: 0;
 	left: var(--nui-space-half);
 	width: 1.5rem;
@@ -516,8 +422,6 @@ nui-doc-editor {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.nde-toolbar,
-	.nde-btn,
 	.nde-gutter-add,
 	.nde-slash-menu,
 	.nde-menu-item,

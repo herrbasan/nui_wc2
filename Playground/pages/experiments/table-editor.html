@@ -121,8 +121,8 @@
 	<h2>Enhancing a Table In Place</h2>
 	<p>A host that owns its own markup — a rich-text editor, a block editor — enhances an existing
 	<code>&lt;table&gt;</code> with no wrapper element, so its saved HTML stays clean. Inside a
-	<code>contenteditable</code> ancestor the component adds UI only: the host keeps ownership of
-	editability and keyboard handling.</p>
+	<code>contenteditable</code> ancestor the component leaves cell editability to the host and
+	resolves its cell-walk keys from the caret. Embedding hosts must provide an Escape route.</p>
 
 	<div class="demo-area">
 		<div id="te-host" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Host editable region">

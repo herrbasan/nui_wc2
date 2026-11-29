@@ -16,7 +16,7 @@ for (const name of FORBIDDEN) {
 	});
 }
 
-const { normalizeRuns, getActiveMarksInRange, toggleMarkInRange, clearMarksInRange, runsToMarkdown, getEditableBlocks, sanitizePastedHtmlToMarkdown } =
+const { normalizeRuns, getActiveMarksInRange, toggleMarkInRange, clearMarksInRange, runsToMarkdown, getEditableBlocks, domToMarkdown, sanitizePastedHtmlToMarkdown } =
 	await import('../NUI/lib/modules/nui-doc-inline.js');
 const {
 	DOC_COMMANDS, filterDocCommands, parseSlashTrigger, indentListItem, outdentListItem, outdentWholeList, deleteBlock, executeDocCommand,
@@ -495,6 +495,101 @@ function el(tagName, ...children) {
 	for (const child of children) node.appendChild(typeof child === 'string' ? new FakeText(child) : child);
 	return node;
 }
+
+// ── GFM tables ──────────────────────────────────────────────────────────────
+
+check('GFM table: inline marks, escaped pipes, empty cells and alignment survive', () => {
+	const name = el('th', 'Name'); name.setAttribute('data-align', 'left');
+	const value = el('th', 'Value'); value.setAttribute('data-align', 'center');
+	const note = el('th', 'Note'); note.setAttribute('data-align', 'right');
+	const table = el('table',
+		el('thead', el('tr', name, value, note)),
+		el('tbody', el('tr', el('td', el('strong', 'Bold')), el('td', 'left | right ', el('code', 'x|y')), el('td')))
+	);
+	const expected = [
+		'| Name | Value | Note |',
+		'| :--- | :---: | ---: |',
+		'| **Bold** | left \\| right `x\\|y` |  |'
+	].join('\n');
+	const actual = domToMarkdown(table);
+	if (actual !== expected) return `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
+	const html = markdownToHtml(actual);
+	if (!html.includes('<th data-align="center">Value</th>')) return 'center alignment did not render: ' + html;
+	if (!html.includes('<td data-align="right"></td>')) return 'right alignment or empty cell did not render: ' + html;
+	if (!html.includes('<strong>Bold</strong>')) return 'inline formatting was lost: ' + html;
+	if (!html.includes('left | right')) return 'the escaped pipe was not restored: ' + html;
+	if (!html.includes('<code>x|y</code>')) return 'a code-span pipe kept its escape or split the row: ' + html;
+	return null;
+});
+
+check('GFM table: missing alignment stays plain and ragged rows are padded', () => {
+	const table = el('table',
+		el('thead', el('tr', el('th', 'A'), el('th', 'B'))),
+		el('tbody', el('tr', el('td', 'one')))
+	);
+	const actual = domToMarkdown(table);
+	const expected = '| A | B |\n| --- | --- |\n| one |  |';
+	if (actual !== expected) return `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
+	return null;
+});
+
+check('GFM table: a headerless grid emits a valid empty header', () => {
+	const first = el('td', 'one'); first.setAttribute('data-align', 'right');
+	const table = el('table', el('tbody', el('tr', first, el('td', 'two'))));
+	const actual = domToMarkdown(table);
+	const expected = '|  |  |\n| ---: | --- |\n| one | two |';
+	if (actual !== expected) return `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
+	return null;
+});
+
+check('/table replaces an empty block and inserts below a non-empty block', () => {
+	const empty = el('p', el('br'));
+	const emptySurface = el('div', empty);
+	const inserted = executeDocCommand(emptySurface, 'table', { blockEl: empty, doc: fakeDoc });
+	if (!inserted.changed || emptySurface.children[0].tagName !== 'TABLE') return 'the empty paragraph was not replaced';
+	if (inserted.focusEl.tagName !== 'TH') return 'the first header cell is not the focus target';
+	if (emptySurface.querySelector('table') !== inserted.focusEl.closest('table')) return 'the inserted table is disconnected';
+	const paragraph = el('p', 'keep');
+	const surface = el('div', paragraph);
+	const res = executeDocCommand(surface, 'table', { blockEl: paragraph, doc: fakeDoc });
+	if (!res.changed || surface.children.length !== 2) return 'the table did not land below the paragraph';
+	if (surface.children[0] !== paragraph || surface.children[1].tagName !== 'TABLE') return 'the paragraph changed or the order is wrong';
+	if (firstMatch('tab') !== 'table') return 'the slash filter cannot find Table';
+	return null;
+});
+
+check('a whole-table selection is an object, and prose transforms refuse it', () => {
+	const table = el('table',
+		el('thead', el('tr', el('th', 'Head'))),
+		el('tbody', el('tr', el('td', 'Body')))
+	);
+	const surface = el('div', table);
+	const blocks = getEditableBlocks(surface);
+	if (blocks.length !== 2 || blocks[0].tagName !== 'TH' || blocks[1].tagName !== 'TD') return 'cells are not editable blocks in order';
+	const extent = detectSelectionExtent(surface, {
+		anchor: { block: 0, offset: 0 }, focus: { block: 1, offset: 4 }, collapsed: false
+	});
+	if (extent.kind !== 'whole-block' || extent.blockKind !== 'table' || extent.topBlock !== table) return 'whole table was not detected: ' + JSON.stringify(extent);
+	const paragraph = el('p', 'after');
+	surface.appendChild(paragraph);
+	const transformed = transformMultipleBlocks(surface, [table, paragraph], 'ul', fakeDoc);
+	if (transformed.changed || surface.children[0] !== table || surface.children[1] !== paragraph) return 'a prose transform dissolved the table';
+	return null;
+});
+
+check('selecting all text in one cell never selects the whole table', () => {
+	const table = el('table',
+		el('thead', el('tr', el('th', 'Head'))),
+		el('tbody', el('tr', el('td', 'Body')))
+	);
+	const surface = el('div', table);
+	const extent = detectSelectionExtent(surface, {
+		anchor: { block: 0, offset: 0 }, focus: { block: 0, offset: 4 }, collapsed: false
+	});
+	if (extent.kind !== 'inline-partial') return 'cell text became an object selection: ' + JSON.stringify(extent);
+	if (extent.topBlock !== table) return 'the cell lost its table parent';
+	return null;
+});
 
 check('indentListItem nests the item under its previous sibling', () => {
 	const list = el('ul', el('li', 'one'), el('li', 'two'));

@@ -76,9 +76,10 @@ check('a fenced code block keeps its newlines and gains no <br>', () => {
 });
 
 check('an inline code span is untouched', () => {
-	const html = markdownToHtml('Text with `code` in it');
+	const html = markdownToHtml('Text with `code` and `<!-- literal -->` in it');
 	if (has(html, /<br>/)) return 'a <br> was inserted';
 	if (!has(html, /<code>code<\/code>/)) return 'the code span is missing';
+	if (!has(html, /<code>&lt;!-- literal --&gt;<\/code>/)) return 'a comment shown as inline code was removed';
 	return null;
 });
 

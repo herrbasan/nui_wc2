@@ -1200,6 +1200,47 @@ function splitFenceTokens(block) {
 	if (after.trim()) parts.push(after.trim());
 	return parts;
 }
+const TABLE_ALIGN_DELIMITERS = { left: ':---', center: ':---:', right: '---:' };
+
+function elementChildren(node) {
+	return node && node.children ? [...node.children] : [];
+}
+
+function rowCells(row) {
+	return elementChildren(row).filter(cell => cell.tagName === 'TH' || cell.tagName === 'TD');
+}
+
+function sectionRows(table, tagName) {
+	return elementChildren(table).filter(section => section.tagName === tagName)
+		.flatMap(section => elementChildren(section).filter(row => row.tagName === 'TR'));
+}
+
+/** One canonical GFM serializer for both table hosts; cell formatting stays host-owned. */
+export function tableToMarkdown(table, cellToMarkdown = null) {
+	const headerRows = sectionRows(table, 'THEAD');
+	const bodyRows = sectionRows(table, 'TBODY');
+	const rows = [...headerRows, ...bodyRows];
+	const columnCount = rows.reduce((count, row) => Math.max(count, rowCells(row).length), 0);
+	if (!columnCount) return '';
+	const header = headerRows.length ? rowCells(headerRows[0]) : [];
+	const alignmentRow = header.length ? header : (bodyRows.length ? rowCells(bodyRows[0]) : []);
+	const serializeCell = cell => {
+		if (!cell) return '';
+		const value = cellToMarkdown ? cellToMarkdown(cell) : String(cell.textContent || '');
+		return value.replace(/\s*\n+\s*/g, ' ').trim().replace(/\|/g, '\\|');
+	};
+	const line = cells => `| ${Array.from({ length: columnCount }, (_, i) => serializeCell(cells[i] || null)).join(' | ')} |`;
+	const delimiters = Array.from({ length: columnCount }, (_, i) => {
+		const align = alignmentRow[i] && alignmentRow[i].getAttribute('data-align');
+		return TABLE_ALIGN_DELIMITERS[align] || '---';
+	});
+	return [
+		line(header),
+		`| ${delimiters.join(' | ')} |`,
+		...bodyRows.map(row => line(rowCells(row)))
+	].join('\n');
+}
+
 // Markdown -> HTML for a plain CommonMark leaf. Structure (MD-Blocks sections,
 // blocks, columns) is handled above this; by the time text reaches here it is
 // content only.
@@ -1225,36 +1266,43 @@ function markdownCore(md) {
 	});
 	html = html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+	// Table rows are split before inline code is tokenized: GFM's `\|` escape
+	// also applies inside code spans, and tokenizing first would hide that pipe
+	// from the column splitter and leak the escape backslash into the code.
+	const inlineCode = [];
+
+	html = html.replace(/^[ \t]*\|(.+)\|\n[ \t]*\|([-:| ]+)\|\n((?:[ \t]*\|.+\|\n?)*)/gm, (match, header, sep, body) => {
+		// Split on unescaped pipes only: `\|` is a literal pipe inside a cell
+		// (GFM table escaping), never a column boundary. Unescaped after the split.
+		const splitCells = (row) => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
+		const alignments = splitCells(sep).map(delimiter => {
+			const value = delimiter.replace(/\s+/g, '');
+			if (/^:-+:$/.test(value)) return 'center';
+			if (/^:-+$/.test(value)) return 'left';
+			if (/^-+:$/.test(value)) return 'right';
+			return '';
+		});
+		const alignAttr = index => alignments[index] ? ` data-align="${alignments[index]}"` : '';
+		const headCells = splitCells(header).map((c, i) => `<th${alignAttr(i)}>${c}</th>`).join('');
+		const bodyRows = body.trim().split('\n').filter(r => r.trim()).map(row => {
+			const cells = splitCells(row).map((c, i) => `<td${alignAttr(i)}>${c}</td>`).join('');
+			return `<tr>${cells}</tr>`;
+		}).join('');
+		return `<table class="nui-table"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+	});
+
 	// Inline code spans -> tokens so the emphasis/bold/strike regexes below cannot
 	// mangle code content (e.g. `vita_ai_change_manager_v4.md` must stay literal,
 	// not become <em>). Restored as <code> last, after fenced code blocks.
-	const inlineCode = [];
 	html = html.replace(/`([^`]+)`/g, (match, code) => {
 		const token = `\uE100${inlineCode.length}\uE101`;
 		inlineCode.push({ token, code });
 		return token;
 	});
 
-	// HTML comments are invisible in every other Markdown renderer, so they are
-	// dropped here too — including MD-Blocks directives (`<!-- mb:block -->`), which a
-	// structure-aware renderer consumes from the source before it reaches this
-	// converter. Fenced and inline code were tokenized above, so a comment shown as
-	// an example stays literal. Comments are matched in their escaped form because
-	// escaping has already run; an unterminated `<!--` is left visible rather than
-	// swallowing the rest of the document.
+	// Comments are removed only after both code forms are tokens, so an HTML comment
+	// shown as a code example stays literal. Unterminated comments remain visible.
 	html = html.replace(/&lt;!--[\s\S]*?--&gt;/g, '');
-
-	html = html.replace(/^[ \t]*\|(.+)\|\n[ \t]*\|([-:| ]+)\|\n((?:[ \t]*\|.+\|\n?)*)/gm, (match, header, sep, body) => {
-		// Split on unescaped pipes only: `\|` is a literal pipe inside a cell
-		// (GFM table escaping), never a column boundary. Unescaped after the split.
-		const splitCells = (row) => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
-		const headCells = splitCells(header).map(c => `<th>${c}</th>`).join('');
-		const bodyRows = body.trim().split('\n').filter(r => r.trim()).map(row => {
-			const cells = splitCells(row).map(c => `<td>${c}</td>`).join('');
-			return `<tr>${cells}</tr>`;
-		}).join('');
-		return `<table class="nui-table"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
-	});
 
 	html = html.replace(/^[ \t]*(#{1,6})\s+(.+)$/gm, (match, hashes, text) => `<h${hashes.length}>${text}</h${hashes.length}>`);
 
