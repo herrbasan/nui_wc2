@@ -3813,6 +3813,69 @@ nui.registerPage('experiments/table-editor', {
 	}
 });
 
+nui.registerPage('experiments/doc-editor', {
+	html: 'experiments/doc-editor.html',
+	async init(element, params, nui) {
+		// The dev auto-loader resolves NUI/lib/modules/{tag}.js for addon elements in
+		// the DOM, but the stylesheet is a separate concern and is linked explicitly.
+		if (!document.querySelector('link[data-doc-editor-css]')) {
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = '../NUI/css/modules/nui-doc-editor.css';
+			link.dataset.docEditorCss = '';
+			document.head.appendChild(link);
+		}
+		if (!customElements.get('nui-doc-editor')) {
+			await import('../../NUI/lib/modules/nui-doc-editor.js');
+		}
+		await customElements.whenDefined('nui-doc-editor');
+
+		const editor = element.querySelector('#de-main');
+		const mdOut = element.querySelector('#de-md code');
+		const preview = element.querySelector('#de-preview');
+		const log = element.querySelector('#de-log');
+
+		// A document with every inline mark the Slice 1 toolbar can toggle, both
+		// link flavours, a nested list and a blockquote -- the round-trip check
+		// is only meaningful if the source exercises the serializer.
+		const SAMPLE = [
+			'## The Shape of a Document',
+			'',
+			'A paragraph with **bold**, *italic*, ~~strikethrough~~ and `inline code`.',
+			'Read the [guide link](docs/guide.md) or visit [NUI](https://example.com).',
+			'',
+			'Übung macht den Meister — café & naïve; punctuation stays intact, and so',
+			'does "quoted text", (parentheses), colons: semicolons; and em dashes.',
+			'',
+			'- First level item',
+			'  - Nested item',
+			'    - Deeper still',
+			'- Second level item',
+			'',
+			'> A blockquote keeps its own voice,',
+			'> even across lines.',
+			''
+		].join('\n');
+
+		function renderExport() {
+			const md = editor.serialize();
+			if (mdOut) mdOut.textContent = md;
+			if (preview) preview.innerHTML = nui.util.markdownToHtml(md, { frontmatter: 'strip' });
+			return md;
+		}
+
+		editor.addEventListener('nui-change', (e) => {
+			renderExport();
+			if (log) {
+				log.textContent = `Last change: ${e.detail?.type ?? 'edit'} at ${new Date().toLocaleTimeString()}`;
+			}
+		});
+
+		editor.load(SAMPLE);
+		renderExport();
+	}
+});
+
 // ── Documentation ──
 
 nui.registerPage('documentation/cheatsheet', {

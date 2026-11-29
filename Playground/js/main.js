@@ -363,6 +363,7 @@ const navigationData = [
 			{ label: 'Slide Layout', href: '#page=experiments/slides-layout' },
 			{ label: 'Slide Patterns', href: '#page=experiments/slides-patterns' },
 			{ label: 'Table Editor', href: '#page=experiments/table-editor' },
+			{ label: 'Doc Editor', href: '#page=experiments/doc-editor' },
 			{ label: 'Format Round-trip', href: '#page=experiments/format-roundtrip' },
 			{ label: 'JSON Model', href: '#page=experiments/json-model' },
 			{ label: 'JSON Grid', href: '#page=experiments/json-grid' }
