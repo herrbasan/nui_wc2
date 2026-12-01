@@ -483,9 +483,13 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 	position: absolute;
 	bottom: 100%;
 	left: 0;
-	right: 0;
-	width: fit-content;
-	margin-inline: auto;
+	/* Sized to its content and placed by JS in the chrome's coordinate space (see
+	   placeZone). It is centred on the table, but it must not INHERIT the table's
+	   width: inside a narrow column `fit-content` resolved to the column's box and
+	   squeezed the buttons into one another. `max-width: 100%` from the shared
+	   toolbar rule does the same thing, so it is released here too. */
+	width: max-content;
+	max-width: none;
 	max-height: 4rem;
 	margin-bottom: var(--nui-space-half);
 	z-index: 26;

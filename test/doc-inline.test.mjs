@@ -487,7 +487,8 @@ class FakeText {
 
 const fakeDoc = {
 	createElement: tagName => new FakeElement(tagName),
-	createTextNode: data => new FakeText(data)
+	createTextNode: data => new FakeText(data),
+	defaultView: { prompt: () => 'pic.png' }
 };
 
 function el(tagName, ...children) {
@@ -555,6 +556,77 @@ check('/table replaces an empty block and inserts below a non-empty block', () =
 	if (!res.changed || surface.children.length !== 2) return 'the table did not land below the paragraph';
 	if (surface.children[0] !== paragraph || surface.children[1].tagName !== 'TABLE') return 'the paragraph changed or the order is wrong';
 	if (firstMatch('tab') !== 'table') return 'the slash filter cannot find Table';
+	return null;
+});
+
+check('/columns wraps plain prose into a real main/section and inserts two slots', () => {
+	if (firstMatch('columns') !== 'columns') return 'the table alias shadows the columns command';
+	const paragraph = el('p', 'keep');
+	const surface = el('div', paragraph);
+	const res = executeDocCommand(surface, 'columns', { blockEl: paragraph, doc: fakeDoc });
+	if (!res.changed) return 'the columns command was refused';
+	const main = surface.children[0];
+	if (main.tagName !== 'MAIN' || main.getAttribute('data-mb-path') !== 'm0') return 'plain prose was not wrapped in main';
+	const section = main.children[0];
+	if (section.tagName !== 'SECTION' || section.getAttribute('data-mb-path') !== 'm0/s0') return 'plain prose was not wrapped in a section';
+	const columns = section.children[1];
+	if (!columns || columns.getAttribute('data-nde-kind') !== 'columns') return 'columns did not land after the original prose';
+	if (columns.children.length !== 2 || columns.children.some(col => col.getAttribute('data-nde-kind') !== 'col')) return 'two column slots were not created';
+	if (res.focusEl !== columns.children[0].children[0]) return 'the first column did not receive focus';
+	return null;
+});
+
+check('/card inserts a preset block without discarding the current paragraph', () => {
+	const paragraph = el('p', 'keep');
+	const surface = el('div', paragraph);
+	const res = executeDocCommand(surface, 'card', { blockEl: paragraph, doc: fakeDoc });
+	if (!res.changed) return 'the card command was refused';
+	const section = surface.children[0].children[0];
+	const card = section.children[1];
+	if (!card || card.getAttribute('data-nde-preset') !== 'card:note') return 'the note-card preset is missing';
+	if (section.children[0] !== paragraph) return 'the current paragraph was discarded';
+	if (res.focusEl.parentElement !== card) return 'the card did not receive the caret';
+	return null;
+});
+
+check('/section creates a sibling section and moves the caret into it', () => {
+	const paragraph = el('p', 'keep');
+	const surface = el('div', paragraph);
+	const res = executeDocCommand(surface, 'section', { blockEl: paragraph, doc: fakeDoc });
+	if (!res.changed) return 'the section command was refused';
+	const main = surface.children[0];
+	if (main.children.length !== 2) return 'a sibling section was not created';
+	const section = main.children[1];
+	if (section.getAttribute('data-nde-kind') !== 'section') return 'the new section metadata is missing';
+	if (res.focusEl.parentElement !== section) return 'the new section did not receive the caret';
+	return null;
+});
+
+check('/image inserts a real media figure and refuses table layout inside quotes', () => {
+	const paragraph = el('p', 'keep');
+	const surface = el('div', paragraph);
+	const res = executeDocCommand(surface, 'image', { blockEl: paragraph, doc: fakeDoc });
+	if (!res.changed) return 'the image command was refused';
+	const section = surface.children[0].children[0];
+	const figure = section.children[1];
+	if (!figure || figure.getAttribute('data-nde-preset') !== 'image') return 'the image block is missing';
+	const img = figure.querySelector('img');
+	if (!img || img.getAttribute('src') !== 'pic.png') return 'the prompted destination was not used';
+	const quote = el('blockquote', el('p', 'quoted'));
+	const quoted = executeDocCommand(el('div', quote), 'table', { blockEl: quote.children[0], doc: fakeDoc });
+	if (quoted.changed || !quoted.disallowed) return 'a table was allowed inside a blockquote';
+	return null;
+});
+
+check('unsafe image input is rejected without throwing or changing the document', () => {
+	const paragraph = el('p', 'keep');
+	const surface = el('div', paragraph);
+	const previous = fakeDoc.defaultView.prompt;
+	fakeDoc.defaultView.prompt = () => 'javascript:alert(1)';
+	const res = executeDocCommand(surface, 'image', { blockEl: paragraph, doc: fakeDoc });
+	fakeDoc.defaultView.prompt = previous;
+	if (res.changed || !res.message) return 'unsafe input was not rejected with a visible reason';
+	if (surface.children[0] !== paragraph || surface.children.length !== 1) return 'the document changed';
 	return null;
 });
 
@@ -1118,6 +1190,15 @@ check('setCodeLanguage falls back to the pre and strips unsafe characters', () =
 	if (pre.getAttribute('data-lang') !== 'C++script') return 'the sanitized value did not land';
 	const spaced = el('pre', el('code'));
 	if (setCodeLanguage(spaced, ' js ').lang !== 'js') return 'whitespace survived';
+	return null;
+});
+
+check('domToMarkdown reads a fence language from the inner code element', () => {
+	const code = el('code', 'const answer = 42;');
+	code.setAttribute('data-lang', 'js');
+	const pre = el('pre', code);
+	const out = domToMarkdown(el('div', pre));
+	if (!out.startsWith('```js\n')) return 'the inner code language was lost: ' + JSON.stringify(out);
 	return null;
 });
 

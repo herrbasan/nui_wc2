@@ -105,6 +105,9 @@ editor.destroy();         // remove all chrome, restore the DOM
 
 `options.chromeHost` sets which ancestor the overlay anchors to — required when
 the table's parent is a scroll container that would clip the chrome.
+`options.chromeBounds` optionally names the element whose box the zone may use for
+placement (the document editor passes its host frame). Without it the viewport is the
+limit.
 `setControlsVisible(false)` hides the zone without discarding the cell range. The
 document editor uses this while inline text formatting owns the current intent.
 
@@ -222,9 +225,16 @@ value, so they cannot disagree with one another. Alignment in the zone applies t
 All panel-style controls live in **one overlay zone above the table's top edge**.
 It grows upward, is capped at ~4rem, and never displaces the table or the
 document. It is a floating pill — a one-device-pixel `--border-shade2` edge plus
-elevation — **centred over the table**, and it holds a **fixed width**: nothing
-about the current selection may resize it, or the controls slide sideways out
-from under the pointer that is reaching for them.
+elevation — **centred over the table**, and it is **sized by its content**: nothing
+about the current selection may resize it, or the controls slide sideways out from
+under the pointer that is reaching for them.
+
+It is also **not sized by the table**: the zone is a toolbar, so it is placed by JS
+in the chrome's coordinate space and clamped to `chromeBounds` and the viewport. A
+table inside a narrow column used to lend the toolbar the column's width, which
+squeezed the buttons into one another until the last one was cut off at the
+container's edge. Centred on the table, free to be wider than it, clamped to the
+frame — that is the rule.
 
 The zone sits close to the table, and lifts only when a **column** grip is in the
 band above the top edge, which is the one thing that occupies it. Row grips sit

@@ -129,6 +129,9 @@ function setupTableEditor(table, options = {}) {
 	const editable = options.editable !== false && !hostOwned;
 
 	const parent = options.chromeHost || table.parentElement;
+	// When the chrome lives outside the content box, its bounds — not the table's —
+	// are what the toolbar may use. Without one the viewport is the only limit.
+	const bounds = options.chromeBounds || null;
 	// The stylesheet's in-place selectors key off this marker, so an enhanced table
 	// is styled the same whether it is slotted in <nui-table-editor> or enhanced
 	// inside someone else's document.
@@ -503,6 +506,9 @@ function setupTableEditor(table, options = {}) {
 		// reaching for a button becomes a moving target.
 
 		zone.open = controlsAllowed;
+		// The zone's own width changes with its content (Paste appears, labels grow),
+		// so placement follows every rebuild.
+		placeZone();
 
 		// Put focus back on the control that had it, so pressing one zone button
 		// does not silently move the user out of the toolbar.
@@ -1396,6 +1402,31 @@ function setupTableEditor(table, options = {}) {
 		// Grips are rebuilt from the selection, not toggled -- see buildGrips(). It
 		// runs on every measure, so a resize keeps a spanning grip sized correctly.
 		buildGrips();
+		placeZone();
+	}
+
+	/**
+	 * The zone is a TOOLBAR, so it is placed in the chrome's coordinate space and
+	 * clamped there (plus the viewport) — never to the table's own box. Centred on
+	 * the table is right; sized by it is not: a table inside a narrow column used to
+	 * borrow the column's width, and its buttons squeezed into each other until the
+	 * last one was cut off at the container's edge.
+	 */
+	function placeZone() {
+		const width = zone.offsetWidth;
+		if (!width) return;
+		const rect = table.getBoundingClientRect();
+		let min = 8;
+		let max = window.innerWidth - width - 8;
+		if (bounds) {
+			const b = bounds.getBoundingClientRect();
+			min = Math.max(min, b.left + 8);
+			max = Math.min(max, b.right - width - 8);
+		}
+		if (max < min) max = min;
+		const left = Math.min(Math.max(rect.left + (rect.width - width) / 2, min), max);
+		// The containing block is the overlay, so the value is relative to the table.
+		zone.style.left = `${Math.round(left - rect.left)}px`;
 	}
 
 	/**

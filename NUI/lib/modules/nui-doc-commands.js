@@ -5,6 +5,12 @@
 // caller. That keeps the catalogue importable by a plain Node test.
 
 import { getEditableBlocks, getSelectionBlocksRange } from './nui-doc-inline.js';
+import {
+	nearestScope,
+	nearestTopBlock,
+	commandAllowed,
+	classifyElement
+} from './nui-doc-layout.js';
 
 const LIST_TAGS = new Set(['UL', 'OL']);
 
@@ -25,8 +31,12 @@ export const DOC_COMMANDS = [
 	{ id: 'ol', group: 'Blocks', label: 'Numbered list', icon: 'format_list_numbered', aliases: ['ol', 'number', 'numbered', 'ordered', '1'], kind: 'convert' },
 	{ id: 'blockquote', group: 'Blocks', label: 'Blockquote', icon: 'format_quote', aliases: ['quote', 'blockquote', 'callout', '>'], kind: 'convert' },
 	{ id: 'code', group: 'Blocks', label: 'Code block', icon: 'code', aliases: ['code', 'pre', 'fence', 'snippet'], kind: 'insert' },
-	{ id: 'table', group: 'Blocks', label: 'Table', icon: 'grid_on', aliases: ['table', 'grid', 'columns'], kind: 'insert' },
-	{ id: 'hr', group: 'Blocks', label: 'Divider', icon: 'drag_handle', aliases: ['hr', 'divider', 'rule', 'line', '---'], kind: 'insert' }
+	{ id: 'table', group: 'Blocks', label: 'Table', icon: 'grid_on', aliases: ['table', 'grid'], kind: 'insert' },
+	{ id: 'hr', group: 'Blocks', label: 'Divider', icon: 'drag_handle', aliases: ['hr', 'divider', 'rule', 'line', '---'], kind: 'insert' },
+	{ id: 'section', group: 'Layout', label: 'Section', badge: '§', aliases: ['section', 'slide', 'page', 'break'], kind: 'insert' },
+	{ id: 'columns', group: 'Layout', label: 'Two columns', icon: 'view_column', aliases: ['columns', 'column', 'cols', 'split', '2col'], kind: 'insert' },
+	{ id: 'card', group: 'Layout', label: 'Note card', badge: '▣', aliases: ['card', 'note', 'callout', 'preset'], kind: 'insert' },
+	{ id: 'image', group: 'Layout', label: 'Image block', icon: 'image', aliases: ['image', 'img', 'media', 'figure', 'hero'], kind: 'insert' }
 ];
 
 // ── filtering ───────────────────────────────────────────────────────────────
@@ -125,11 +135,7 @@ function isBlankBlock(el) {
 }
 
 function topLevelAncestor(el, surface) {
-	let node = el;
-	while (node.parentElement && node.parentElement !== surface && surface.contains(node.parentElement)) {
-		node = node.parentElement;
-	}
-	return node;
+	return nearestTopBlock(el, surface);
 }
 
 // Replaces `container` with a clone holding everything before `child`, the child
@@ -219,9 +225,8 @@ function liftOutOfBlockquote(blockEl, doc) {
 	return blockEl;
 }
 
-function hoistOutOfContainers(blockEl, doc) {
-	const node = liftOutOfList(blockEl);
-	return node.closest('blockquote') ? liftOutOfBlockquote(node, doc) : node;
+function hoistOutOfLists(blockEl) {
+	return liftOutOfList(blockEl);
 }
 
 // Nested lists are structure, not inline content: they follow the converted block
@@ -345,17 +350,32 @@ export function deleteBlock(surface, blockEl) {
 // ── selection extent & block order ──────────────────────────────────────────
 
 export function topLevelBlockOf(surface, el) {
-	if (!surface || !el) return null;
-	let node = el;
-	while (node && node.parentElement !== surface) node = node.parentElement;
-	return node && node.parentElement === surface ? node : null;
+	const scope = nearestScope(el, surface);
+	if (scope.kind === 'blockquote') return scope.element;
+	return nearestTopBlock(el, surface);
 }
 
 export function getTopLevelBlocks(surface) {
 	if (!surface) return [];
-	const blocks = [...surface.children];
-	const last = blocks[blocks.length - 1];
-	if (last && last.tagName === 'P' && last.hasAttribute('data-nde-trailing')) blocks.pop();
+	const blocks = [];
+	const visit = container => {
+		for (const child of [...container.children]) {
+			if (child.hasAttribute('data-nde-chrome')) continue;
+			if (child.hasAttribute('data-nde-trailing') && child === container.lastElementChild) continue;
+			const classes = String(child.getAttribute('class') || '').split(/\s+/);
+			if (classes.includes('nui-blocks-chrome')) {
+				visit(child);
+				continue;
+			}
+			const kind = classifyElement(child);
+			if (kind === 'main' || kind === 'section' || kind === 'columns' || kind === 'col' || kind === 'block') {
+				visit(child);
+			} else if (kind) {
+				blocks.push(child);
+			}
+		}
+	};
+	visit(surface);
 	return blocks;
 }
 
@@ -492,19 +512,30 @@ export function detectSelectionExtent(surface, saved) {
 		kind: 'multi-block', blockEl: startEl, topBlock,
 		blocks: blocks.slice(range.startBlock, range.endBlock + 1),
 		topBlocks,
+		crossScope: topBlocks.some(block => block.parentElement !== topBlocks[0].parentElement),
 		hasTable: topBlocks.some(block => block.tagName === 'TABLE' || Boolean(block.querySelector('table')))
 	};
 }
 
 export function moveTopBlock(surface, topBlock, boundaryIndex) {
-	const blocks = getTopLevelBlocks(surface);
+	if (!topBlock || !topBlock.parentElement) return { changed: false, topBlock };
+	const parent = topBlock.parentElement;
+	const scoped = getTopLevelBlocks(surface).filter(block => block.parentElement === parent);
+	const blocks = scoped.includes(topBlock)
+		? scoped
+		: [...parent.children].filter(child =>
+			!child.hasAttribute('data-nde-trailing') &&
+			!child.hasAttribute('data-nde-chrome') &&
+			!child.classList.contains('nui-blocks-chrome') &&
+			classifyElement(child)
+		);
 	const fromIndex = blocks.indexOf(topBlock);
 	if (fromIndex === -1) return { changed: false, topBlock };
 	if (boundaryIndex === fromIndex || boundaryIndex === fromIndex + 1) return { changed: false, topBlock };
 	const remaining = blocks.filter(block => block !== topBlock);
 	const insertIdx = boundaryIndex > fromIndex ? boundaryIndex - 1 : boundaryIndex;
-	const trailing = [...surface.children].find(el => el.tagName === 'P' && el.hasAttribute('data-nde-trailing')) || null;
-	surface.insertBefore(topBlock, remaining[insertIdx] || trailing);
+	const trailing = [...parent.children].find(el => el.tagName === 'P' && el.hasAttribute('data-nde-trailing')) || null;
+	parent.insertBefore(topBlock, remaining[insertIdx] || trailing);
 	return { changed: true, topBlock };
 }
 
@@ -566,12 +597,15 @@ function fillLeaf(target, nodes) {
 }
 
 export function transformMultipleBlocks(surface, topBlocks, commandId, doc = surface && surface.ownerDocument) {
-	if (!surface || !Array.isArray(topBlocks) || !MULTI_BLOCK_TARGETS.has(commandId)) return { changed: false };
+	if (!surface || !Array.isArray(topBlocks) || !topBlocks.length || !MULTI_BLOCK_TARGETS.has(commandId)) return { changed: false };
+	const parent = topBlocks[0].parentElement;
+	if (!parent || topBlocks.some(block => block.parentElement !== parent)) return { changed: false };
+	if (!commandAllowed(nearestScope(topBlocks[0], surface).kind, commandId)) return { changed: false };
 	const wanted = new Set(topBlocks);
-	// surface.children order is document order; the filter also drops a stale
-	// reference and the non-document landing paragraph.
-	const blocks = [...surface.children].filter(node =>
-		wanted.has(node) && !(node.tagName === 'P' && node.hasAttribute('data-nde-trailing'))
+	// Scope order is document order; the filter also drops stale references and
+	// the non-document landing paragraph.
+	const blocks = getTopLevelBlocks(surface).filter(node =>
+		node.parentElement === parent && wanted.has(node) && !(node.tagName === 'P' && node.hasAttribute('data-nde-trailing'))
 	);
 	if (!blocks.length) return { changed: false };
 	// A table is an object boundary: prose transforms must never dissolve it into
@@ -589,7 +623,7 @@ export function transformMultipleBlocks(surface, topBlocks, commandId, doc = sur
 			fillLeaf(li, nodes);
 			list.appendChild(li);
 		}
-		surface.insertBefore(list, firstTop);
+		parent.insertBefore(list, firstTop);
 		for (const block of blocks) block.remove();
 		return { changed: true, selectEl: list };
 	}
@@ -601,7 +635,7 @@ export function transformMultipleBlocks(surface, topBlocks, commandId, doc = sur
 			fillLeaf(p, nodes);
 			bq.appendChild(p);
 		}
-		surface.insertBefore(bq, firstTop);
+		parent.insertBefore(bq, firstTop);
 		for (const block of blocks) block.remove();
 		return { changed: true, selectEl: bq };
 	}
@@ -612,7 +646,7 @@ export function transformMultipleBlocks(surface, topBlocks, commandId, doc = sur
 		fillLeaf(p, nodes);
 		made.push(p);
 	}
-	for (const p of made) surface.insertBefore(p, firstTop);
+	for (const p of made) parent.insertBefore(p, firstTop);
 	for (const block of blocks) block.remove();
 	return { changed: true, selectRange: { firstEl: made[0], lastEl: made[made.length - 1] } };
 }
@@ -817,13 +851,117 @@ function convertWholeContainer(container, commandId, doc) {
 	};
 }
 
+function emptyParagraph(doc) {
+	const p = doc.createElement('p');
+	p.appendChild(doc.createElement('br'));
+	return p;
+}
+
+// Plain Markdown has no rendered main/section until structure is inserted. Wrap its
+// existing prose in the same containers the renderer will use from now on and stamp
+// the original single md run, so the source context can splice old and new content.
+export function ensureLayoutSurface(surface) {
+	const hasMain = [...surface.children].some(el => String(el.getAttribute('class') || '').split(/\s+/).includes('nui-blocks-main'));
+	if (hasMain) return;
+	const doc = surface.ownerDocument;
+	const main = doc.createElement('main');
+	main.className = 'nui-blocks-main';
+	main.setAttribute('data-mb-path', 'm0');
+	const section = doc.createElement('section');
+	section.className = 'nui-blocks-section';
+	section.setAttribute('data-mb-path', 'm0/s0');
+	const children = [...surface.childNodes];
+	for (const child of children) section.appendChild(child);
+	const first = [...section.children].find(el => !el.hasAttribute('data-nde-trailing'));
+	if (first && !first.hasAttribute('data-mb-path')) first.setAttribute('data-mb-path', 'm0/s0/n0');
+	main.appendChild(section);
+	surface.appendChild(main);
+}
+
+function insertStructuralAtCaret(surface, blockEl, node, empty) {
+	if (empty) {
+		const target = hoistOutOfLists(blockEl);
+		target.parentNode.replaceChild(node, target);
+		return;
+	}
+	const top = nearestTopBlock(blockEl, surface);
+	top.parentNode.insertBefore(node, top.nextSibling);
+}
+
+function makeColumns(doc) {
+	const columns = doc.createElement('div');
+	columns.className = 'nui-blocks-columns';
+	columns.setAttribute('data-cols', '2');
+	columns.setAttribute('data-nde-kind', 'columns');
+	columns.setAttribute('data-nde-weights', '[1,1]');
+	const first = emptyParagraph(doc);
+	for (const content of [first, emptyParagraph(doc)]) {
+		const col = doc.createElement('div');
+		col.className = 'nui-blocks-col';
+		col.setAttribute('data-nde-kind', 'col');
+		col.appendChild(content);
+		columns.appendChild(col);
+	}
+	return { columns, first };
+}
+
+function makeCard(doc) {
+	const card = doc.createElement('aside');
+	card.className = 'nui-blocks-block nui-preset-card nui-variant-note';
+	card.setAttribute('role', 'note');
+	card.setAttribute('data-nde-kind', 'block');
+	card.setAttribute('data-nde-preset', 'card:note');
+	const p = emptyParagraph(doc);
+	card.appendChild(p);
+	return { card, p };
+}
+
+function makeImageBlock(doc, src) {
+	const figure = doc.createElement('figure');
+	figure.className = 'nui-blocks-block nui-blocks-media nui-blocks-image nui-preset-image';
+	figure.setAttribute('data-nde-kind', 'block');
+	figure.setAttribute('data-nde-preset', 'image');
+	const plate = doc.createElement('p');
+	const img = doc.createElement('img');
+	img.setAttribute('src', src);
+	img.setAttribute('alt', 'Image description');
+	img.setAttribute('loading', 'lazy');
+	plate.appendChild(img);
+	const caption = emptyParagraph(doc);
+	const figcaption = doc.createElement('figcaption');
+	figcaption.appendChild(caption);
+	figure.appendChild(plate);
+	figure.appendChild(figcaption);
+	return { figure, caption };
+}
+
 export function executeDocCommand(surface, commandId, { blockEl, slashRange = null, wholeContainer = null, doc = surface.ownerDocument } = {}) {
 	if (!surface || !blockEl || !blockEl.parentNode) {
 		throw new TypeError('executeDocCommand needs a connected surface and block element');
 	}
+	const scope = nearestScope(blockEl, surface);
+	if (!commandAllowed(scope.kind, commandId)) {
+		return { changed: false, focusEl: blockEl, disallowed: true, scope: scope.kind };
+	}
 	if (wholeContainer && surface.contains(wholeContainer)) {
 		const whole = convertWholeContainer(wholeContainer, commandId, doc);
 		if (whole) return whole;
+	}
+	const structural = commandId === 'section' || commandId === 'columns' || commandId === 'card' || commandId === 'image';
+	let imageSource = '';
+	if (structural) {
+		if (commandId === 'image') {
+			const win = doc.defaultView;
+			if (!win || typeof win.prompt !== 'function') {
+				return { changed: false, focusEl: blockEl, message: 'Image insertion needs a browser prompt' };
+			}
+			imageSource = String(win.prompt('Image destination (URL or relative path)', '') || '').trim();
+			if (!imageSource) return { changed: false, focusEl: blockEl };
+			if (/^\s*(javascript|vbscript|data):/i.test(imageSource)) {
+				return { changed: false, focusEl: blockEl, message: 'Unsafe image destination; use an http(s) URL or a relative path' };
+			}
+		}
+		ensureLayoutSurface(surface);
 	}
 	const caret = slashRange ? Math.max(0, slashRange.start) : 0;
 	removeSlashRange(blockEl, slashRange, doc);
@@ -844,7 +982,7 @@ export function executeDocCommand(surface, commandId, { blockEl, slashRange = nu
 		code.appendChild(doc.createElement('br'));
 		pre.appendChild(code);
 		if (empty) {
-			const target = hoistOutOfContainers(blockEl, doc);
+			const target = hoistOutOfLists(blockEl);
 			target.parentNode.replaceChild(pre, target);
 		} else {
 			// A block with text keeps it: the code block lands below, like a divider.
@@ -876,7 +1014,7 @@ export function executeDocCommand(surface, commandId, { blockEl, slashRange = nu
 		table.appendChild(thead);
 		table.appendChild(tbody);
 		if (empty) {
-			const target = hoistOutOfContainers(blockEl, doc);
+			const target = hoistOutOfLists(blockEl);
 			target.parentNode.replaceChild(table, target);
 		} else {
 			const top = topLevelAncestor(blockEl, surface);
@@ -892,13 +1030,50 @@ export function executeDocCommand(surface, commandId, { blockEl, slashRange = nu
 		nextP.appendChild(doc.createElement('br'));
 		fragment.appendChild(nextP);
 		if (empty) {
-			const target = hoistOutOfContainers(blockEl, doc);
+			const target = hoistOutOfLists(blockEl);
 			target.parentNode.replaceChild(fragment, target);
 		} else {
 			const top = topLevelAncestor(blockEl, surface);
 			top.parentNode.insertBefore(fragment, top.nextSibling);
 		}
 		return { changed: true, focusEl: nextP, caretOffset: 0 };
+	}
+
+	if (commandId === 'section') {
+		const section = doc.createElement('section');
+		section.className = 'nui-blocks-section';
+		section.setAttribute('data-nde-kind', 'section');
+		const p = emptyParagraph(doc);
+		section.appendChild(p);
+		const current = nearestScope(blockEl, surface);
+		if (current.kind === 'section') {
+			current.element.parentNode.insertBefore(section, current.element.nextSibling);
+			if (empty) blockEl.remove();
+		} else if (current.kind === 'main') {
+			current.element.appendChild(section);
+			if (empty) blockEl.remove();
+		} else {
+			throw new Error('a section command needs a main or section scope');
+		}
+		return { changed: true, focusEl: p, caretOffset: 0 };
+	}
+
+	if (commandId === 'columns') {
+		const { columns, first } = makeColumns(doc);
+		insertStructuralAtCaret(surface, blockEl, columns, empty);
+		return { changed: true, focusEl: first, caretOffset: 0 };
+	}
+
+	if (commandId === 'card') {
+		const { card, p } = makeCard(doc);
+		insertStructuralAtCaret(surface, blockEl, card, empty);
+		return { changed: true, focusEl: p, caretOffset: 0 };
+	}
+
+	if (commandId === 'image') {
+		const { figure, caption } = makeImageBlock(doc, imageSource);
+		insertStructuralAtCaret(surface, blockEl, figure, empty);
+		return { changed: true, focusEl: caption, caretOffset: 0 };
 	}
 
 	throw new TypeError('unknown document command: ' + commandId);

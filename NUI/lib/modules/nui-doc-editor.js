@@ -10,11 +10,19 @@ import { markdownToHtml } from '../../markdown.js';
 import { setupTableEditor } from './nui-table-editor.js';
 import { makeContextButton, makeContextSeparator } from './nui-context-toolbar.js';
 import {
+	createSourceContext,
+	serializeDocumentDetailed,
+	nearestScope,
+	nearestTopBlock,
+	commandAllowed,
+	canInsert,
+	classifyElement
+} from './nui-doc-layout.js';
+import {
 	saveSelection,
 	restoreSelection,
 	querySelectionState,
 	applyFormatToSelection,
-	domToMarkdown,
 	domToRuns,
 	getEditableBlocks,
 	sanitizePastedHtmlToMarkdown
@@ -32,14 +40,55 @@ import {
 	topLevelBlockOf,
 	moveTopBlock,
 	transformMultipleBlocks,
-	setCodeLanguage
+	setCodeLanguage,
+	ensureLayoutSurface
 } from './nui-doc-commands.js';
 
 const HISTORY_LIMIT = 100;
 const INPUT_FLUSH_DELAY = 300;
+// Spatially honest click zones: Select (pink), Add (cyan), and container top rims
+// all share ONE uniform height per density across the entire document.
+const DENSITY_SPECS = {
+	compact: { label: 'Compact', selectH: 10, insertH: 10 },
+	cozy: { label: 'Cozy', selectH: 16, insertH: 16 },
+	touch: { label: 'Touch', selectH: 24, insertH: 24 }
+};
 const UNSAFE_URL = /^\s*(javascript|vbscript|data):/i;
 const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
 const LIST_TAGS = new Set(['UL', 'OL']);
+
+const SEC_FAMILIES = new Set(['', 'cover', 'band']);
+const SEC_MODELED = new Set(['cover', 'band', 'bleed', 'inverted', 'square', 'banner', 'strip']);
+
+const CARD_PRESETS = [
+	{ value: 'card', label: 'Plain Card' },
+	{ value: 'card:note', label: 'Note' },
+	{ value: 'card:warning', label: 'Warning' },
+	{ value: 'card:good', label: 'Good' },
+	{ value: 'card:danger', label: 'Danger' },
+	{ value: 'card:stat', label: 'Stat' },
+	{ value: 'card:quote', label: 'Quote' }
+];
+
+const TABLE_PRESETS = [
+	{ value: '', label: 'Default Grid' },
+	{ value: 'table:clean', label: 'Clean' },
+	{ value: 'table:clean:fit', label: 'Clean + Data-fit' },
+	{ value: 'table:specs', label: 'Spec Sheet' }
+];
+
+const PROFILE_SPECS = [
+	{ id: 'web', label: 'Web', icon: 'wysiwyg' },
+	{ id: 'print', label: 'Print', icon: 'print' },
+	{ id: 'slides', label: 'Slides', icon: 'smart_display' }
+];
+
+const TEXT_LEVELS = [
+	{ cmd: 'p', label: 'P', title: 'Paragraph' },
+	{ cmd: 'h1', label: 'H1', title: 'Heading 1' },
+	{ cmd: 'h2', label: 'H2', title: 'Heading 2' },
+	{ cmd: 'h3', label: 'H3', title: 'Heading 3' }
+];
 
 const TOOLBAR_BUTTONS = [
 	{ cmd: 'strong', icon: 'format_bold', label: 'Bold (Ctrl+B)' },
@@ -125,6 +174,21 @@ function setupDocEditor(host) {
 	langInput.placeholder = 'lang';
 	langInput.setAttribute('aria-label', 'Code language');
 
+	const zonesLayer = doc.createElement('div');
+	zonesLayer.className = 'nde-zones';
+	zonesLayer.setAttribute('contenteditable', 'false');
+	zonesLayer.setAttribute('data-nde-chrome', '');
+	chrome.appendChild(zonesLayer);
+
+	const activeFrameTag = doc.createElement('div');
+	activeFrameTag.className = 'nde-frame-tag is-active';
+	activeFrameTag.setAttribute('aria-hidden', 'true');
+	const hoverFrameTag = doc.createElement('div');
+	hoverFrameTag.className = 'nde-frame-tag is-hover';
+	hoverFrameTag.setAttribute('aria-hidden', 'true');
+	chrome.appendChild(activeFrameTag);
+	chrome.appendChild(hoverFrameTag);
+
 	toolbar.appendChild(row);
 	toolbar.appendChild(linkBar);
 	toolbar.appendChild(modeSep);
@@ -158,11 +222,201 @@ function setupDocEditor(host) {
 	chrome.appendChild(blockDel);
 	chrome.appendChild(dropLine);
 
+	const sourceEditor = doc.createElement('textarea');
+	sourceEditor.className = 'nde-source-editor';
+	sourceEditor.setAttribute('aria-label', 'Markdown source');
+	sourceEditor.setAttribute('spellcheck', 'false');
+	sourceEditor.hidden = true;
+
+	const structureBar = doc.createElement('div');
+	structureBar.className = 'nde-structure-bar';
+	structureBar.setAttribute('role', 'toolbar');
+	structureBar.setAttribute('aria-label', 'Block properties');
+	structureBar.setAttribute('contenteditable', 'false');
+	structureBar.setAttribute('data-nde-chrome', '');
+
+	const barRowTop = doc.createElement('div');
+	barRowTop.className = 'nde-bar-row-top';
+	const barRowOpts = doc.createElement('div');
+	barRowOpts.className = 'nde-bar-row-opts';
+	structureBar.appendChild(barRowTop);
+	structureBar.appendChild(barRowOpts);
+
+	const barCrumb = doc.createElement('div');
+	barCrumb.className = 'nde-bar-crumb';
+	barCrumb.setAttribute('role', 'navigation');
+	barCrumb.setAttribute('aria-label', 'Block hierarchy');
+	barRowTop.appendChild(barCrumb);
+
+	const barHint = doc.createElement('span');
+	barHint.className = 'nde-bar-hint';
+	barHint.textContent = 'Select a block or hover its top edge to inspect options';
+	barRowOpts.appendChild(barHint);
+
+	const barOptions = doc.createElement('div');
+	barOptions.className = 'nde-bar-options';
+	barOptions.hidden = true;
+	barRowOpts.appendChild(barOptions);
+
+	// Section options: label input + Band / Bleed / Inverted toggles (or a
+	// read-only badge when the section carries an unmodeled profile preset).
+	const secLabelWrap = doc.createElement('nui-input');
+	secLabelWrap.setAttribute('size', 'small');
+	secLabelWrap.className = 'nde-label-input';
+	const secLabelInput = doc.createElement('input');
+	secLabelInput.type = 'text';
+	secLabelInput.placeholder = 'Section label';
+	secLabelInput.setAttribute('aria-label', 'Section label');
+	secLabelWrap.appendChild(secLabelInput);
+
+	function makeBarToggle(optName, iconName, labelText, titleText) {
+		const btn = doc.createElement('button');
+		btn.type = 'button';
+		btn.className = 'nde-opt-btn';
+		btn.setAttribute('data-sec-opt', optName);
+		btn.setAttribute('aria-pressed', 'false');
+		btn.setAttribute('title', titleText || labelText);
+		const icon = doc.createElement('nui-icon');
+		icon.setAttribute('name', iconName);
+		const text = doc.createElement('span');
+		text.textContent = labelText;
+		btn.appendChild(icon);
+		btn.appendChild(text);
+		return btn;
+	}
+
+	const secBandBtn = makeBarToggle('band', 'palette', 'Band', 'Colored band background');
+	const secBleedBtn = makeBarToggle('bleed', 'open_in_full', 'Bleed', 'Edge-to-edge band');
+	const secInvBtn = makeBarToggle('inverted', 'invert_colors', 'Inverted', 'High-contrast inverted band');
+	const secPresetTag = doc.createElement('span');
+	secPresetTag.className = 'nde-opt-tag';
+	secPresetTag.hidden = true;
+
+	// Card style picker (<nui-select size="small"> wrapping a real <select>).
+	const cardSelectWrap = doc.createElement('nui-select');
+	cardSelectWrap.setAttribute('size', 'small');
+	const cardSelect = doc.createElement('select');
+	cardSelect.setAttribute('aria-label', 'Card style');
+	for (const item of CARD_PRESETS) {
+		const option = doc.createElement('option');
+		option.value = item.value;
+		option.textContent = item.label;
+		cardSelect.appendChild(option);
+	}
+	cardSelectWrap.appendChild(cardSelect);
+
+	// Table style picker (<nui-select size="small"> wrapping a real <select>).
+	const tableSelectWrap = doc.createElement('nui-select');
+	tableSelectWrap.setAttribute('size', 'small');
+	const tableSelect = doc.createElement('select');
+	tableSelect.setAttribute('aria-label', 'Table style');
+	for (const item of TABLE_PRESETS) {
+		const option = doc.createElement('option');
+		option.value = item.value;
+		option.textContent = item.label;
+		tableSelect.appendChild(option);
+	}
+	tableSelectWrap.appendChild(tableSelect);
+
+	// Paragraph / Heading level segmented control.
+	const textLevelSeg = doc.createElement('div');
+	textLevelSeg.className = 'nde-seg';
+	textLevelSeg.setAttribute('role', 'group');
+	textLevelSeg.setAttribute('aria-label', 'Text style');
+	const textLevelButtons = new Map();
+	for (const spec of TEXT_LEVELS) {
+		const btn = doc.createElement('button');
+		btn.type = 'button';
+		btn.className = 'nde-seg-btn';
+		btn.setAttribute('data-bar-text-cmd', spec.cmd);
+		btn.setAttribute('title', spec.title);
+		btn.setAttribute('aria-label', spec.title);
+		btn.setAttribute('aria-pressed', 'false');
+		btn.textContent = spec.label;
+		textLevelButtons.set(spec.cmd, btn);
+		textLevelSeg.appendChild(btn);
+	}
+
+	// Code language input in the bar.
+	const barLangWrap = doc.createElement('nui-input');
+	barLangWrap.setAttribute('size', 'small');
+	barLangWrap.className = 'nde-bar-lang-input';
+	const barLangInput = doc.createElement('input');
+	barLangInput.type = 'text';
+	barLangInput.placeholder = 'Language';
+	barLangInput.setAttribute('aria-label', 'Code language');
+	barLangWrap.appendChild(barLangInput);
+
+	for (const el of [secLabelWrap, secBandBtn, secBleedBtn, secInvBtn, secPresetTag, cardSelectWrap, tableSelectWrap, textLevelSeg, barLangWrap]) {
+		el.hidden = true;
+		barOptions.appendChild(el);
+	}
+
+	// Right-aligned view controls: Density + Profile switcher + Source toggle.
+	const barView = doc.createElement('div');
+	barView.className = 'nde-bar-view';
+
+	const densitySelectWrap = doc.createElement('nui-select');
+	densitySelectWrap.setAttribute('size', 'small');
+	const densitySelect = doc.createElement('select');
+	densitySelect.setAttribute('aria-label', 'Editor spacing density');
+	for (const [id, spec] of Object.entries(DENSITY_SPECS)) {
+		const option = doc.createElement('option');
+		option.value = id;
+		option.textContent = spec.label;
+		if (id === 'compact') option.selected = true;
+		densitySelect.appendChild(option);
+	}
+	densitySelectWrap.appendChild(densitySelect);
+
+	const profileSeg = doc.createElement('div');
+	profileSeg.className = 'nde-seg';
+	profileSeg.setAttribute('role', 'group');
+	profileSeg.setAttribute('aria-label', 'Rendering profile');
+	const profileButtons = new Map();
+	for (const spec of PROFILE_SPECS) {
+		const btn = doc.createElement('button');
+		btn.type = 'button';
+		btn.className = 'nde-seg-btn';
+		btn.setAttribute('data-profile', spec.id);
+		btn.setAttribute('aria-pressed', spec.id === 'web' ? 'true' : 'false');
+		btn.setAttribute('title', `${spec.label} profile`);
+		const icon = doc.createElement('nui-icon');
+		icon.setAttribute('name', spec.icon);
+		const label = doc.createElement('span');
+		label.textContent = spec.label;
+		btn.appendChild(icon);
+		btn.appendChild(label);
+		profileButtons.set(spec.id, btn);
+		profileSeg.appendChild(btn);
+	}
+
+	const sourceToggle = doc.createElement('button');
+	sourceToggle.type = 'button';
+	sourceToggle.className = 'nde-opt-btn';
+	sourceToggle.setAttribute('data-source-toggle', '');
+	sourceToggle.setAttribute('aria-pressed', 'false');
+	sourceToggle.setAttribute('aria-label', 'Edit Markdown source');
+	sourceToggle.setAttribute('title', 'Edit Markdown source');
+	const sourceIcon = doc.createElement('nui-icon');
+	sourceIcon.setAttribute('name', 'code');
+	const sourceTextLabel = doc.createElement('span');
+	sourceTextLabel.textContent = 'Source';
+	sourceToggle.appendChild(sourceIcon);
+	sourceToggle.appendChild(sourceTextLabel);
+
+	barView.appendChild(densitySelectWrap);
+	barView.appendChild(profileSeg);
+	barView.appendChild(sourceToggle);
+	barRowTop.appendChild(barView);
+
 	// A re-setup must never leave two surfaces behind. Destroy the old table
 	// instances first: their document/window listeners are not children to remove.
 	for (const table of host.querySelectorAll('table')) table._nuiTableEditor?.destroy();
-	for (const stale of host.querySelectorAll('.nde-surface, .nde-chrome')) stale.remove();
+	for (const stale of host.querySelectorAll('.nde-surface, .nde-chrome, .nde-source-editor, .nde-view-controls, .nde-structure-bar')) stale.remove();
+	host.appendChild(structureBar);
 	host.appendChild(surface);
+	host.appendChild(sourceEditor);
 	host.appendChild(chrome);
 
 	// Enter has to produce <p> blocks: the landing-paragraph invariant and the
@@ -179,15 +433,18 @@ function setupDocEditor(host) {
 	let lastSelection = null;
 	// The extent the chrome was last drawn for; the band handles act on it.
 	let currentExtent = { kind: 'none' };
+	// The structural block the caret is standing in, and the band that speaks for
+	// it. Both are separate from currentExtent on purpose: currentExtent is what
+	// inline transforms act on, and a collapsed caret has no such extent.
+	let structureFrameEl = null;
+	let pendingFrameEl = null;
+	let structureBand = null;
+	let hoverTargetEl = null;
+	let crumbTrail = [];
+	let renderedCrumbKey = null;
 	let dragState = null;
-	// The block-controls bar is an explicit act: a collapsed caret in a block
-	// with text must never cover that text. blockBarBlockEl is the block the
-	// bar was opened for, so a caret move to another block closes it.
-	let blockBarOpen = false;
-	let blockBarBlockEl = null;
-	// The object block the user is acting on. Dividers and whole tables have no
-	// caret-based selection state, so the surface carries it explicitly.
 	let selectedVoid = null;
+	let structureTarget = null;
 	let selectedCellRange = null;
 
 	let history = [];
@@ -195,7 +452,18 @@ function setupDocEditor(host) {
 	let inputTimer = null;
 	let pendingInput = false;
 	let tabEscapeArmed = false;
+	let sourceMode = false;
+	let sourceBeforeEdit = '';
+	let sourceEol = '\n';
+	let sourceText = '';
+	let sourceContext = null;
+	let lastLossSignature = '';
+	let documentEdited = false;
+	let profile = 'web';
+	let density = 'compact';
 	const tableEditors = new Set();
+	host.dataset.ndeProfile = profile;
+	host.dataset.ndeDensity = density;
 
 	// ── trailing landing paragraph ─────────────────────────────────────────
 
@@ -215,25 +483,36 @@ function setupDocEditor(host) {
 		return p;
 	}
 
+	function trailingContainer() {
+		const mains = [...surface.children].filter(el => el.tagName === 'MAIN');
+		if (!mains.length) return surface;
+		const main = mains[mains.length - 1];
+		const sections = [...main.children].filter(el => el.tagName === 'SECTION');
+		return sections[sections.length - 1] || main;
+	}
+
 	// A landing paragraph is the only place the caret can go when the document
 	// ends: without it the last line is flush and there is nowhere to keep typing.
+	// In a structured document it belongs to the last section, never outside main.
 	function ensureTrailingSpace() {
-		const marked = [...surface.querySelectorAll(':scope > p[data-nde-trailing]')];
+		const container = trailingContainer();
+		const marked = [...surface.querySelectorAll('p[data-nde-trailing]')];
 
 		// A paragraph that received content is content now, not a landing spot.
 		for (const p of marked) {
 			if (!isEmptyParagraph(p)) p.removeAttribute('data-nde-trailing');
+			else if (p.parentElement !== container) p.remove();
 		}
 
 		// At most one landing paragraph survives, and it is the last block.
-		const landings = marked.filter(p => p.hasAttribute('data-nde-trailing'));
+		const landings = [...container.children].filter(p => p.tagName === 'P' && p.hasAttribute('data-nde-trailing'));
 		for (let i = 0; i < landings.length - 1; i += 1) landings[i].remove();
 
-		const last = surface.lastElementChild;
+		const last = container.lastElementChild;
 		if (last && last.tagName === 'P' && isEmptyParagraph(last)) {
 			last.setAttribute('data-nde-trailing', '');
 		} else {
-			surface.appendChild(makeTrailingParagraph());
+			container.appendChild(makeTrailingParagraph());
 		}
 		syncTableEditors();
 	}
@@ -251,7 +530,7 @@ function setupDocEditor(host) {
 				if (cell.getAttribute('contenteditable') !== 'true') cell.setAttribute('contenteditable', 'true');
 				if (!cell.firstChild) cell.appendChild(doc.createElement('br'));
 			}
-			const api = setupTableEditor(table, { editable: false, chromeHost: chrome });
+			const api = setupTableEditor(table, { editable: false, chromeHost: chrome, chromeBounds: host });
 			api.overlay.setAttribute('contenteditable', 'false');
 			api.overlay.setAttribute('data-nde-chrome', '');
 			tableEditors.add(api);
@@ -277,12 +556,855 @@ function setupDocEditor(host) {
 				if (!cell.firstChild) cell.appendChild(doc.createElement('br'));
 			}
 		}
-		for (const selected of clone.querySelectorAll('[data-nde-selected]')) selected.removeAttribute('data-nde-selected');
+		for (const chromeNode of clone.querySelectorAll('[data-nde-chrome]')) chromeNode.remove();
+		for (const selected of clone.querySelectorAll('[data-nde-selected]')) {
+			selected.removeAttribute('data-nde-selected');
+		}
+		clone.removeAttribute('data-nde-object-selected');
+		for (const framed of clone.querySelectorAll('[data-nde-structure-focus]')) framed.removeAttribute('data-nde-structure-focus');
+		for (const hovered of clone.querySelectorAll('[data-nde-hover-target]')) hovered.removeAttribute('data-nde-hover-target');
+		for (const insertion of clone.querySelectorAll('[data-nde-insertion]')) {
+			if (isEmptyParagraph(insertion)) insertion.remove();
+			else insertion.removeAttribute('data-nde-insertion');
+		}
 		return clone.innerHTML;
 	}
 
 	function isObjectBlock(el) {
-		return Boolean(el && (el.tagName === 'HR' || el.tagName === 'TABLE'));
+		return Boolean(el && (el.tagName === 'HR' || el.tagName === 'TABLE' ||
+			el.classList.contains('nui-blocks-columns') || el.classList.contains('nui-blocks-block') ||
+			el.classList.contains('nui-blocks-section') || el.classList.contains('nui-blocks-col') ||
+			el.classList.contains('nui-blocks-var')));
+	}
+
+	function tableWrapperOf(el) {
+		if (!el) return null;
+		if (el.classList.contains('nui-blocks-block') && el.classList.contains('nui-preset-table')) return el;
+		if (el.tagName === 'TABLE' && el.parentElement && el.parentElement.classList.contains('nui-blocks-block')) {
+			const children = [...el.parentElement.children].filter(c => !c.hasAttribute('data-nde-chrome'));
+			if (children.length === 1 && children[0] === el) return el.parentElement;
+		}
+		return null;
+	}
+
+	function isTableTarget(block) {
+		return Boolean(block && (block.tagName === 'TABLE' || Boolean(tableWrapperOf(block))));
+	}
+
+	function structureKindMeta(block) {
+		if (!block) return { label: 'Block', icon: 'article' };
+		if (block.classList.contains('nui-blocks-section')) return { label: 'Section', icon: 'layers' };
+		if (block.classList.contains('nui-blocks-columns')) return { label: 'Columns', icon: 'view_column' };
+		if (block.classList.contains('nui-preset-card')) return { label: 'Card', icon: 'sticky_note' };
+		if (block.classList.contains('nui-blocks-col')) return { label: 'Column', icon: 'view_column' };
+		if (block.classList.contains('nui-blocks-media')) return { label: 'Media', icon: 'image' };
+		if (isTableTarget(block)) return { label: 'Table', icon: 'table_view' };
+		if (block.classList.contains('nui-blocks-var')) return { label: 'Var', icon: 'code' };
+		if (block.classList.contains('nui-blocks-block')) return { label: 'Block', icon: 'article' };
+		const map = {
+			P: { label: 'Paragraph', icon: 'article' },
+			H1: { label: 'H1', icon: 'format_size' },
+			H2: { label: 'H2', icon: 'format_size' },
+			H3: { label: 'H3', icon: 'format_size' },
+			H4: { label: 'H4', icon: 'format_size' },
+			H5: { label: 'H5', icon: 'format_size' },
+			H6: { label: 'H6', icon: 'format_size' },
+			UL: { label: 'List', icon: 'format_list_bulleted' },
+			OL: { label: 'Numbered', icon: 'format_list_numbered' },
+			BLOCKQUOTE: { label: 'Quote', icon: 'format_quote' },
+			PRE: { label: 'Code', icon: 'code' },
+			TABLE: { label: 'Table', icon: 'table_view' },
+			HR: { label: 'Divider', icon: 'drag_handle' }
+		};
+		return map[block.tagName] || { label: 'Block', icon: 'article' };
+	}
+
+	// What a caret highlights: its own leaf block (paragraph, heading, list, quote,
+	// code, media, table). Parent containers (Card, Column, Columns, Section) sit in
+	// the breadcrumb and wear their own top select rims — so editing a list inside a
+	// column never hijacks the delete band to wipe out the whole Columns layout.
+	function resolveSelectableBlock(el) {
+		if (!el || !el.isConnected) return null;
+		const media = el.closest ? el.closest('.nui-blocks-media') : null;
+		if (media && surface.contains(media)) return media;
+		const varEl = el.closest ? el.closest('.nui-blocks-var') : null;
+		if (varEl && surface.contains(varEl)) return varEl;
+		const table = el.closest ? el.closest('table') : null;
+		if (table && surface.contains(table)) return tableWrapperOf(table) || table;
+		if (el.classList && (el.classList.contains('nui-blocks-section') ||
+			el.classList.contains('nui-blocks-columns') ||
+			el.classList.contains('nui-blocks-col') ||
+			el.classList.contains('nui-blocks-block'))) {
+			return el;
+		}
+		return topLevelOf(el) || null;
+	}
+
+	function isCrumbNode(node) {
+		if (!node || node.nodeType !== 1 || node === surface) return false;
+		if (node.classList.contains('nui-blocks-chrome')) return false;
+		if (node.classList.contains('nui-blocks-section')) return true;
+		if (node.classList.contains('nui-blocks-columns')) return true;
+		if (node.classList.contains('nui-blocks-col')) return true;
+		if (node.classList.contains('nui-blocks-block')) return true;
+		if (node.classList.contains('nui-blocks-var')) return true;
+		if (node.tagName === 'TABLE' && tableWrapperOf(node)) return false;
+		if (node.tagName === 'P' && node.parentElement && node.parentElement.tagName === 'BLOCKQUOTE') return false;
+		if (node.closest && node.closest('.nui-blocks-media') && !node.classList.contains('nui-blocks-media')) return false;
+		return Boolean(classifyElement(node)) && node.tagName !== 'MAIN';
+	}
+
+	function ancestorChain(el) {
+		if (!el || !el.isConnected || !surface.contains(el)) return [];
+		const chain = [];
+		let node = el;
+		while (node && node !== surface) {
+			if (isCrumbNode(node)) chain.push(node);
+			node = node.parentElement;
+		}
+		return chain.reverse();
+	}
+
+	function readNodeAttrs(el) {
+		const out = {};
+		const path = el.getAttribute('data-mb-path');
+		const parsed = path && sourceContext ? sourceContext.resolve(path) : null;
+		if (parsed && parsed.attrs) Object.assign(out, parsed.attrs);
+		const raw = el.getAttribute('data-nde-attrs');
+		if (raw) {
+			try {
+				const overrides = JSON.parse(raw);
+				for (const [k, v] of Object.entries(overrides)) {
+					if (v === null || v === undefined || v === '') delete out[k];
+					else out[k] = v;
+				}
+			} catch { /* validated by readNodeMeta on serialize */ }
+		}
+		return out;
+	}
+
+	function writeNodeAttrOverride(el, key, value) {
+		let overrides = {};
+		const raw = el.getAttribute('data-nde-attrs');
+		if (raw) {
+			try { overrides = JSON.parse(raw) || {}; } catch { overrides = {}; }
+		}
+		overrides[key] = value === '' || value === undefined ? null : value;
+		el.setAttribute('data-nde-attrs', JSON.stringify(overrides));
+	}
+
+	function sectionPreset(sec) {
+		if (sec.hasAttribute('data-nde-preset')) return sec.getAttribute('data-nde-preset') || '';
+		const attrs = readNodeAttrs(sec);
+		if (attrs.preset) return String(attrs.preset);
+		const parts = [];
+		const family = [...sec.classList].find(n => n.startsWith('nui-preset-'));
+		if (family) parts.push(family.slice('nui-preset-'.length));
+		for (const name of sec.classList) {
+			if (name.startsWith('nui-variant-')) parts.push(name.slice('nui-variant-'.length));
+		}
+		return parts.join(':');
+	}
+
+	function sectionLabel(sec) {
+		const attrs = readNodeAttrs(sec);
+		return attrs.label ? String(attrs.label) : '';
+	}
+
+	function parseSecOpts(presetStr) {
+		const parts = String(presetStr || '').toLowerCase().split(':').filter(Boolean);
+		const family = parts[0] || '';
+		return {
+			raw: String(presetStr || ''),
+			family,
+			modeled: SEC_FAMILIES.has(family) && family !== 'cover',
+			extras: parts.filter(p => !SEC_MODELED.has(p)),
+			band: family === 'band',
+			bleed: parts.includes('bleed'),
+			inverted: parts.includes('inverted')
+		};
+	}
+
+	function composeSecPreset(opts) {
+		const tail = opts.extras.map(e => ':' + e).join('');
+		if (opts.band) return 'band' + (opts.bleed ? ':bleed' : '') + (opts.inverted ? ':inverted' : '') + tail;
+		return '';
+	}
+
+	function cardPreset(block) {
+		if (block.hasAttribute('data-nde-preset')) {
+			const explicit = block.getAttribute('data-nde-preset') || '';
+			if (explicit === 'card' || explicit.startsWith('card:')) return explicit;
+		}
+		const variant = [...block.classList].find(name => name.startsWith('nui-variant-'));
+		return variant ? `card:${variant.slice('nui-variant-'.length)}` : 'card';
+	}
+
+	function tablePreset(block) {
+		const wrapper = tableWrapperOf(block);
+		if (!wrapper) return '';
+		if (wrapper.hasAttribute('data-nde-preset')) return wrapper.getAttribute('data-nde-preset') || '';
+		const attrs = readNodeAttrs(wrapper);
+		if (attrs.preset) return String(attrs.preset);
+		const variants = [...wrapper.classList].filter(n => n.startsWith('nui-variant-')).map(n => n.slice('nui-variant-'.length));
+		if (variants.includes('specs')) return 'table:specs';
+		if (variants.includes('clean') && variants.includes('fit')) return 'table:clean:fit';
+		if (variants.includes('clean') || variants.includes('plain')) return 'table:clean';
+		return '';
+	}
+
+	function setSelectValue(wrap, nativeSelect, value) {
+		const str = String(value ?? '');
+		if (typeof wrap.setValue === 'function') {
+			try {
+				if (wrap.getValue?.() !== str) wrap.setValue(str);
+				return;
+			} catch { /* fall through to native if option is custom */ }
+		}
+		if (nativeSelect.value !== str) nativeSelect.value = str;
+	}
+
+	function getSelectValue(wrap, nativeSelect) {
+		if (typeof wrap.getValue === 'function') return String(wrap.getValue() ?? '');
+		return String(nativeSelect.value ?? '');
+	}
+
+	function renderBreadcrumb(activeTarget) {
+		if (sourceMode) {
+			if (renderedCrumbKey === 'source') return;
+			renderedCrumbKey = 'source';
+			barCrumb.textContent = '';
+			const pill = doc.createElement('span');
+			pill.className = 'nde-bar-idle';
+			const icon = doc.createElement('nui-icon');
+			icon.setAttribute('name', 'code');
+			const text = doc.createElement('span');
+			text.textContent = 'Markdown source';
+			pill.appendChild(icon);
+			pill.appendChild(text);
+			barCrumb.appendChild(pill);
+			return;
+		}
+		if (!activeTarget || !activeTarget.isConnected) {
+			if (renderedCrumbKey === 'idle') return;
+			renderedCrumbKey = 'idle';
+			barCrumb.textContent = '';
+			const idle = doc.createElement('span');
+			idle.className = 'nde-bar-idle';
+			const icon = doc.createElement('nui-icon');
+			icon.setAttribute('name', 'article');
+			const text = doc.createElement('span');
+			text.textContent = 'Document';
+			idle.appendChild(icon);
+			idle.appendChild(text);
+			barCrumb.appendChild(idle);
+			return;
+		}
+
+		// Preserve deeper trail when the user steps up to an ancestor so they can
+		// jump both up and back down in a single click.
+		const validTrail = crumbTrail.length && crumbTrail.every(n => n.isConnected && surface.contains(n));
+		if (!validTrail || !crumbTrail.includes(activeTarget)) {
+			crumbTrail = ancestorChain(activeTarget);
+		}
+		const chain = crumbTrail.length ? crumbTrail : [activeTarget];
+
+		// Skip rebuilding when the exact same chain, labels, and active node are
+		// already rendered — tearing buttons out during pointerup kills clicks.
+		const nextKey = chain.map(n => `${structureKindMeta(n).label}:${n === activeTarget ? '1' : '0'}`).join('|');
+		const existingBtns = [...barCrumb.querySelectorAll('.nde-crumb-btn')];
+		if (renderedCrumbKey === nextKey && existingBtns.length === chain.length &&
+			existingBtns.every((btn, i) => btn._crumbNode === chain[i])) {
+			return;
+		}
+		renderedCrumbKey = nextKey;
+		barCrumb.textContent = '';
+
+		chain.forEach((node, index) => {
+			if (index > 0) {
+				const sep = doc.createElement('span');
+				sep.className = 'nde-crumb-sep';
+				sep.setAttribute('aria-hidden', 'true');
+				const chev = doc.createElement('nui-icon');
+				chev.setAttribute('name', 'chevron_right');
+				sep.appendChild(chev);
+				barCrumb.appendChild(sep);
+			}
+			const meta = structureKindMeta(node);
+			const btn = doc.createElement('button');
+			btn.type = 'button';
+			btn.className = 'nde-crumb-btn';
+			btn._crumbNode = node;
+			const isCurrent = node === activeTarget;
+			if (isCurrent) btn.setAttribute('aria-current', 'true');
+			const icon = doc.createElement('nui-icon');
+			icon.setAttribute('name', meta.icon);
+			const text = doc.createElement('span');
+			text.textContent = meta.label;
+			btn.appendChild(icon);
+			btn.appendChild(text);
+			barCrumb.appendChild(btn);
+		});
+	}
+
+	function hideAllBarOptions() {
+		secLabelWrap.hidden = true;
+		secBandBtn.hidden = true;
+		secBleedBtn.hidden = true;
+		secInvBtn.hidden = true;
+		secPresetTag.hidden = true;
+		cardSelectWrap.hidden = true;
+		tableSelectWrap.hidden = true;
+		textLevelSeg.hidden = true;
+		barLangWrap.hidden = true;
+	}
+
+	// The bar is always mounted and docked flush at the top of the editor, so
+	// changing its contents never reflows the document surface below it.
+	function applyStructureTarget(block) {
+		if (sourceMode) {
+			structureTarget = null;
+			hideAllBarOptions();
+			barOptions.hidden = true;
+			barHint.hidden = false;
+			barHint.textContent = 'Editing raw Markdown source — click Source again to apply';
+			renderBreadcrumb(null);
+			return;
+		}
+		if (block && !block.isConnected) block = null;
+		const changed = block !== structureTarget;
+		structureTarget = block;
+		renderBreadcrumb(block);
+		hideAllBarOptions();
+
+		if (!block) {
+			barOptions.hidden = true;
+			barHint.hidden = false;
+			barHint.textContent = 'Select a block or hover its top edge to inspect options';
+			return;
+		}
+
+		let hasOptions = false;
+		if (block.classList.contains('nui-blocks-section')) {
+			hasOptions = true;
+			secLabelWrap.hidden = false;
+			if (doc.activeElement !== secLabelInput) {
+				const lbl = sectionLabel(block);
+				if (secLabelInput.value !== lbl) secLabelInput.value = lbl;
+			}
+			const opts = parseSecOpts(sectionPreset(block));
+			if (opts.modeled) {
+				secBandBtn.hidden = false;
+				secBandBtn.setAttribute('aria-pressed', opts.band ? 'true' : 'false');
+				secBleedBtn.hidden = !opts.band;
+				secBleedBtn.setAttribute('aria-pressed', opts.bleed ? 'true' : 'false');
+				secInvBtn.hidden = !opts.band;
+				secInvBtn.setAttribute('aria-pressed', opts.inverted ? 'true' : 'false');
+			} else {
+				secPresetTag.hidden = false;
+				secPresetTag.textContent = `preset: ${opts.raw}`;
+			}
+		} else if (block.classList.contains('nui-preset-card')) {
+			hasOptions = true;
+			cardSelectWrap.hidden = false;
+			if (!cardSelectWrap.contains(doc.activeElement)) {
+				setSelectValue(cardSelectWrap, cardSelect, cardPreset(block));
+			}
+		} else if (isTableTarget(block)) {
+			hasOptions = true;
+			tableSelectWrap.hidden = false;
+			if (!tableSelectWrap.contains(doc.activeElement)) {
+				setSelectValue(tableSelectWrap, tableSelect, tablePreset(block));
+			}
+		} else if (block.tagName === 'P' || HEADING_TAGS.has(block.tagName)) {
+			hasOptions = true;
+			textLevelSeg.hidden = false;
+			const tag = block.tagName.toLowerCase();
+			for (const [cmd, btn] of textLevelButtons) {
+				btn.setAttribute('aria-pressed', cmd === tag ? 'true' : 'false');
+			}
+		} else if (block.tagName === 'PRE') {
+			hasOptions = true;
+			barLangWrap.hidden = false;
+			if (doc.activeElement !== barLangInput) {
+				const code = block.querySelector('code') || block;
+				const lang = code.getAttribute('data-lang') || '';
+				if (barLangInput.value !== lang) barLangInput.value = lang;
+			}
+		}
+
+		barOptions.hidden = !hasOptions;
+		barHint.hidden = hasOptions;
+		if (!hasOptions) {
+			const meta = structureKindMeta(block);
+			barHint.textContent = `${meta.label} — use grip to reorder, × to delete, or breadcrumb to select a parent`;
+		}
+		if (changed) positionGapZones();
+	}
+
+	function onSectionLabelCommit() {
+		const sec = structureTarget;
+		if (!sec || !sec.isConnected || !sec.classList.contains('nui-blocks-section')) return;
+		const next = secLabelInput.value.trim();
+		if (next === sectionLabel(sec)) return;
+		flushInput();
+		writeNodeAttrOverride(sec, 'label', next || null);
+		pushHistory();
+		emitChange('input');
+		syncChrome();
+	}
+
+	function onSectionLabelKeyDown(event) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			const sec = structureTarget;
+			onSectionLabelCommit();
+			if (sec && sec.isConnected) selectVoidBlock(sec);
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			const sec = structureTarget;
+			secLabelInput.value = sec ? sectionLabel(sec) : '';
+			if (sec && sec.isConnected) selectVoidBlock(sec);
+		}
+	}
+
+	function toggleSectionOpt(optName) {
+		const sec = structureTarget;
+		if (!sec || !sec.isConnected || !sec.classList.contains('nui-blocks-section')) return;
+		if (doc.activeElement === secLabelInput) onSectionLabelCommit();
+		const opts = parseSecOpts(sectionPreset(sec));
+		if (!opts.modeled) return;
+		if (optName === 'band') {
+			opts.band = !opts.band;
+			if (!opts.band) { opts.bleed = false; opts.inverted = false; }
+		} else if (optName === 'bleed') {
+			if (!opts.band) return;
+			opts.bleed = !opts.bleed;
+		} else if (optName === 'inverted') {
+			if (!opts.band) return;
+			opts.inverted = !opts.inverted;
+		} else {
+			return;
+		}
+		flushInput();
+		const nextPreset = composeSecPreset(opts);
+		sec.classList.toggle('nui-preset-band', opts.band);
+		sec.classList.toggle('nui-variant-bleed', opts.band && opts.bleed);
+		sec.classList.toggle('nui-variant-inverted', opts.band && opts.inverted);
+		sec.setAttribute('data-nde-preset', nextPreset);
+		pushHistory();
+		emitChange('input');
+		syncChrome();
+	}
+
+	function onCardStyleChange() {
+		const block = structureTarget;
+		if (!block || !block.isConnected || !block.classList.contains('nui-preset-card')) return;
+		const preset = getSelectValue(cardSelectWrap, cardSelect);
+		if (!preset || preset === cardPreset(block)) return;
+		flushInput();
+		for (const name of [...block.classList]) {
+			if (name.startsWith('nui-variant-')) block.classList.remove(name);
+		}
+		const variant = preset.split(':')[1];
+		if (variant) block.classList.add(`nui-variant-${variant}`);
+		block.setAttribute('data-nde-preset', preset);
+		pushHistory();
+		emitChange('input');
+		syncChrome();
+	}
+
+	function onTableStyleChange() {
+		const target = structureTarget;
+		if (!target || !target.isConnected || !isTableTarget(target)) return;
+		const nextPreset = getSelectValue(tableSelectWrap, tableSelect);
+		if (nextPreset === tablePreset(target)) return;
+		flushInput();
+		const tableEl = target.tagName === 'TABLE' ? target : target.querySelector('table');
+		if (!tableEl) return;
+		let wrapper = tableWrapperOf(target);
+		let nextTarget = target;
+
+		if (!nextPreset) {
+			if (wrapper) {
+				for (const cls of ['nui-preset-table', 'nui-variant-clean', 'nui-variant-plain', 'nui-variant-specs', 'nui-variant-fit']) {
+					wrapper.classList.remove(cls);
+				}
+				const isSimpleNewWrapper = wrapper.getAttribute('data-nde-kind') === 'block' &&
+					!wrapper.hasAttribute('data-mb-path') && !wrapper.hasAttribute('data-nde-attrs');
+				if (isSimpleNewWrapper && wrapper.parentElement) {
+					wrapper.parentElement.replaceChild(tableEl, wrapper);
+					nextTarget = tableEl;
+				} else {
+					wrapper.setAttribute('data-nde-preset', '');
+					nextTarget = wrapper;
+				}
+			}
+		} else {
+			if (!wrapper) {
+				ensureLayoutSurface(surface);
+				wrapper = doc.createElement('div');
+				wrapper.className = 'nui-blocks-block';
+				wrapper.setAttribute('data-nde-kind', 'block');
+				tableEl.parentElement.insertBefore(wrapper, tableEl);
+				tableEl.removeAttribute('data-mb-path');
+				wrapper.appendChild(tableEl);
+			}
+			for (const name of [...wrapper.classList]) {
+				if (name.startsWith('nui-preset-') || name.startsWith('nui-variant-')) wrapper.classList.remove(name);
+			}
+			const parts = nextPreset.split(':');
+			wrapper.classList.add(`nui-preset-${parts[0]}`);
+			for (const mod of parts.slice(1)) wrapper.classList.add(`nui-variant-${mod}`);
+			wrapper.setAttribute('data-nde-preset', nextPreset);
+			nextTarget = wrapper;
+		}
+
+		ensureTrailingSpace();
+		crumbTrail = ancestorChain(nextTarget);
+		if (selectedVoid) selectVoidBlock(nextTarget);
+		pushHistory();
+		emitChange('input');
+		syncChrome();
+	}
+
+	function onBarTextLevel(cmd) {
+		const block = structureTarget;
+		if (!block || !block.isConnected) return;
+		if (block.tagName !== 'P' && !HEADING_TAGS.has(block.tagName)) return;
+		if (block.tagName.toLowerCase() === cmd) return;
+		const wasVoid = selectedVoid === block;
+		flushInput();
+		const saved = saveSelection(surface);
+		if (history[historyIndex]) history[historyIndex].saved = saved;
+		const res = executeDocCommand(surface, cmd, { blockEl: block, doc });
+		if (!res || !res.changed) return;
+		ensureTrailingSpace();
+		const created = res.focusEl || block;
+		crumbTrail = ancestorChain(created);
+		if (wasVoid) selectVoidBlock(created);
+		else if (created) placeCaret(created, saved ? saved.focus.offset : 0);
+		pushHistory();
+		emitChange('input');
+		syncChrome();
+	}
+
+	function onBarLangCommit() {
+		const pre = structureTarget;
+		if (!pre || !pre.isConnected || pre.tagName !== 'PRE') return;
+		flushInput();
+		const saved = saveSelection(surface);
+		if (history[historyIndex]) history[historyIndex].saved = saved;
+		const res = setCodeLanguage(pre, barLangInput.value);
+		barLangInput.value = res.lang;
+		if (!res.changed) return;
+		pushHistory();
+		emitChange('format');
+		syncChrome();
+	}
+
+	function onBarLangKeyDown(event) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			const pre = structureTarget;
+			onBarLangCommit();
+			if (pre && pre.tagName === 'PRE' && pre.isConnected) {
+				const code = pre.querySelector('code') || pre;
+				placeCaret(pre, (code.textContent || '').length);
+			}
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			const pre = structureTarget;
+			if (pre && pre.tagName === 'PRE' && pre.isConnected) {
+				const code = pre.querySelector('code') || pre;
+				barLangInput.value = code.getAttribute('data-lang') || '';
+				placeCaret(pre, (code.textContent || '').length);
+			}
+		}
+	}
+
+	function onStructureBarMouseDown(event) {
+		const target = event.target;
+		if (!target || !target.closest) return;
+		if (target.closest('.nde-crumb-btn, .nde-opt-btn, .nde-seg-btn')) event.preventDefault();
+	}
+
+	function onStructureBarClick(event) {
+		const target = event.target;
+		if (!target || !target.closest) return;
+
+		const crumb = target.closest('.nde-crumb-btn');
+		if (crumb && crumb._crumbNode && crumb._crumbNode.isConnected) {
+			selectVoidBlock(crumb._crumbNode);
+			return;
+		}
+		const secOpt = target.closest('[data-sec-opt]');
+		if (secOpt) {
+			toggleSectionOpt(secOpt.getAttribute('data-sec-opt'));
+			return;
+		}
+		const textCmd = target.closest('[data-bar-text-cmd]');
+		if (textCmd) {
+			onBarTextLevel(textCmd.getAttribute('data-bar-text-cmd'));
+			return;
+		}
+		const profBtn = target.closest('[data-profile]');
+		if (profBtn) {
+			setProfile(profBtn.getAttribute('data-profile'));
+			return;
+		}
+		if (target.closest('[data-source-toggle]')) {
+			onSourceToggle();
+		}
+	}
+
+	// Internal NUI components inside the sticky bar dispatch their own nui-change
+	// / nui-input events; keep them from leaking out as document edits.
+	function absorbBarNuiEvent(event) {
+		if (event.target === host) return;
+		event.stopPropagation();
+	}
+
+	// ── spatially honest click zones (top = select, bottom = add) ──────────
+	// Every element owns its own top breathing room (select THIS element) and its
+	// own bottom edge (add AFTER this element). All zones live inside .nde-zones
+	// in .nde-chrome (outside contenteditable), measured against host coordinates.
+
+	function placeFrameTag(tagEl, targetEl) {
+		if (!targetEl || !targetEl.isConnected || sourceMode) {
+			tagEl.classList.remove('is-visible');
+			return;
+		}
+		const rect = targetEl.getBoundingClientRect();
+		const base = host.getBoundingClientRect();
+		if (!rect.width && !rect.height) {
+			tagEl.classList.remove('is-visible');
+			return;
+		}
+		const label = structureKindMeta(targetEl).label;
+		if (tagEl.textContent !== label) tagEl.textContent = label;
+		const offset = 4;
+		const tagH = tagEl.offsetHeight || 18;
+		tagEl.style.left = Math.round(rect.left - base.left - offset) + 'px';
+		tagEl.style.top = Math.round(rect.top - base.top - offset - tagH) + 'px';
+		tagEl.classList.add('is-visible');
+	}
+
+	function syncFrameTags() {
+		const activeEl = selectedVoid || structureFrameEl;
+		placeFrameTag(activeFrameTag, activeEl);
+		const hoverEl = hoverTargetEl && hoverTargetEl !== activeEl ? hoverTargetEl : null;
+		placeFrameTag(hoverFrameTag, hoverEl);
+	}
+
+	function applyHoverTarget(el) {
+		if (el && !el.isConnected) el = null;
+		if (el === hoverTargetEl) return;
+		if (hoverTargetEl) hoverTargetEl.removeAttribute('data-nde-hover-target');
+		hoverTargetEl = el;
+		if (el) el.setAttribute('data-nde-hover-target', 'true');
+		syncFrameTags();
+	}
+
+	function isHoverableContainer(el) {
+		if (!el || el.nodeType !== 1 || !surface.contains(el)) return false;
+		if (el.closest('.nui-blocks-chrome')) return false;
+		return el.classList.contains('nui-blocks-section') ||
+			el.classList.contains('nui-blocks-columns') ||
+			el.classList.contains('nui-blocks-col') ||
+			el.classList.contains('nui-blocks-block');
+	}
+
+	function onSurfacePointerMove(event) {
+		if (isPointerDown || dragState || menuState) return;
+		const target = event.target;
+		applyHoverTarget(isHoverableContainer(target) ? target : null);
+	}
+
+	function onSurfacePointerLeave() {
+		applyHoverTarget(null);
+	}
+
+	function zoneContainers() {
+		const mains = [...surface.querySelectorAll('.nui-blocks-main')];
+		if (!mains.length) return [surface];
+		return [
+			...mains,
+			...[...surface.querySelectorAll('.nui-blocks-section, .nui-blocks-col, .nui-blocks-block:not(.nui-blocks-media):not(.nui-preset-table)')]
+				.filter(el => !el.closest('.nui-blocks-chrome'))
+		];
+	}
+
+	function zoneChildren(container) {
+		return [...container.children].filter(child =>
+			!child.hasAttribute('data-nde-insertion') &&
+			!child.hasAttribute('data-nde-trailing') &&
+			!child.hasAttribute('data-nde-chrome') &&
+			!child.classList.contains('nui-blocks-chrome') &&
+			classifyElement(child)
+		);
+	}
+
+	function makeSelectZone(target, meta = {}) {
+		const zone = doc.createElement('div');
+		zone.className = 'nde-zone-select';
+		zone.setAttribute('aria-hidden', 'true');
+		const info = structureKindMeta(target);
+		zone.title = `Select ${info.label}`;
+		zone._target = target;
+		zone._meta = meta;
+		return zone;
+	}
+
+	function makeInsertZone(container, afterEl, beforeEl, kind = 'block') {
+		const zone = doc.createElement('div');
+		zone.className = 'nde-zone-insert';
+		zone.setAttribute('aria-hidden', 'true');
+		if (kind === 'section') {
+			zone.setAttribute('data-nde-insert-kind', 'section');
+			zone.title = 'Add section';
+		} else {
+			zone.title = 'Add block';
+		}
+		zone._container = container;
+		zone._after = afterEl;
+		zone._before = beforeEl;
+		zone._insertKind = kind;
+		return zone;
+	}
+
+	function refreshGapZones() {
+		applyHoverTarget(null);
+		zonesLayer.textContent = '';
+		if (sourceMode) return;
+		const frag = doc.createDocumentFragment();
+		for (const container of zoneContainers()) {
+			const children = zoneChildren(container);
+			if (!children.length) continue;
+			const isMain = container.classList.contains('nui-blocks-main');
+			const insertKind = isMain ? 'section' : 'block';
+
+			children.forEach((child, idx) => {
+				const prev = idx > 0 ? children[idx - 1] : null;
+				const next = idx + 1 < children.length ? children[idx + 1] : null;
+
+				// Every block — including Section and Columns — gets a uniform H-tall
+				// Select bar directly above it and a uniform H-tall Add bar below it.
+				frag.appendChild(makeSelectZone(child, { prev }));
+				frag.appendChild(makeInsertZone(container, child, next, insertKind));
+			});
+		}
+		zonesLayer.appendChild(frag);
+		positionGapZones();
+	}
+
+	function positionGapZones() {
+		if (sourceMode || !zonesLayer.firstChild) return;
+		const base = host.getBoundingClientRect();
+		if (!base.width && !base.height) return;
+		const d = DENSITY_SPECS[density] || DENSITY_SPECS.compact;
+
+		for (const zone of zonesLayer.children) {
+			if (zone.classList.contains('nde-zone-select')) {
+				const target = zone._target;
+				if (!target || !target.isConnected) continue;
+				const rect = target.getBoundingClientRect();
+				zone.style.left = Math.round(rect.left - base.left) + 'px';
+				zone.style.width = Math.round(rect.width) + 'px';
+				zone.style.top = (Math.round(rect.top - base.top) - d.selectH) + 'px';
+				zone.style.height = d.selectH + 'px';
+			} else if (zone.classList.contains('nde-zone-insert')) {
+				const after = zone._after;
+				if (!after || !after.isConnected) continue;
+				const afterRect = after.getBoundingClientRect();
+				zone.style.left = Math.round(afterRect.left - base.left) + 'px';
+				zone.style.width = Math.round(afterRect.width) + 'px';
+				zone.style.top = Math.round(afterRect.bottom - base.top) + 'px';
+				zone.style.height = d.insertH + 'px';
+			}
+		}
+	}
+
+	function removeEmptyInsertions(except = null) {
+		for (const p of surface.querySelectorAll('p[data-nde-insertion]')) {
+			if (p !== except && isEmptyParagraph(p)) p.remove();
+		}
+	}
+
+	function insertNewSectionAfter(afterSection) {
+		if (!afterSection || !afterSection.isConnected || !afterSection.parentElement) return;
+		removeEmptyInsertions();
+		clearVoidSelection();
+		closeMenu();
+		flushInput();
+		if (history[historyIndex]) history[historyIndex].saved = saveSelection(surface);
+		const section = doc.createElement('section');
+		section.className = 'nui-blocks-section';
+		section.setAttribute('data-nde-kind', 'section');
+		const p = doc.createElement('p');
+		p.appendChild(doc.createElement('br'));
+		section.appendChild(p);
+		afterSection.parentElement.insertBefore(section, afterSection.nextSibling);
+		ensureTrailingSpace();
+		placeCaret(p, 0);
+		pushHistory();
+		emitChange('input');
+		syncChrome();
+	}
+
+	function insertAfterBlock(container, afterEl, beforeEl) {
+		if (!container || !container.isConnected) return;
+		removeEmptyInsertions();
+		clearVoidSelection();
+		closeMenu();
+		const p = doc.createElement('p');
+		p.setAttribute('data-nde-insertion', '');
+		p.appendChild(doc.createElement('br'));
+		if (beforeEl && beforeEl.parentElement === container) container.insertBefore(p, beforeEl);
+		else if (afterEl && afterEl.parentElement === container) container.insertBefore(p, afterEl.nextSibling);
+		else container.appendChild(p);
+		placeCaret(p, 0);
+		refreshGapZones();
+		const items = commandsFor(p, '');
+		if (items.length) {
+			openMenu({ blockEl: p, slashRange: null, items, activeIndex: 0 });
+		}
+		syncChrome();
+	}
+
+	function onZonesPointerMove(event) {
+		const selZone = event.target && event.target.closest ? event.target.closest('.nde-zone-select') : null;
+		applyHoverTarget(selZone ? selZone._target : null);
+	}
+
+	function onZonesPointerLeave() {
+		applyHoverTarget(null);
+	}
+
+	// A press on a zone must not place a browser caret before our click runs.
+	function onZonesMouseDown(event) {
+		if (event.target && event.target.closest && event.target.closest('.nde-zone-select, .nde-zone-insert')) {
+			event.preventDefault();
+		}
+	}
+
+	function onZonesClick(event) {
+		const target = event.target;
+		if (!target || !target.closest) return;
+		const selectZone = target.closest('.nde-zone-select');
+		if (selectZone && selectZone._target && selectZone._target.isConnected) {
+			applyHoverTarget(null);
+			removeEmptyInsertions();
+			closeMenu();
+			selectVoidBlock(selectZone._target);
+			return;
+		}
+		const insertZone = target.closest('.nde-zone-insert');
+		if (insertZone) {
+			applyHoverTarget(null);
+			if (insertZone._insertKind === 'section') insertNewSectionAfter(insertZone._after);
+			else insertAfterBlock(insertZone._container, insertZone._after, insertZone._before);
+		}
 	}
 
 	function syncTableControls(extent) {
@@ -392,44 +1514,19 @@ function setupDocEditor(host) {
 		toolbar.style.top = Math.round(y) + 'px';
 	}
 
-	// The on-demand block bar belongs to the whole top-level block: anchored
-	// above it, so a list's controls never sit on a sibling item's text.
-	function positionToolbarAboveBlock(topBlock) {
-		if (!topBlock || !topBlock.isConnected) return;
-		const hostRect = host.getBoundingClientRect();
-		const blockRect = topBlock.getBoundingClientRect();
-		const tbWidth = toolbar.offsetWidth || 240;
-		const tbHeight = toolbar.offsetHeight || 36;
-
-		const viewportMin = 8 - hostRect.left;
-		const viewportMax = window.innerWidth - hostRect.left - tbWidth - 8;
-		let minX = Math.max(0, viewportMin);
-		let maxX = Math.min(hostRect.width - tbWidth, viewportMax);
-		if (maxX < minX) { minX = viewportMin; maxX = viewportMax; }
-		const x = Math.min(Math.max(blockRect.left - hostRect.left, minX), maxX);
-
-		let y = blockRect.top - hostRect.top - tbHeight - 8;
-		if (blockRect.top - tbHeight - 12 < 0) {
-			y = blockRect.bottom - hostRect.top + 8;
-			toolbar.classList.add('is-below');
-		} else {
-			toolbar.classList.remove('is-below');
-		}
-
-		toolbar.style.left = Math.round(x) + 'px';
-		toolbar.style.top = Math.round(y) + 'px';
-	}
-
 	// ── parent-block controls ──────────────────────────────────────────────
 
 	function contextButton(cmd, label, opts = {}) {
 		const title = opts.title || label;
+		const scope = currentExtent.blockEl ? nearestScope(currentExtent.blockEl, surface) : null;
+		const denied = scope && !commandAllowed(scope.kind, cmd);
+		const crossScope = currentExtent.kind === 'multi-block' && currentExtent.crossScope;
 		return makeContextButton(doc, {
 			icon: opts.icon || null,
 			text: opts.icon ? null : label,
 			label: title,
 			pressed: opts.pressed ? true : null,
-			disabled: Boolean(opts.disabled),
+			disabled: Boolean(opts.disabled || denied || crossScope),
 			attrs: { 'data-block-cmd': cmd }
 		});
 	}
@@ -439,7 +1536,8 @@ function setupDocEditor(host) {
 	let contextSignature = '';
 
 	function renderContextRow(extent) {
-		const signature = [extent.kind, extent.blockKind, extent.canIndent ? 1 : 0, extent.canOutdent ? 1 : 0].join('|');
+		const scopeKind = extent.blockEl ? nearestScope(extent.blockEl, surface).kind : '';
+		const signature = [extent.kind, extent.blockKind, scopeKind, extent.crossScope ? 1 : 0, extent.canIndent ? 1 : 0, extent.canOutdent ? 1 : 0].join('|');
 		if (signature === contextSignature && contextRow.firstChild) {
 			if (extent.blockKind === 'pre' && extent.blockEl && doc.activeElement !== langInput) {
 				const code = extent.blockEl.querySelector('code') || extent.blockEl;
@@ -518,18 +1616,88 @@ function setupDocEditor(host) {
 		blockDel.classList.remove('is-visible');
 	}
 
+	// A structural frame can be a whole section: taller than the viewport, and its
+	// top can sit above the scroller. Its band is clamped to what is actually on
+	// screen, so the handle stays reachable and the band never paints over the
+	// structure bar or the page above the host. The explicit whole-block band is
+	// left alone — it names a block the user just selected in full.
+	function visibleRectOf(el) {
+		const rect = el.getBoundingClientRect();
+		const top = Math.max(rect.top, 0);
+		const bottom = Math.min(rect.bottom, window.innerHeight);
+		// 16px keeps a one-line paragraph banded while still dropping a block that
+		// has scrolled almost entirely out of view.
+		if (bottom - top < 16) return null;
+		return { top, bottom, height: bottom - top };
+	}
+
+	// The frame is paint only, applied through an attribute so nothing about the
+	// block's box or flow changes when it appears or leaves. One application
+	// point: the sync resolves the target, this writes it.
+	function applyStructureFrame(el) {
+		if (el && !el.isConnected) el = null;
+		if (el !== structureFrameEl) {
+			if (structureFrameEl) structureFrameEl.removeAttribute('data-nde-structure-focus');
+			structureFrameEl = el;
+			if (el) el.setAttribute('data-nde-structure-focus', 'true');
+		}
+		syncFrameTags();
+	}
+
+	// A caret hands its enclosing structure the frame and the bands. A table is
+	// the table component's own surface — its cell is not the document's to frame,
+	// and two owners for one handle lane is exactly the collision to avoid.
+	function frameStructure(structure, blockEl) {
+		if (!structure || !structure.isConnected || (blockEl && blockEl.closest('table'))) {
+			hideBandHandles();
+			return;
+		}
+		const extent = {
+			kind: 'structure',
+			blockEl: structure,
+			topBlock: structure,
+			bandTarget: structure,
+			blockKind: structure.tagName.toLowerCase(),
+			clampBand: true
+		};
+		pendingFrameEl = structure;
+		structureBand = extent;
+		showBandHandles(extent);
+	}
+
+	// Which band the grip and the × act on: an explicit selection when one exists,
+	// otherwise the structure the caret is standing in.
+	function activeBand() {
+		return structureBand || currentExtent;
+	}
+
+	function reorderBlocksFor(block) {
+		if (!block || !block.parentElement) return [];
+		const scoped = getTopLevelBlocks(surface).filter(candidate => candidate.parentElement === block.parentElement);
+		if (scoped.includes(block)) return scoped;
+		return [...block.parentElement.children].filter(candidate =>
+			!candidate.hasAttribute('data-nde-trailing') &&
+			!candidate.hasAttribute('data-nde-chrome') &&
+			!candidate.classList.contains('nui-blocks-chrome') &&
+			classifyElement(candidate)
+		);
+	}
+
 	function showBandHandles(extent) {
 		const target = extent.bandTarget;
 		if (!target || !target.isConnected) { hideBandHandles(); return; }
 		const hostRect = host.getBoundingClientRect();
-		const targetRect = target.getBoundingClientRect();
+		const targetRect = extent.clampBand ? visibleRectOf(target) : target.getBoundingClientRect();
+		if (!targetRect) { hideBandHandles(); return; }
 		const height = Math.max(24, targetRect.height);
 		// A divider is a hairline: its rect is the line, not a block, so the band
 		// is centred on it instead of hanging below it.
 		const centring = extent.blockKind === 'hr' ? (height - targetRect.height) / 2 : 0;
 		const top = Math.round(targetRect.top - hostRect.top - centring);
-		// A grip that cannot move anything would be a lie: one block has no order.
-		if (extent.topBlock && getTopLevelBlocks(surface).length > 1) {
+		// A grip that cannot move anything would be a lie: reorder stays inside
+		// the selected block's own layout scope.
+		const siblings = reorderBlocksFor(extent.topBlock);
+		if (siblings.length > 1) {
 			blockGrip.style.top = top + 'px';
 			blockGrip.style.height = height + 'px';
 			blockGrip.classList.add('is-visible');
@@ -544,6 +1712,7 @@ function setupDocEditor(host) {
 	// ── object-block selection (<hr> and whole <table>) ─────────────────────
 
 	function clearVoidSelection() {
+		surface.removeAttribute('data-nde-object-selected');
 		if (!selectedVoid) return;
 		selectedVoid.removeAttribute('data-nde-selected');
 		selectedVoid = null;
@@ -555,12 +1724,13 @@ function setupDocEditor(host) {
 		if (selectedVoid && selectedVoid !== block) selectedVoid.removeAttribute('data-nde-selected');
 		selectedVoid = block;
 		block.setAttribute('data-nde-selected', 'true');
+		surface.setAttribute('data-nde-object-selected', 'true');
 		if (block.tagName === 'TABLE') block._nuiTableEditor?.clearSelection();
 		// Object selection lives outside the browser's text selection, while the
 		// focused surface continues to receive Backspace, arrows and Escape.
 		const sel = window.getSelection();
 		if (sel) sel.removeAllRanges();
-		surface.focus();
+		surface.focus({ preventScroll: true });
 		syncChrome();
 	}
 
@@ -569,8 +1739,14 @@ function setupDocEditor(host) {
 	function voidBlockFromEvent(event) {
 		const target = event.target;
 		if (!target || !surface.contains(target)) return null;
-		if (target.tagName === 'HR') return target.parentElement === surface ? target : null;
-		if (target !== surface) return null;
+		const media = target.closest('.nui-blocks-media');
+		if (media && (target === media || target.closest('img, video, audio, nui-media-player'))) return media;
+		if (target.classList.contains('nui-blocks-section')) return target;
+		if (target.classList.contains('nui-blocks-columns')) return target;
+		if (target.classList.contains('nui-blocks-block') && !target.closest('.nui-blocks-chrome')) return target;
+		if (target.classList.contains('nui-blocks-col')) return target;
+		if (target.tagName === 'HR') return getTopLevelBlocks(surface).includes(target) ? target : null;
+		if (target !== surface && !target.matches('.nui-blocks-main, .nui-blocks-section, .nui-blocks-col')) return null;
 		const within = 8;
 		const hrs = getTopLevelBlocks(surface).filter(block => block.tagName === 'HR');
 		return hrs.find(hr => {
@@ -585,15 +1761,23 @@ function setupDocEditor(host) {
 		return length;
 	}
 
+	function isTextBlock(el) {
+		return Boolean(el) && (HEADING_TAGS.has(el.tagName) || el.tagName === 'P' || el.tagName === 'PRE' ||
+			el.tagName === 'BLOCKQUOTE' || LIST_TAGS.has(el.tagName));
+	}
+
 	function moveCaretOutOfVoid(direction) {
-		const blocks = [...surface.children];
-		const index = blocks.indexOf(selectedVoid);
-		const neighbour = index === -1 ? null : blocks[index + direction];
-		const editable = neighbour ? getEditableBlocks(neighbour) : [];
-		const target = direction < 0 ? editable[editable.length - 1] : editable[0];
+		const blocks = getEditableBlocks(surface).filter(block => !selectedVoid.contains(block));
+		const candidates = blocks.filter(block => {
+			const position = selectedVoid.compareDocumentPosition(block);
+			return direction < 0
+				? Boolean(position & Node.DOCUMENT_POSITION_PRECEDING)
+				: Boolean(position & Node.DOCUMENT_POSITION_FOLLOWING);
+		});
+		const target = direction < 0 ? candidates[candidates.length - 1] : candidates[0];
 		clearVoidSelection();
 		if (target) placeCaret(target, direction < 0 ? blockTextLength(target) : 0);
-		else surface.focus();
+		else surface.focus({ preventScroll: true });
 		syncChrome();
 	}
 
@@ -615,6 +1799,16 @@ function setupDocEditor(host) {
 
 	function handleVoidKey(event) {
 		const mod = event.ctrlKey || event.metaKey;
+		// A text block selected through a gap is still text: the first printable key
+		// enters it at its end instead of dying on a selection that has no caret.
+		// Object blocks — table, divider, media, layout — stay objects.
+		if (!mod && !event.altKey && selectedVoid && isTextBlock(selectedVoid) && (event.key.length === 1 || event.key === 'Enter')) {
+			const block = selectedVoid;
+			clearVoidSelection();
+			placeCaret(block, blockTextLength(block));
+			syncChrome();
+			return false;
+		}
 		if (!mod && !event.altKey && (event.key === 'Backspace' || event.key === 'Delete')) {
 			event.preventDefault();
 			deleteSelectedVoid();
@@ -632,8 +1826,20 @@ function setupDocEditor(host) {
 		}
 		if (event.key === 'Escape') {
 			event.preventDefault();
-			clearVoidSelection();
-			syncChrome();
+			const chain = ancestorChain(selectedVoid);
+			const idx = chain.indexOf(selectedVoid);
+			if (idx > 0) selectVoidBlock(chain[idx - 1]);
+			else {
+				clearVoidSelection();
+				syncChrome();
+			}
+			return true;
+		}
+		if (event.altKey && !mod && event.key === 'ArrowUp') {
+			event.preventDefault();
+			const chain = ancestorChain(selectedVoid);
+			const idx = chain.indexOf(selectedVoid);
+			if (idx > 0) selectVoidBlock(chain[idx - 1]);
 			return true;
 		}
 		return false;
@@ -642,9 +1848,7 @@ function setupDocEditor(host) {
 	// ── whole-block actions ────────────────────────────────────────────────
 
 	function topLevelOf(el) {
-		let node = el;
-		while (node && node.parentElement !== surface) node = node.parentElement;
-		return node && node.parentElement === surface ? node : null;
+		return topLevelBlockOf(surface, el);
 	}
 
 	// The same selection shape restoreSelection speaks, covering a whole
@@ -674,14 +1878,14 @@ function setupDocEditor(host) {
 	function selectWholeBlock(topBlock) {
 		const span = blockSpanSaved(topBlock);
 		if (!span) return false;
-		surface.focus();
+		surface.focus({ preventScroll: true });
 		return restoreSelection(surface, span);
 	}
 
 	function selectBlockRange(firstEl, lastEl) {
 		const span = blockRangeSaved(firstEl, lastEl);
 		if (!span) return false;
-		surface.focus();
+		surface.focus({ preventScroll: true });
 		return restoreSelection(surface, span);
 	}
 
@@ -715,7 +1919,6 @@ function setupDocEditor(host) {
 			else if (res.focusEl) placeCaret(res.focusEl, caretOffset);
 			pushHistory();
 			emitChange('input');
-			reanchorBlockBar();
 			syncChrome();
 			return;
 		}
@@ -753,12 +1956,11 @@ function setupDocEditor(host) {
 		else if (res.focusEl) placeCaret(res.focusEl, res.caretOffset);
 		pushHistory();
 		emitChange('input');
-		reanchorBlockBar();
 		syncChrome();
 	}
 
 	function deleteBandTarget() {
-		const extent = currentExtent;
+		const extent = activeBand();
 		if (!extent || !extent.bandTarget || !extent.bandTarget.isConnected) return;
 		flushInput();
 		const saved = saveSelection(surface);
@@ -804,8 +2006,7 @@ function setupDocEditor(host) {
 		}
 		if (event.key === 'Escape') {
 			event.preventDefault();
-			blockBarOpen = false;
-			surface.focus();
+			surface.focus({ preventScroll: true });
 		}
 	}
 
@@ -817,12 +2018,19 @@ function setupDocEditor(host) {
 
 	function onGripPointerDown(event) {
 		if (event.button !== 0) return;
-		const extent = currentExtent;
+		const extent = activeBand();
 		if (!extent || !extent.topBlock || !extent.bandTarget || !extent.topBlock.isConnected) return;
-		const fromIndex = getTopLevelBlocks(surface).indexOf(extent.topBlock);
+		const fromIndex = reorderBlocksFor(extent.topBlock).indexOf(extent.topBlock);
 		if (fromIndex === -1) return;
 		event.preventDefault();
-		dragState = { block: extent.topBlock, fromIndex, boundary: fromIndex };
+		dragState = {
+			block: extent.topBlock,
+			fromIndex,
+			boundary: fromIndex,
+			// A structure keeps the caret inside it across the move; an explicit
+			// whole-block selection is re-stated on the moved block instead.
+			isStructure: extent.kind === 'structure'
+		};
 		blockGrip.classList.add('is-dragging');
 		hideToolbar();
 		document.addEventListener('pointermove', onDragMove, true);
@@ -832,7 +2040,7 @@ function setupDocEditor(host) {
 
 	function onDragMove(event) {
 		if (!dragState) return;
-		const blocks = getTopLevelBlocks(surface);
+		const blocks = reorderBlocksFor(dragState.block);
 		if (!blocks.length) return;
 		const hostRect = host.getBoundingClientRect();
 		let boundary = blocks.length;
@@ -873,12 +2081,26 @@ function setupDocEditor(host) {
 			flushInput();
 			const saved = saveSelection(surface);
 			if (saved && history[historyIndex]) history[historyIndex].saved = saved;
+			// A structure is dragged by the caret inside it, so the caret has to
+			// survive the move. Its document-wide block index shifts when whole
+			// sections swap places, so the position is re-resolved against the
+			// structure's own blocks instead.
+			const blocksBefore = getEditableBlocks(surface);
+			const caretBlock = saved ? blocksBefore[saved.focus.block] : null;
+			const caretOffset = saved ? saved.focus.offset : 0;
+			const innerIndex = state.isStructure && caretBlock && state.block.contains(caretBlock)
+				? blocksBefore.filter(block => state.block.contains(block)).indexOf(caretBlock)
+				: -1;
 			const res = moveTopBlock(surface, state.block, state.boundary);
 			if (res.changed) {
 				ensureTrailingSpace();
+				if (state.isStructure) {
+					const innerAfter = getEditableBlocks(surface).filter(block => state.block.contains(block));
+					const target = innerAfter[innerIndex] || innerAfter[0];
+					if (target) placeCaret(target, caretOffset);
+				} else if (selectedVoid === state.block || isObjectBlock(state.block)) selectVoidBlock(state.block);
 				// Re-selecting the moved block keeps the band handles on what the
 				// user just dragged, instead of dropping the chrome behind.
-				if (isObjectBlock(state.block)) selectVoidBlock(state.block);
 				else selectWholeBlock(state.block);
 				pushHistory();
 				emitChange('input');
@@ -889,59 +2111,76 @@ function setupDocEditor(host) {
 
 	// ── unified chrome sync ────────────────────────────────────────────────
 
-	// A command that keeps the caret in the same block must not close the bar
-	// the command was clicked in (Indent repeatedly, H1→H2→H3): the anchor is
-	// moved to whatever block now hosts the caret.
-	function reanchorBlockBar() {
-		if (!blockBarOpen) return;
-		blockBarBlockEl = currentBlock();
-	}
-
 	function syncChrome() {
 		if (toolbar.dataset.mode === 'link') return;
 		if (doc.activeElement === langInput) return;
 		if (dragState) return;
+		// A focus still inside the bar keeps its target: the style picker and the
+		// delete button act on a block the caret has already left.
+		const focusedStructure = structureTarget && structureBar.contains(doc.activeElement) ? structureTarget : null;
+		const structure = resolveStructureTarget();
+		applyStructureTarget(structure || focusedStructure);
+		applyStructureFrame(pendingFrameEl);
+	}
 
+	// The structure the selection speaks for, resolved instead of painted so the
+	// bar is touched once per sync rather than once per branch.
+	function resolveStructureTarget() {
 		if (selectedVoid && !selectedVoid.isConnected) selectedVoid = null;
 
 		if (isPointerDown || menuState) {
 			hideToolbar();
 			hideBandHandles();
-			if (menuState && menuState.mode === 'gutter') showGutter(menuState.blockEl);
-			else hideGutter();
-			return;
+			// A gesture in progress keeps whatever the bar says: every sync here
+			// would otherwise blank it for the duration of the press and rewrite it
+			// on release — a blink for a target that never changed.
+			return structureTarget;
 		}
 
 		const activeElement = doc.activeElement;
-		if (activeElement !== surface && !surface.contains(activeElement)) {
+		const inStructureBar = structureBar.contains(activeElement);
+		// Every branch below either owns an explicit extent — which keeps its own
+		// handles and must not compete with a parent frame — or resolves the caret's
+		// structure into these two. Reset here, set in the caret branches.
+		pendingFrameEl = null;
+		structureBand = null;
+		if (!inStructureBar && activeElement !== surface && !surface.contains(activeElement)) {
 			syncTableControls(null);
 			selectedCellRange = null;
 			clearVoidSelection();
-			blockBarOpen = false;
 			hideToolbar();
-			hideGutter();
 			hideBandHandles();
 			currentExtent = { kind: 'none' };
-			return;
+			return null;
 		}
 
 		if (selectedVoid) {
 			syncTableControls({ kind: 'whole-block', topBlock: selectedVoid });
 			// Object selection has no inline extent: its own band handles are the
 			// whole chrome. The extent below is what the grip and the × act on.
-			blockBarOpen = false;
 			hideToolbar();
-			hideGutter();
 			const extent = {
 				kind: 'object-block',
 				blockEl: selectedVoid,
 				topBlock: selectedVoid,
 				bandTarget: selectedVoid,
-				blockKind: selectedVoid.tagName.toLowerCase()
+				blockKind: selectedVoid.tagName.toLowerCase(),
+				// A section is taller than the screen; its band clamps to what is
+				// visible, exactly as the caret's own frame does.
+				clampBand: selectedVoid.classList.contains('nui-blocks-section')
 			};
 			currentExtent = extent;
 			showBandHandles(extent);
-			return;
+			return selectedVoid;
+		}
+
+		// When the user moves focus into the sticky bar (e.g. typing a Section label
+		// or opening the Card/Table style select), keep the target framed and its
+		// bands intact instead of blinking them off.
+		if (inStructureBar && structureTarget && structureTarget.isConnected) {
+			hideToolbar();
+			frameStructure(structureTarget, null);
+			return structureTarget;
 		}
 
 		if (selectedCellRange && !selectedCellRange.isConnected) selectedCellRange = null;
@@ -950,10 +2189,9 @@ function setupDocEditor(host) {
 			// pointer-up/click. Never let that caret reopen inline document chrome.
 			currentExtent = { kind: 'none' };
 			hideToolbar();
-			hideGutter();
 			hideBandHandles();
 			syncTableControls(null);
-			return;
+			return null;
 		}
 
 		const saved = saveSelection(surface);
@@ -962,51 +2200,37 @@ function setupDocEditor(host) {
 		syncTableControls(extent);
 
 		if (extent.kind === 'none') {
-			blockBarOpen = false;
 			hideToolbar();
-			hideGutter();
 			hideBandHandles();
-			return;
+			return null;
 		}
 
 		if (extent.kind === 'empty-caret') {
-			blockBarOpen = false;
 			hideToolbar();
-			hideBandHandles();
-			showGutter(extent.blockEl, 'add');
-			return;
+			const structure = resolveSelectableBlock(extent.blockEl);
+			frameStructure(structure, extent.blockEl);
+			return structure;
 		}
 
 		if (extent.kind === 'block-caret') {
-			hideBandHandles();
+			const structure = resolveSelectableBlock(extent.blockEl);
 			if (extent.topBlock && extent.topBlock.tagName === 'TABLE') {
-				blockBarOpen = false;
+				hideBandHandles();
 				hideToolbar();
-				hideGutter();
-				return;
+				return structure;
 			}
-			if (blockBarOpen && blockBarBlockEl !== extent.blockEl) blockBarOpen = false;
-			showGutter(extent.blockEl, 'block');
-			if (blockBarOpen) {
-				renderContextRow(extent);
-				toolbar.dataset.mode = 'block';
-				positionToolbarAboveBlock(extent.topBlock);
-				toolbar.open = true;
-			} else {
-				hideToolbar();
-			}
-			return;
+			frameStructure(structure, extent.blockEl);
+			hideToolbar();
+			return structure;
 		}
 
-		blockBarOpen = false;
-		hideGutter();
 		hideBandHandles();
 
 		if (extent.kind === 'whole-block') {
 			if (extent.blockKind === 'table') {
 				hideToolbar();
 				showBandHandles(extent);
-				return;
+				return null;
 			}
 			if (extent.blockKind === 'pre') {
 				// Inline marks cannot exist in a code block, so this is the
@@ -1022,7 +2246,9 @@ function setupDocEditor(host) {
 			positionToolbar(null, saved);
 			toolbar.open = true;
 			showBandHandles(extent);
-			return;
+			// A whole-block selection is a block selection: the bar names the same
+			// thing the bands act on.
+			return extent.bandTarget || null;
 		}
 
 		if (extent.kind === 'multi-block') {
@@ -1032,7 +2258,7 @@ function setupDocEditor(host) {
 			toolbar.dataset.mode = extent.hasTable ? 'inline' : 'whole-block';
 			positionToolbar(null, saved);
 			toolbar.open = true;
-			return;
+			return null;
 		}
 
 		lastSelection = saved;
@@ -1040,6 +2266,7 @@ function setupDocEditor(host) {
 		toolbar.dataset.mode = 'inline';
 		positionToolbar(null, saved);
 		toolbar.open = true;
+		return null;
 	}
 
 	function onSelectionChange() {
@@ -1047,7 +2274,7 @@ function setupDocEditor(host) {
 		syncChrome();
 		// The slash query lives in the text before the caret, so a caret move
 		// can change it — the menu has to follow.
-		if (menuState && menuState.mode === 'slash') checkSlashTrigger();
+		if (menuState) checkSlashTrigger();
 	}
 
 	// ── link bar ───────────────────────────────────────────────────────────
@@ -1071,7 +2298,7 @@ function setupDocEditor(host) {
 		delete toolbar.dataset.mode;
 		linkAnchorRect = null;
 		if (restore && linkSavedSelection) {
-			surface.focus();
+			surface.focus({ preventScroll: true });
 			restoreSelection(surface, linkSavedSelection);
 		}
 		linkSavedSelection = null;
@@ -1090,7 +2317,7 @@ function setupDocEditor(host) {
 		const saved = linkSavedSelection;
 		if (!saved) { closeLinkBar(false); return; }
 		if (history[historyIndex]) history[historyIndex].saved = saved;
-		surface.focus();
+		surface.focus({ preventScroll: true });
 		const result = applyFormatToSelection(surface, saved, url ? 'link' : 'unlink', url || null);
 		if (result.changed) {
 			pushHistory(result.saved);
@@ -1099,31 +2326,16 @@ function setupDocEditor(host) {
 		closeLinkBar(false);
 	}
 
-	// ── gutter button and command menu (Slice 2) ───────────────────────────
-
-	const gutterBtn = doc.createElement('button');
-	gutterBtn.type = 'button';
-	gutterBtn.className = 'nde-gutter-add';
-	gutterBtn.dataset.kind = 'add';
-	gutterBtn.title = 'Insert block (/)';
-	gutterBtn.setAttribute('aria-label', 'Insert block');
-	gutterBtn.setAttribute('aria-haspopup', 'listbox');
-	gutterBtn.setAttribute('aria-expanded', 'false');
-	const gutterGlyph = doc.createElement('nui-icon');
-	gutterGlyph.setAttribute('name', 'add');
-	gutterBtn.appendChild(gutterGlyph);
+	// ── slash command menu (Slice 2) ───────────────────────────────────────
 
 	const slashMenu = doc.createElement('div');
 	slashMenu.className = 'nde-slash-menu';
 	slashMenu.setAttribute('role', 'listbox');
 	slashMenu.setAttribute('aria-label', 'Block commands');
 
-	chrome.appendChild(gutterBtn);
 	chrome.appendChild(slashMenu);
 
-	// The leaf editable block that currently hosts the collapsed caret.
-	let gutterBlock = null;
-	// { mode: 'gutter' | 'slash', blockEl, slashRange, items, activeIndex }
+	// { blockEl, slashRange, items, activeIndex }
 	let menuState = null;
 
 	function currentBlock() {
@@ -1174,55 +2386,6 @@ function setupDocEditor(host) {
 			}
 		}
 		return null;
-	}
-
-	function lineHeightOf(el) {
-		const style = window.getComputedStyle(el);
-		const raw = parseFloat(style.lineHeight);
-		if (!Number.isFinite(raw) || raw <= 0) return el.getBoundingClientRect().height;
-		// A unitless line-height computes to a ratio, not a length.
-		if (!/px\s*$/.test(style.lineHeight)) {
-			const size = parseFloat(style.fontSize);
-			return Number.isFinite(size) ? raw * size : el.getBoundingClientRect().height;
-		}
-		return raw;
-	}
-
-	function positionGutter() {
-		if (!gutterBlock) return;
-		const hostRect = host.getBoundingClientRect();
-		const blockRect = gutterBlock.getBoundingClientRect();
-		const btnHeight = gutterBtn.offsetHeight || 24;
-		const firstLine = Math.min(blockRect.height, lineHeightOf(gutterBlock));
-		const top = blockRect.top - hostRect.top + firstLine / 2 - btnHeight / 2;
-		gutterBtn.style.top = Math.max(0, Math.round(top)) + 'px';
-	}
-
-	function hideGutter() {
-		gutterBtn.classList.remove('is-visible');
-		gutterBtn.setAttribute('aria-expanded', 'false');
-		gutterBlock = null;
-	}
-
-	// The gutter has two meanings: an empty line can only be filled (`+`), a
-	// block with content is transformed through its parent-block controls (a
-	// quiet pencil). Transforming stays an explicit act — never a floating bar.
-	function showGutter(blockEl, kind = 'add') {
-		if (!blockEl || !blockEl.isConnected) { hideGutter(); return; }
-		if (kind !== 'block' && blockEl.tagName === 'PRE') { hideGutter(); return; }
-		const blockMode = kind === 'block';
-		gutterBlock = blockEl;
-		gutterBtn.dataset.kind = blockMode ? 'block' : 'add';
-		gutterGlyph.setAttribute('name', blockMode ? 'edit' : 'add');
-		const label = blockMode ? 'Block controls' : 'Insert block';
-		gutterBtn.title = blockMode ? label : 'Insert block (/)';
-		gutterBtn.setAttribute('aria-label', label);
-		if (blockMode) gutterBtn.removeAttribute('aria-haspopup');
-		else gutterBtn.setAttribute('aria-haspopup', 'listbox');
-		const expanded = blockMode ? blockBarOpen : Boolean(menuState && menuState.mode === 'gutter');
-		gutterBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-		positionGutter();
-		gutterBtn.classList.add('is-visible');
 	}
 
 	// Items arrive ranked, but they are rendered grouped. A group keeps the
@@ -1300,21 +2463,11 @@ function setupDocEditor(host) {
 		const menuWidth = slashMenu.offsetWidth || 240;
 		const menuHeight = slashMenu.offsetHeight || 340;
 		const blockRect = menuState.blockEl.getBoundingClientRect();
-		let anchorLeft;
-		let anchorTop;
-		let anchorBottom;
-		if (menuState.mode === 'slash') {
-			const rect = caretLineRect();
-			if (!rect) return;
-			anchorLeft = menuState.slashRange && menuState.slashRange.start === 0 ? blockRect.left : rect.left;
-			anchorTop = rect.top;
-			anchorBottom = rect.bottom;
-		} else {
-			const firstLine = Math.min(blockRect.height, lineHeightOf(menuState.blockEl));
-			anchorLeft = blockRect.left;
-			anchorTop = blockRect.top;
-			anchorBottom = blockRect.top + firstLine;
-		}
+		const rect = caretLineRect() || blockRect;
+		if (!rect) return;
+		const anchorLeft = (!menuState.slashRange || menuState.slashRange.start === 0) ? blockRect.left : rect.left;
+		const anchorTop = rect.top;
+		const anchorBottom = rect.bottom;
 		const spaceBelow = window.innerHeight - anchorBottom - 44;
 		const spaceAbove = anchorTop - 48;
 		let top = anchorBottom - hostRect.top + 4;
@@ -1333,7 +2486,6 @@ function setupDocEditor(host) {
 		menuState.items = groupItems(menuState.items);
 		renderMenuItems();
 		slashMenu.classList.add('is-open');
-		gutterBtn.setAttribute('aria-expanded', state.mode === 'gutter' ? 'true' : 'false');
 		positionMenu();
 	}
 
@@ -1341,7 +2493,6 @@ function setupDocEditor(host) {
 		menuState = null;
 		slashMenu.classList.remove('is-open');
 		slashMenu.textContent = '';
-		gutterBtn.setAttribute('aria-expanded', 'false');
 	}
 
 	function caretInsideCode() {
@@ -1352,30 +2503,41 @@ function setupDocEditor(host) {
 		return Boolean(el && el.closest && el.closest('code'));
 	}
 
-	function checkSlashTrigger() {
+	function commandsFor(blockEl, query = '') {
+		const scope = nearestScope(blockEl, surface);
+		return filterDocCommands(query).filter(command => commandAllowed(scope.kind, command.id));
+	}
+
+	function checkSlashTrigger(fromInput = false) {
 		const saved = saveSelection(surface);
 		if (!saved || !saved.collapsed) {
-			if (menuState && menuState.mode === 'slash') closeMenu();
+			if (menuState) closeMenu();
 			return;
 		}
 		const blockEl = getEditableBlocks(surface)[saved.focus.block];
 		if (!blockEl || blockEl.tagName === 'PRE' || blockEl.closest('code') || blockEl.closest('table') || caretInsideCode()) {
-			if (menuState && menuState.mode === 'slash') closeMenu();
+			if (menuState) closeMenu();
 			return;
 		}
 		const textBeforeCaret = (blockEl.textContent || '').slice(0, saved.anchor.offset);
-		const hit = parseSlashTrigger(textBeforeCaret);
-		if (!hit) {
-			if (menuState && menuState.mode === 'slash') closeMenu();
+		// A menu opened by clicking the bottom `+` insert zone has no slash range;
+		// keep it open while the caret stays in that empty line, and let typing
+		// plain prose dismiss it seamlessly (or `/` transition into filtered search).
+		if (menuState && !menuState.slashRange && !fromInput &&
+			blockEl === menuState.blockEl && !textBeforeCaret.length) {
 			return;
 		}
-		const items = filterDocCommands(hit.query);
+		const hit = parseSlashTrigger(textBeforeCaret);
+		if (!hit) {
+			if (menuState) closeMenu();
+			return;
+		}
+		const items = commandsFor(blockEl, hit.query);
 		if (!items.length) {
-			if (menuState && menuState.mode === 'slash') closeMenu();
+			if (menuState) closeMenu();
 			return;
 		}
 		openMenu({
-			mode: 'slash',
 			blockEl,
 			slashRange: { start: hit.start, end: hit.end },
 			items,
@@ -1398,10 +2560,10 @@ function setupDocEditor(host) {
 		const index = getEditableBlocks(surface).indexOf(el);
 		if (index !== -1) {
 			const point = { block: index, offset: target };
-			surface.focus();
+			surface.focus({ preventScroll: true });
 			if (restoreSelection(surface, { anchor: point, focus: point, collapsed: true })) return;
 		}
-		surface.focus();
+		surface.focus({ preventScroll: true });
 		const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
 		let remaining = target;
 		let node = walker.nextNode();
@@ -1436,7 +2598,17 @@ function setupDocEditor(host) {
 			slashRange: ctx.slashRange,
 			doc
 		});
-		if (!res || !res.changed) { syncChrome(); return; }
+		if (!res || !res.changed) {
+			if (res && res.message) {
+				console.warn('[nui-doc-editor]', res.message);
+				host.dispatchEvent(new CustomEvent('nui-doc-notice', {
+					bubbles: true,
+					detail: { message: res.message }
+				}));
+			}
+			syncChrome();
+			return;
+		}
 		ensureTrailingSpace();
 		if (res.focusEl) placeCaret(res.focusEl, res.caretOffset);
 		pushHistory();
@@ -1575,7 +2747,8 @@ function setupDocEditor(host) {
 	function snapshot(savedOverride) {
 		return {
 			html: snapshotHtml(),
-			saved: savedOverride ?? saveSelection(surface)
+			saved: savedOverride ?? saveSelection(surface),
+			edited: documentEdited
 		};
 	}
 
@@ -1587,6 +2760,8 @@ function setupDocEditor(host) {
 			current.saved = entry.saved ?? current.saved;
 			return;
 		}
+		entry.edited = true;
+		documentEdited = true;
 		history.push(entry);
 		if (history.length > HISTORY_LIMIT) history.shift();
 		historyIndex = history.length - 1;
@@ -1607,10 +2782,11 @@ function setupDocEditor(host) {
 	function restoreEntry(entry) {
 		destroyTableEditors();
 		surface.innerHTML = entry.html;
+		documentEdited = entry.edited === true;
 		clearVoidSelection();
 		selectedCellRange = null;
 		ensureTrailingSpace();
-		surface.focus();
+		surface.focus({ preventScroll: true });
 		if (entry.saved) restoreSelection(surface, entry.saved);
 		lastSelection = entry.saved || null;
 		syncChrome();
@@ -1635,6 +2811,7 @@ function setupDocEditor(host) {
 	}
 
 	function emitChange(type) {
+		refreshGapZones();
 		host.dispatchEvent(new CustomEvent('nui-change', {
 			bubbles: true,
 			detail: { type }
@@ -1689,15 +2866,15 @@ function setupDocEditor(host) {
 	// ── input handling ─────────────────────────────────────────────────────
 
 	function onInput() {
-		// Typing is never chrome: the block bar the caret may have opened would
-		// otherwise cover the line being typed.
-		blockBarOpen = false;
+		for (const p of surface.querySelectorAll('p[data-nde-insertion]')) {
+			if (!isEmptyParagraph(p)) p.removeAttribute('data-nde-insertion');
+		}
 		cleanupGhostBlockquotes();
 		ensureTrailingSpace();
 		pendingInput = true;
 		if (inputTimer) clearTimeout(inputTimer);
 		inputTimer = setTimeout(flushInput, INPUT_FLUSH_DELAY);
-		checkSlashTrigger();
+		checkSlashTrigger(true);
 	}
 
 	// ── paste ──────────────────────────────────────────────────────────────
@@ -1750,16 +2927,21 @@ function setupDocEditor(host) {
 	function toEditableBlocks(container) {
 		for (const wrapper of [...container.querySelectorAll('nui-code')]) {
 			const script = wrapper.querySelector('script[type="example"]');
+			const path = wrapper.getAttribute('data-mb-path');
+			for (const button of [...wrapper.querySelectorAll('.nui-code-copy')]) button.remove();
 			// The renderer emits both shapes; a wrapper that already holds the block
 			// only needs the component out of the way.
 			if (!script) {
 				const kids = [...wrapper.childNodes];
+				const pre = wrapper.querySelector('pre');
+				if (pre && path) pre.setAttribute('data-mb-path', path);
 				wrapper.replaceWith(...kids);
 				continue;
 			}
 			const lang = script.getAttribute('data-lang');
 			const pre = doc.createElement('pre');
 			const code = doc.createElement('code');
+			if (path) pre.setAttribute('data-mb-path', path);
 			if (lang) code.setAttribute('data-lang', lang);
 			const raw = script.textContent.replace(/<\\\/script/gi, '</script');
 			code.textContent = raw.replace(/\n$/, '');
@@ -1853,7 +3035,7 @@ function setupDocEditor(host) {
 		const saved = saveSelection(surface);
 		const blocks = getEditableBlocks(surface);
 		const blockEl = saved ? blocks[saved.focus.block] || null : null;
-		const topBlock = blockEl ? topLevelBlockOf(surface, blockEl) : null;
+		const topBlock = blockEl ? nearestTopBlock(blockEl, surface) : null;
 
 		// One paragraph is a sentence copied out of another document: it belongs in
 		// the caret's own block, marks and all, not on a line of its own.
@@ -1890,6 +3072,30 @@ function setupDocEditor(host) {
 			if (tail) last.parentNode.insertBefore(tail, last.nextSibling);
 		}
 		placeCaretAfterBlock(last);
+	}
+
+	function constrainPaste(container, scope) {
+		const allowed = [];
+		const rejected = [];
+		const collectAllowed = node => {
+			const kind = classifyElement(node);
+			if (kind && canInsert(scope.kind, kind)) {
+				allowed.push(node);
+				return;
+			}
+			rejected.push(kind || node.tagName.toLowerCase());
+			for (const child of [...node.children]) collectAllowed(child);
+		};
+		for (const node of [...container.children]) collectAllowed(node);
+		if (!allowed.length && container.textContent.trim()) {
+			const p = doc.createElement('p');
+			p.textContent = container.textContent.trim();
+			allowed.push(p);
+		}
+		container.replaceChildren(...allowed);
+		if (rejected.length) {
+			console.warn(`[nui-doc-editor] paste adapted to ${scope.kind} containment`, [...new Set(rejected)]);
+		}
 	}
 
 	function onPaste(event) {
@@ -1936,6 +3142,7 @@ function setupDocEditor(host) {
 		const temp = doc.createElement('div');
 		temp.innerHTML = markdownToHtml(md, { frontmatter: 'strip' });
 		toEditableBlocks(temp);
+		constrainPaste(temp, nearestScope(range.startContainer, surface));
 		if (!temp.firstChild) { syncChrome(); return; }
 
 		range.deleteContents();
@@ -2028,7 +3235,7 @@ function setupDocEditor(host) {
 		const index = blocks.indexOf(el);
 		if (index !== -1) {
 			const point = { block: index, offset: 0 };
-			surface.focus();
+			surface.focus({ preventScroll: true });
 			if (restoreSelection(surface, { anchor: point, focus: point, collapsed: true })) return;
 		}
 		const range = doc.createRange();
@@ -2331,18 +3538,37 @@ function setupDocEditor(host) {
 		if (mod && !event.shiftKey && key === 'z') {
 			event.preventDefault(); undo(); return;
 		}
+		if (event.altKey && !mod && event.key === 'ArrowUp') {
+			const block = currentBlock();
+			const target = block ? resolveSelectableBlock(block) : structureTarget;
+			const chain = target ? ancestorChain(target) : [];
+			const idx = chain.indexOf(target);
+			if (idx > 0) {
+				event.preventDefault();
+				selectVoidBlock(chain[idx - 1]);
+				return;
+			}
+		}
 		if (event.key === 'Escape') {
 			if (toolbar.dataset.mode === 'link') { closeLinkBar(true); return; }
-			blockBarOpen = false;
-			gutterBtn.setAttribute('aria-expanded', 'false');
 			const toolbarWasOpen = toolbar.open;
 			hideToolbar();
-			// With nothing open to dismiss, Escape arms a one-shot Tab: Tab is
-			// otherwise taken by list indenting, and a keyboard user needs a stated
-			// way out (WCAG 2.1.2).
+			// With nothing open to dismiss, Escape arms a one-shot Tab inside lists
+			// and tables (WCAG 2.1.2). Elsewhere, it steps the highlight up one
+			// container level so parent structures stay reachable from the keyboard.
 			if (!toolbarWasOpen) {
 				const block = currentBlock();
-				if (block && (block.tagName === 'LI' || block.tagName === 'TD' || block.tagName === 'TH')) tabEscapeArmed = true;
+				if (block && (block.tagName === 'LI' || block.tagName === 'TD' || block.tagName === 'TH')) {
+					tabEscapeArmed = true;
+				} else if (block) {
+					const target = resolveSelectableBlock(block);
+					const chain = target ? ancestorChain(target) : [];
+					const idx = chain.indexOf(target);
+					if (idx > 0) {
+						event.preventDefault();
+						selectVoidBlock(chain[idx - 1]);
+					}
+				}
 			}
 		}
 		if (!mod && !event.altKey && event.key === 'Backspace') {
@@ -2379,6 +3605,7 @@ function setupDocEditor(host) {
 	// ── wiring ─────────────────────────────────────────────────────────────
 
 	function onPointerDown(event) {
+		removeEmptyInsertions();
 		const voidBlock = voidBlockFromEvent(event);
 		if (voidBlock) {
 			// Cancelling the default keeps the browser from placing a caret (and
@@ -2403,7 +3630,8 @@ function setupDocEditor(host) {
 	function onSurfaceBlur(event) {
 		tabEscapeArmed = false;
 		const related = event && event.relatedTarget;
-		if (related && chrome.contains(related)) return;
+		if (related && (chrome.contains(related) || structureBar.contains(related))) return;
+		removeEmptyInsertions();
 		syncChrome();
 	}
 
@@ -2423,10 +3651,11 @@ function setupDocEditor(host) {
 	}
 
 	function onSurfaceClick(event) {
-		if (event.target !== surface) return;
+		const container = event.target;
+		if (container !== surface && !container.matches('.nui-blocks-section, .nui-blocks-col, .nui-blocks-block')) return;
 		const sel = window.getSelection();
 		if (sel && !sel.isCollapsed) return;
-		for (const table of surface.querySelectorAll(':scope > table')) {
+		for (const table of [...container.children].filter(child => child.tagName === 'TABLE')) {
 			const rect = table.getBoundingClientRect();
 			const marginTop = parseFloat(getComputedStyle(table).marginTop) || 0;
 			const marginBottom = parseFloat(getComputedStyle(table).marginBottom) || 0;
@@ -2442,6 +3671,7 @@ function setupDocEditor(host) {
 	}
 
 	function onPointerUp() {
+		if (!isPointerDown) return;
 		isPointerDown = false;
 		syncChrome();
 	}
@@ -2449,6 +3679,15 @@ function setupDocEditor(host) {
 	function onViewportChange() {
 		syncChrome();
 		if (menuState) positionMenu();
+	}
+
+	// Blocks move when the surface re-measures — a width change, a late image, a font
+	// swap. The gaps are measured from the blocks, so they follow here; scrolling needs
+	// no recompute, because an overlay in the surface's own space scrolls with it.
+	function onLayoutChange() {
+		positionGapZones();
+		syncFrameTags();
+		onViewportChange();
 	}
 
 	// Keeping the surface selection alive across a toolbar interaction is the
@@ -2498,39 +3737,10 @@ function setupDocEditor(host) {
 		runFormat(cmd);
 	}
 
-	// The gutter button and the menu are chrome: a mousedown on them must not
-	// move the caret out of the surface, or the command would lose its target.
+	// The menu is chrome: a mousedown on it must not move the caret out of the
+	// surface, or the command would lose its target.
 	function keepCaret(event) {
 		event.preventDefault();
-	}
-
-	function onGutterClick() {
-		if (gutterBtn.dataset.kind === 'block') {
-			blockBarOpen = !blockBarOpen;
-			blockBarBlockEl = blockBarOpen ? gutterBlock : null;
-			syncChrome();
-			return;
-		}
-		if (menuState && menuState.mode === 'gutter') {
-			closeMenu();
-			syncChrome();
-			return;
-		}
-		const blockEl = gutterBlock;
-		if (!blockEl) return;
-		const items = filterDocCommands('');
-		if (!items.length) return;
-		// A zero-width range keeps the caret where it was: the command
-		// transforms the block in place, and the caret has to survive it.
-		const saved = saveSelection(surface);
-		const caretOffset = saved && saved.collapsed ? saved.focus.offset : 0;
-		openMenu({
-			mode: 'gutter',
-			blockEl,
-			slashRange: { start: caretOffset, end: caretOffset },
-			items,
-			activeIndex: 0
-		});
 	}
 
 	function onMenuMove(event) {
@@ -2563,6 +3773,8 @@ function setupDocEditor(host) {
 	surface.addEventListener('paste', onPaste);
 	surface.addEventListener('cut', onCut);
 	surface.addEventListener('pointerdown', onPointerDown);
+	surface.addEventListener('pointermove', onSurfacePointerMove);
+	surface.addEventListener('pointerleave', onSurfacePointerLeave);
 	surface.addEventListener('click', onSurfaceClick);
 	surface.addEventListener('blur', onSurfaceBlur);
 	surface.addEventListener('focus', onSurfaceFocus);
@@ -2573,6 +3785,33 @@ function setupDocEditor(host) {
 	langInput.addEventListener('keydown', onLangKeyDown);
 	langInput.addEventListener('blur', onLangBlur);
 
+	sourceEditor.addEventListener('input', onSourceInput);
+
+	structureBar.addEventListener('mousedown', onStructureBarMouseDown);
+	structureBar.addEventListener('click', onStructureBarClick);
+	structureBar.addEventListener('nui-change', absorbBarNuiEvent);
+	structureBar.addEventListener('nui-input', absorbBarNuiEvent);
+	structureBar.addEventListener('nui-open', absorbBarNuiEvent);
+	structureBar.addEventListener('nui-close', absorbBarNuiEvent);
+	structureBar.addEventListener('nui-clear', absorbBarNuiEvent);
+
+	secLabelInput.addEventListener('keydown', onSectionLabelKeyDown);
+	secLabelInput.addEventListener('blur', onSectionLabelCommit);
+	barLangInput.addEventListener('keydown', onBarLangKeyDown);
+	barLangInput.addEventListener('blur', onBarLangCommit);
+
+	cardSelectWrap.addEventListener('nui-change', onCardStyleChange);
+	cardSelect.addEventListener('change', onCardStyleChange);
+	tableSelectWrap.addEventListener('nui-change', onTableStyleChange);
+	tableSelect.addEventListener('change', onTableStyleChange);
+	densitySelectWrap.addEventListener('nui-change', onDensityChange);
+	densitySelect.addEventListener('change', onDensityChange);
+
+	zonesLayer.addEventListener('pointermove', onZonesPointerMove);
+	zonesLayer.addEventListener('pointerleave', onZonesPointerLeave);
+	zonesLayer.addEventListener('mousedown', onZonesMouseDown);
+	zonesLayer.addEventListener('click', onZonesClick);
+
 	toolbar.addEventListener('pointerdown', captureSelection);
 	toolbar.addEventListener('mousedown', keepSelection);
 	toolbar.addEventListener('click', onToolbarClick);
@@ -2580,9 +3819,6 @@ function setupDocEditor(host) {
 	blockGrip.addEventListener('pointerdown', onGripPointerDown);
 	blockDel.addEventListener('mousedown', keepCaret);
 	blockDel.addEventListener('click', deleteBandTarget);
-
-	gutterBtn.addEventListener('mousedown', keepCaret);
-	gutterBtn.addEventListener('click', onGutterClick);
 
 	slashMenu.addEventListener('mousedown', keepCaret);
 	slashMenu.addEventListener('mousemove', onMenuMove);
@@ -2592,35 +3828,128 @@ function setupDocEditor(host) {
 		if (toolbar.dataset.mode === 'link' && !toolbar.contains(event.target)) {
 			closeLinkBar(false);
 		}
-		if (menuState && !slashMenu.contains(event.target) && !gutterBtn.contains(event.target)) {
-			closeMenu();
-		}
-		// A pointer landing anywhere outside the bar chrome dismisses the block
-		// bar; inside the bar it must survive, or a second control could not be
-		// clicked without reopening.
-		if (blockBarOpen && !toolbar.contains(event.target) && !gutterBtn.contains(event.target)) {
-			blockBarOpen = false;
-			syncChrome();
-		}
+		if (menuState && !slashMenu.contains(event.target)) closeMenu();
 	}
 
 	document.addEventListener('selectionchange', onSelectionChange);
 	document.addEventListener('pointerdown', onDocPointerDown);
 	document.addEventListener('pointerup', onPointerUp);
 	document.addEventListener('pointercancel', onPointerUp);
-	window.addEventListener('resize', onViewportChange);
+	window.addEventListener('resize', onLayoutChange);
 	window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
 
 	const resizeObserver = typeof window.ResizeObserver === 'function'
-		? new window.ResizeObserver(onViewportChange)
+		? new window.ResizeObserver(onLayoutChange)
 		: null;
 	if (resizeObserver) resizeObserver.observe(host);
 
 	ensureTrailingSpace();
 	history = [{ html: snapshotHtml(), saved: null }];
 	historyIndex = 0;
+	renderBreadcrumb(null);
 
 	// ── public surface ─────────────────────────────────────────────────────
+
+	function showVisualSurface() {
+		sourceMode = false;
+		sourceEditor.hidden = true;
+		surface.hidden = false;
+		chrome.hidden = false;
+		sourceToggle.setAttribute('aria-pressed', 'false');
+		sourceToggle.setAttribute('aria-label', 'Edit Markdown source');
+		sourceToggle.setAttribute('title', 'Edit Markdown source');
+		delete host.dataset.ndeSource;
+		// Zones are measured against host/surface rects; while the surface was
+		// hidden every measurement collapsed to zero.
+		refreshGapZones();
+	}
+
+	function sourceEditorValue() {
+		return sourceEditor.value.replace(/\r\n|\r|\n/g, sourceEol);
+	}
+
+	function setSourceMode(active) {
+		const next = Boolean(active);
+		if (next === sourceMode) return;
+		if (next) {
+			flushInput();
+			closeLinkBar(false);
+			closeMenu();
+			applyHoverTarget(null);
+			sourceBeforeEdit = serialize();
+			sourceEol = sourceBeforeEdit.includes('\r\n') ? '\r\n' : sourceBeforeEdit.includes('\r') ? '\r' : '\n';
+			sourceEditor.value = sourceBeforeEdit;
+			sourceMode = true;
+			sourceEditor.hidden = false;
+			surface.hidden = true;
+			chrome.hidden = true;
+			sourceToggle.setAttribute('aria-pressed', 'true');
+			sourceToggle.setAttribute('aria-label', 'Return to visual editor');
+			sourceToggle.setAttribute('title', 'Return to visual editor');
+			host.dataset.ndeSource = 'true';
+			applyStructureTarget(null);
+			sourceEditor.focus();
+			return;
+		}
+		const changed = sourceEditorValue() !== sourceBeforeEdit;
+		const nextSource = sourceEditorValue();
+		showVisualSurface();
+		if (changed) {
+			load(nextSource);
+			emitChange('source');
+		} else {
+			surface.focus({ preventScroll: true });
+			syncChrome();
+		}
+	}
+
+	function setProfile(value) {
+		const next = String(value || '').toLowerCase();
+		if (!['web', 'print', 'slides'].includes(next)) {
+			throw new RangeError(`Unknown document profile "${value}"; expected web, print or slides`);
+		}
+		profile = next;
+		for (const [id, btn] of profileButtons) {
+			btn.setAttribute('aria-pressed', id === next ? 'true' : 'false');
+		}
+		host.dataset.ndeProfile = next;
+		positionGapZones();
+		host.dispatchEvent(new CustomEvent('nui-profile-change', {
+			bubbles: true,
+			detail: { profile: next }
+		}));
+	}
+
+	function setDensity(value) {
+		const next = String(value || '').toLowerCase();
+		if (!Object.prototype.hasOwnProperty.call(DENSITY_SPECS, next)) {
+			throw new RangeError(`Unknown editor density "${value}"; expected compact, cozy or touch`);
+		}
+		density = next;
+		host.dataset.ndeDensity = next;
+		setSelectValue(densitySelectWrap, densitySelect, next);
+		positionGapZones();
+		syncChrome();
+		host.dispatchEvent(new CustomEvent('nui-density-change', {
+			bubbles: true,
+			detail: { density: next }
+		}));
+	}
+
+	function onDensityChange() {
+		const next = getSelectValue(densitySelectWrap, densitySelect);
+		if (next && next !== density && Object.prototype.hasOwnProperty.call(DENSITY_SPECS, next)) {
+			setDensity(next);
+		}
+	}
+
+	function onSourceInput() {
+		emitChange('source');
+	}
+
+	function onSourceToggle() {
+		setSourceMode(!sourceMode);
+	}
 
 	function load(markdown) {
 		if (inputTimer) {
@@ -2628,28 +3957,51 @@ function setupDocEditor(host) {
 			inputTimer = null;
 		}
 		pendingInput = false;
+		showVisualSurface();
 		closeLinkBar(false);
 		closeMenu();
 		destroyTableEditors();
-		surface.innerHTML = markdownToHtml(markdown || '', { frontmatter: 'strip' });
+		sourceText = String(markdown ?? '');
+		documentEdited = false;
+		sourceEditor.value = sourceText;
+		surface.innerHTML = markdownToHtml(sourceText, { frontmatter: 'strip', sourceMap: true });
+		toEditableBlocks(surface);
 		ensureTrailingSpace();
+		sourceContext = createSourceContext(sourceText, { surface });
+		refreshGapZones();
+		lastLossSignature = '';
 		history = [{ html: snapshotHtml(), saved: null }];
 		historyIndex = 0;
 		lastSelection = null;
 		currentExtent = { kind: 'none' };
-		blockBarOpen = false;
-		blockBarBlockEl = null;
+		structureFrameEl = null;
+		structureBand = null;
+		crumbTrail = [];
+		renderedCrumbKey = null;
+		applyHoverTarget(null);
 		clearVoidSelection();
 		selectedCellRange = null;
 		hideToolbar();
-		hideGutter();
 		hideBandHandles();
 		syncChrome();
 	}
 
 	function serialize() {
+		if (sourceMode) return sourceEditorValue();
 		flushInput();
-		return domToMarkdown(surface);
+		const result = serializeDocumentDetailed(surface, sourceContext);
+		const signature = JSON.stringify(result.losses);
+		if (signature !== lastLossSignature) {
+			lastLossSignature = signature;
+			if (result.losses.length) {
+				console.warn('[nui-doc-editor] unsupported edits kept their source bytes', result.losses);
+				host.dispatchEvent(new CustomEvent('nui-doc-losses', {
+					bubbles: true,
+					detail: { losses: result.losses }
+				}));
+			}
+		}
+		return result.markdown;
 	}
 
 	function destroy() {
@@ -2668,6 +4020,8 @@ function setupDocEditor(host) {
 		surface.removeEventListener('paste', onPaste);
 		surface.removeEventListener('cut', onCut);
 		surface.removeEventListener('pointerdown', onPointerDown);
+		surface.removeEventListener('pointermove', onSurfacePointerMove);
+		surface.removeEventListener('pointerleave', onSurfacePointerLeave);
 		surface.removeEventListener('click', onSurfaceClick);
 		surface.removeEventListener('blur', onSurfaceBlur);
 		surface.removeEventListener('focus', onSurfaceFocus);
@@ -2678,6 +4032,33 @@ function setupDocEditor(host) {
 		langInput.removeEventListener('keydown', onLangKeyDown);
 		langInput.removeEventListener('blur', onLangBlur);
 
+		sourceEditor.removeEventListener('input', onSourceInput);
+
+		structureBar.removeEventListener('mousedown', onStructureBarMouseDown);
+		structureBar.removeEventListener('click', onStructureBarClick);
+		structureBar.removeEventListener('nui-change', absorbBarNuiEvent);
+		structureBar.removeEventListener('nui-input', absorbBarNuiEvent);
+		structureBar.removeEventListener('nui-open', absorbBarNuiEvent);
+		structureBar.removeEventListener('nui-close', absorbBarNuiEvent);
+		structureBar.removeEventListener('nui-clear', absorbBarNuiEvent);
+
+		secLabelInput.removeEventListener('keydown', onSectionLabelKeyDown);
+		secLabelInput.removeEventListener('blur', onSectionLabelCommit);
+		barLangInput.removeEventListener('keydown', onBarLangKeyDown);
+		barLangInput.removeEventListener('blur', onBarLangCommit);
+
+		cardSelectWrap.removeEventListener('nui-change', onCardStyleChange);
+		cardSelect.removeEventListener('change', onCardStyleChange);
+		tableSelectWrap.removeEventListener('nui-change', onTableStyleChange);
+		tableSelect.removeEventListener('change', onTableStyleChange);
+		densitySelectWrap.removeEventListener('nui-change', onDensityChange);
+		densitySelect.removeEventListener('change', onDensityChange);
+
+		zonesLayer.removeEventListener('pointermove', onZonesPointerMove);
+		zonesLayer.removeEventListener('pointerleave', onZonesPointerLeave);
+		zonesLayer.removeEventListener('mousedown', onZonesMouseDown);
+		zonesLayer.removeEventListener('click', onZonesClick);
+
 		toolbar.removeEventListener('pointerdown', captureSelection);
 		toolbar.removeEventListener('mousedown', keepSelection);
 		toolbar.removeEventListener('click', onToolbarClick);
@@ -2685,9 +4066,6 @@ function setupDocEditor(host) {
 		blockGrip.removeEventListener('pointerdown', onGripPointerDown);
 		blockDel.removeEventListener('mousedown', keepCaret);
 		blockDel.removeEventListener('click', deleteBandTarget);
-
-		gutterBtn.removeEventListener('mousedown', keepCaret);
-		gutterBtn.removeEventListener('click', onGutterClick);
 
 		slashMenu.removeEventListener('mousedown', keepCaret);
 		slashMenu.removeEventListener('mousemove', onMenuMove);
@@ -2700,8 +4078,11 @@ function setupDocEditor(host) {
 		dragState = null;
 
 		closeMenu();
-		hideGutter();
 		hideBandHandles();
+		applyStructureFrame(null);
+		applyHoverTarget(null);
+		structureBand = null;
+		crumbTrail = [];
 		clearVoidSelection();
 		destroyTableEditors();
 
@@ -2709,14 +4090,21 @@ function setupDocEditor(host) {
 		document.removeEventListener('pointerdown', onDocPointerDown);
 		document.removeEventListener('pointerup', onPointerUp);
 		document.removeEventListener('pointercancel', onPointerUp);
-		window.removeEventListener('resize', onViewportChange);
+		window.removeEventListener('resize', onLayoutChange);
 		window.removeEventListener('scroll', onViewportChange, true);
 
+		structureBar.remove();
 		surface.remove();
+		sourceEditor.remove();
 		chrome.remove();
 	}
 
-	return { load, serialize, undo, redo, destroy };
+	return {
+		load, serialize, undo, redo, destroy, setSourceMode, setProfile, setDensity,
+		getProfile: () => profile,
+		getDensity: () => density,
+		isSourceMode: () => sourceMode
+	};
 }
 
 function makeButton(doc, cmd, icon, label) {
@@ -2764,6 +4152,30 @@ class NuiDocEditor extends HTMLElement {
 
 	serialize() {
 		return this._editor ? this._editor.serialize() : '';
+	}
+
+	setSourceMode(active) {
+		if (this._editor) this._editor.setSourceMode(active);
+	}
+
+	isSourceMode() {
+		return this._editor ? this._editor.isSourceMode() : false;
+	}
+
+	setProfile(profile) {
+		if (this._editor) this._editor.setProfile(profile);
+	}
+
+	getProfile() {
+		return this._editor ? this._editor.getProfile() : 'web';
+	}
+
+	setDensity(density) {
+		if (this._editor) this._editor.setDensity(density);
+	}
+
+	getDensity() {
+		return this._editor ? this._editor.getDensity() : 'compact';
 	}
 
 	undo() {

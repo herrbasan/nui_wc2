@@ -302,7 +302,7 @@ const mdHtml = nui.util.markdownToHtml('# Hello\n\nParagraph');
 document.getElementById('target').innerHTML = mdHtml;
 ```
 
-The second argument controls frontmatter handling: `markdownToHtml(md, { frontmatter: 'show' | 'strip' | false })`. Lower-level utilities are also exposed:
+The second argument controls frontmatter handling: `markdownToHtml(md, { frontmatter: 'show' | 'strip' | false })`. Structured editors can additionally opt into `markdownToHtml(md, { sourceMap: true })`: the real rendered main, sections, blocks, columns, vars and prose-run roots then carry deterministic `data-mb-path` attributes that resolve into `parseBlocks(md)` (`m0/s1/n2`, with `/col0/n1` inside a column). Chrome blocks keep their original source paths. Paths are opt-in—default output is unchanged—and a document with no MD-Blocks structure stays plain and unstamped. Lower-level utilities are also exposed:
 
 ```javascript
 nui.util.parseFrontmatter(md);   // { raw, data, content } | null

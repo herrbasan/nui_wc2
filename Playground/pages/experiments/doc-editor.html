@@ -1,27 +1,20 @@
 <header>
 	<h1>Doc Editor</h1>
-	<p class="lead">Rendered-surface WYSIWYG document editor — the editing surface <em>is</em> the rendered document. Slice 4: embedded table editing with GFM round-trip and unified undo.</p>
+	<p class="lead">Rendered-surface WYSIWYG for Markdown and MD-Blocks — prose, tables, sections, columns, media and presets share one faithful source.</p>
 </header>
 
 <div class="demo-callout">
-	<strong>Slice 4 — tables:</strong> type <code>/table</code> on an empty line, or use the gutter <code>+</code>. Cells keep inline formatting; row/column controls, alignment and the header toggle come from <code>nui-table-editor</code>. <code>Tab</code> walks cells; <code>Esc</code> then <code>Tab</code> leaves the editor. Backspace at the start of the block below a table selects the whole table for move/delete.
-</div>
-
-<div class="demo-callout">
-	<strong>Slice 3 feel-check — one gesture model, no menu hunting:</strong>
-	typing stays unobstructed: a caret in a block with text floats no toolbar. An empty line shows a quiet <code>+</code> in the left gutter (or type <code>/</code>); a non-empty block shows a quiet pencil there for its parent-block controls (heading levels, list style and indent, quote, code language) — click it to open the bar above the whole block, click again or <code>Esc</code> to close. Select partial text for inline formatting; select an entire block (drag across it, or triple-click) to get the drag (<code>⋮⋮</code>) and delete (<code>×</code>) handles on its sides — drag the grip to reorder the document, click the <code>×</code> to remove the block; clicking a divider shows the same <code>⋮⋮</code> / <code>×</code>.
-</div>
-
-<div class="demo-callout">
-	<strong>Slice 1 keys:</strong> <code>Ctrl+B</code>, <code>Ctrl+I</code>, <code>Ctrl+Shift+X</code>, <code>Ctrl+E</code>, <code>Ctrl+K</code>, <code>Ctrl+\</code>, <code>Ctrl+Z</code> / <code>Ctrl+Shift+Z</code>. Zero chrome at rest, and an empty landing line at the bottom.
-</div>
-
-<div class="demo-callout">
-	<strong>Slice 2:</strong> the gutter <code>+</code> and the <code>/</code> palette insert or transform blocks — <code>/h2</code>, <code>/code</code>, <code>/quote</code>, <code>/hr</code>. <code>↑</code>/<code>↓</code> move, <code>Enter</code> applies, <code>Esc</code> dismisses.
+	<strong>Highlighted-elements editing:</strong> every block owns symmetric top/bottom breathing room. Hovering a block's <strong>top edge</strong> previews its outline and clicks select it; hovering its <strong>bottom edge</strong> reveals a hairline <strong>+</strong> that inserts below and opens the block picker right there (typing plain text turns it into a paragraph). Use the <strong>breadcrumb</strong> in the sticky bar — or press <code>Esc</code> / <code>Alt+↑</code> — to step cleanly up and down parent containers (<code>Section › Columns › Card › Paragraph</code>) and configure their options without leaving the document.
 </div>
 
 <section>
 	<h2>Document Surface</h2>
+	<nui-form-row size="small">
+		<nui-checkbox>
+			<input type="checkbox" id="de-debug-zones">
+			<label for="de-debug-zones">Show hitrects (pink = select, cyan = add +, amber = container padding)</label>
+		</nui-checkbox>
+	</nui-form-row>
 	<div class="demo-container">
 		<nui-doc-editor id="de-main"></nui-doc-editor>
 	</div>

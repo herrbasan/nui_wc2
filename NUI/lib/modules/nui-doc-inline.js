@@ -648,6 +648,8 @@ function listLines(listEl, depth) {
 
 function fencedBlock(el) {
 	let lang = el.getAttribute('data-lang') || '';
+	const code = el.querySelector('code');
+	if (!lang && code) lang = code.getAttribute('data-lang') || '';
 	if (!lang && el.className && typeof el.className === 'string') {
 		const found = el.className.split(/\s+/).find(name => name.startsWith('language-'));
 		if (found) lang = found.slice('language-'.length);

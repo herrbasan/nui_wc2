@@ -250,6 +250,155 @@ check('every fixture renders the same on a second pass', () => {
 	return null;
 });
 
+// ── opt-in source map (slice 5) ──────────────────────────────────────────────
+// The editor needs to find the MD-Blocks node behind a rendered element. `sourceMap`
+// stamps data-mb-path on the real structures — no parallel renderer, no wrapper
+// elements. The path is indices into the tree parseBlocks returns:
+//   m<main> / s<section> / n<node>            (section.children+vars, render order)
+//   ... / n<node> / col<column> / n<node>     (inside columns)
+const SOURCE_MAP_FIXTURE = `<!-- mb:block repeat=header -->
+Site title
+<!-- mb:/block -->
+
+# Intro
+
+<!-- mb:block preset=card:note id=note1 -->
+Body
+<!-- mb:/block -->
+
+---
+
+<!-- mb:columns weights=[1,1] -->
+<!-- mb:col -->
+Left
+<!-- mb:/col -->
+<!-- mb:col -->
+<!-- mb:block preset=image -->
+![Alt](pic.png)
+<!-- mb:/block -->
+<!-- mb:/columns -->
+
+<!-- mb:var name=count value=2 -->`;
+
+const PATH_ATTR_RE = /<([a-zA-Z][\w-]*)((?:\s+[^<>]*?)?)\sdata-mb-path="([^"]+)"/g;
+function emittedPaths(html) {
+	const found = [];
+	let match;
+	PATH_ATTR_RE.lastIndex = 0;
+	while ((match = PATH_ATTR_RE.exec(html)) !== null) {
+		found.push({ tag: match[1].toLowerCase(), attrs: match[2] || '', path: match[3] });
+	}
+	return found;
+}
+function resolvePath(doc, path) {
+	const parts = path.split('/');
+	let node = doc.mains[Number(parts[0].slice(1))];
+	for (const part of parts.slice(1)) {
+		if (!node) return null;
+		if (part[0] === 's') node = node.sections[Number(part.slice(1))];
+		else if (part.startsWith('col')) node = node.cols[Number(part.slice(3))];
+		else node = node.nodes[Number(part.slice(1))];
+	}
+	return node || null;
+}
+const NODE_TAGS = {
+	main: ['main'],
+	section: ['section'],
+	var: ['dl'],
+	columns: ['div'],
+	col: ['div'],
+	block: ['figure', 'aside', 'article', 'nav', 'div'],
+};
+
+check('default rendering adds no source-map attributes', () => {
+	if (/data-mb-path=/.test(markdownToHtml(SOURCE_MAP_FIXTURE))) return 'a path attribute was added without opting in';
+	return null;
+});
+
+check('sourceMap stamps main, sections, chrome, blocks, columns, cols, vars and prose', () => {
+	const paths = emittedPaths(markdownToHtml(SOURCE_MAP_FIXTURE, { sourceMap: true })).map((entry) => entry.path).sort();
+	const expected = [
+		'm0',
+		'm0/s0', 'm0/s0/n0', 'm0/s0/n1', 'm0/s0/n2',
+		'm0/s1', 'm0/s1/n0', 'm0/s1/n0/col0', 'm0/s1/n0/col0/n0',
+		'm0/s1/n0/col1', 'm0/s1/n0/col1/n0', 'm0/s1/n1',
+	].sort();
+	return paths.join('|') === expected.join('|') ? null : 'unexpected paths: ' + paths.join(', ');
+});
+
+check('a stamped path resolves to the node of the matching type', () => {
+	const doc = parseBlocks(SOURCE_MAP_FIXTURE);
+	for (const { tag, attrs, path } of emittedPaths(markdownToHtml(SOURCE_MAP_FIXTURE, { sourceMap: true }))) {
+		const node = resolvePath(doc, path);
+		if (!node) return `path ${path} does not resolve in parseBlocks`;
+		if (node.type === 'md') continue;
+		const tags = NODE_TAGS[node.type];
+		if (!tags) return `path ${path} resolved to unexpected node type ${node.type}`;
+		if (tags.indexOf(tag) === -1) return `path ${path} is node ${node.type} but rendered as <${tag}>`;
+		if (node.type === 'columns' && !attrs.includes('nui-blocks-columns')) return `path ${path} did not land on the columns container`;
+		if (node.type === 'col' && !attrs.includes('nui-blocks-col')) return `path ${path} did not land on a column`;
+		if (node.type === 'block' && !attrs.includes('nui-blocks-block')) return `path ${path} did not land on a block`;
+	}
+	return null;
+});
+
+check('a chrome block keeps its source path after being lifted into the header', () => {
+	const doc = parseBlocks(SOURCE_MAP_FIXTURE);
+	const header = markdownToHtml(SOURCE_MAP_FIXTURE, { sourceMap: true }).match(/<header[\s\S]*?<\/header>/);
+	if (!header) return 'no header element was rendered';
+	const stamped = emittedPaths(header[0]);
+	if (stamped.length !== 1) return 'expected exactly one stamped chrome block, got ' + stamped.length;
+	const node = resolvePath(doc, stamped[0].path);
+	if (!node || node.type !== 'block' || !node.attrs || node.attrs.repeat !== 'header') return 'the header path does not resolve to the repeat=header block';
+	return null;
+});
+
+check('a blockquote prose node is stamped on the blockquote itself', () => {
+	const html = markdownToHtml('<!-- mb:block preset=card -->\nCard\n<!-- mb:/block -->\n\n> quoted\n', { sourceMap: true });
+	if (!/<blockquote data-mb-path="[^"]+">/.test(html)) return 'the blockquote was not stamped';
+	return null;
+});
+
+check('source-map paths are unique and deterministic', () => {
+	const first = markdownToHtml(SOURCE_MAP_FIXTURE, { sourceMap: true });
+	const second = markdownToHtml(SOURCE_MAP_FIXTURE, { sourceMap: true });
+	if (first !== second) return 'two renders of the same source differ';
+	const seen = new Set();
+	for (const { path } of emittedPaths(first)) {
+		if (seen.has(path)) return 'duplicate path ' + path;
+		seen.add(path);
+	}
+	return null;
+});
+
+check('the only default-output difference is the path attribute', () => {
+	const plain = markdownToHtml(SOURCE_MAP_FIXTURE);
+	const mapped = markdownToHtml(SOURCE_MAP_FIXTURE, { sourceMap: true }).replace(/ data-mb-path="[^"]*"/g, '');
+	return plain === mapped ? null : 'stripping the attributes did not reproduce the default output';
+});
+
+check('a document without structure is not stamped even when opted in', () => {
+	if (/data-mb-path=/.test(markdownToHtml('Just prose.\n\nAnd more.', { sourceMap: true }))) return 'plain prose gained a path';
+	return null;
+});
+
+check('every fixture maps uniquely and leaves default output untouched', () => {
+	for (const f of fixtures) {
+		const src = readFileSync(f, 'utf8');
+		const plain = markdownToHtml(src);
+		const mapped = markdownToHtml(src, { sourceMap: true });
+		if (mapped.replace(/ data-mb-path="[^"]*"/g, '') !== plain) return f + ' changed when sourceMap was on';
+		const doc = parseBlocks(src);
+		const seen = new Set();
+		for (const { path } of emittedPaths(mapped)) {
+			if (seen.has(path)) return f + ' emitted duplicate path ' + path;
+			seen.add(path);
+			if (!resolvePath(doc, path)) return f + ' emitted path ' + path + ' that parseBlocks cannot resolve';
+		}
+	}
+	return null;
+});
+
 // ── report ───────────────────────────────────────────────────────────────────
 const failed = results.filter(r => !r.ok);
 for (const r of results) {

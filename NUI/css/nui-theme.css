@@ -6943,19 +6943,25 @@ nui-markdown p > img {
 	-webkit-backdrop-filter: blur(6px);
 	backdrop-filter: blur(6px);
 }
-.nui-preset-card.nui-variant-warning,
+/* Variant accents use the same semantic palette as the badge variants
+   (highlight / palette-mark / palette-activate / palette-alert). Note and Warning
+   once shared one rule, so switching a card between them changed nothing on screen. */
 .nui-preset-card.nui-variant-note,
 .nui-preset-card.nui-variant-accent {
 	border-left: 4px solid var(--color-highlight);
 	background: color-mix(in srgb, var(--text-color) 8%, transparent);
 }
+.nui-preset-card.nui-variant-warning {
+	border-left: 4px solid var(--palette-mark);
+	background: color-mix(in srgb, var(--palette-mark) 12%, transparent);
+}
 .nui-preset-card.nui-variant-good {
-	border-top: 3px solid var(--color-highlight);
-	background: color-mix(in srgb, var(--text-color) 6%, transparent);
+	border-top: 3px solid var(--palette-activate);
+	background: color-mix(in srgb, var(--palette-activate) 10%, transparent);
 }
 .nui-preset-card.nui-variant-danger {
-	border-top: 3px solid var(--color-shade6);
-	background: color-mix(in srgb, var(--text-color) 6%, transparent);
+	border-top: 3px solid var(--palette-alert);
+	background: color-mix(in srgb, var(--palette-alert) 10%, transparent);
 	opacity: 0.9;
 }
 

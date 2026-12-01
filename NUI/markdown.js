@@ -735,12 +735,12 @@ function mbDetectMedia(block) {
 		captionHtml: mbRenderNodes(captions),
 	};
 }
-function mbRenderNode(node) {
+function mbRenderNode(node, path) {
 	if (!node) return '';
-	if (node.type === 'md') return markdownCore(node.lines.join('\n'));
-	if (node.type === 'block') return mbRenderBlock(node);
-	if (node.type === 'columns') return mbRenderColumns(node);
-	if (node.type === 'var') return mbRenderVar(node);
+	if (node.type === 'md') return mbStampFragment(markdownCore(node.lines.join('\n')), path);
+	if (node.type === 'block') return mbRenderBlock(node, path);
+	if (node.type === 'columns') return mbRenderColumns(node, path);
+	if (node.type === 'var') return mbRenderVar(node, path);
 	return '';
 }
 // A var is data, never prose (spec §4.4) — but nui-markdown is a general DISPLAY
@@ -751,7 +751,7 @@ function mbRenderNode(node) {
 //
 // A fenced payload goes through `nui-code`, so it is highlighted and copyable. A
 // `value=` scalar stays inline — a copy button beside `12` is noise, not affordance.
-function mbRenderVar(node) {
+function mbRenderVar(node, path) {
 	if (!node || !node.name) return '';
 	let body = '';
 	if (node.fenced === 'json' || node.fenced === 'text') {
@@ -762,10 +762,16 @@ function mbRenderVar(node) {
 		const text = typeof node.value === 'object' ? JSON.stringify(node.value) : String(node.value);
 		body = `<span class="nui-blocks-var-value">${fmEscape(text)}</span>`;
 	}
-	return `<dl class="nui-blocks-var" data-var="${fmEscape(node.name)}"><dt>${fmEscape(node.name)}</dt><dd>${body}</dd></dl>`;
+	return `<dl class="nui-blocks-var" data-var="${fmEscape(node.name)}"${mbPathAttr(path)}><dt>${fmEscape(node.name)}</dt><dd>${body}</dd></dl>`;
 }
-function mbRenderNodes(nodes) {
-	return (nodes || []).map(mbRenderNode).filter(Boolean).join('\n');
+// `paths` carries a caller-computed path per node when the node list no longer lines up
+// with the tree's indices (chrome is lifted out of its section before rendering, so the
+// surviving nodes' positions shift while their source paths must not).
+function mbRenderNodes(nodes, parentPath, paths) {
+	return (nodes || [])
+		.map((node, index) => mbRenderNode(node, paths ? paths[index] : (parentPath ? `${parentPath}/n${index}` : null)))
+		.filter(Boolean)
+		.join('\n');
 }
 // Parse colon-delimited preset token: `family[:modifier[:variant]]`.
 function mbParsePreset(value) {
@@ -784,9 +790,27 @@ function mbParsePreset(value) {
 // requires the unknown token to be reported, so each one warns once per session.
 const MB_KNOWN_PRESET_FAMILIES = new Set(['card', 'image', 'gallery', 'link', 'list', 'table', 'page-break', 'band', 'cover', 'lead', 'note', 'warning', 'cta', 'player', 'narration', 'section', 'center', 'top', 'bottom']);
 const mbUnknownPresetSeen = new Set();
+// Source-map attribute. The path is the location of the node in the parseBlocks tree:
+//   m<main> / s<section> / n<node>
+// with a block's node index, a columns node's index, then /col<col> and, inside a
+// column, /n<node>. Paths are indices into the arrays the parser actually returns
+// (document.mains, main.sections, section.nodes, columns.cols, col.nodes), so a
+// consumer resolves one by walking parseBlocks(md) — no second grammar.
+// Empty when the caller did not opt in, which is what keeps the default render
+// byte-identical.
+function mbPathAttr(path) {
+	return path ? ` data-mb-path="${fmEscape(path)}"` : '';
+}
+// A markdown child is prose, not a structural node, so its path is carried by the
+// first element the fragment renders: every top-level element of one md run belongs
+// to that single node, and stamping all of them would repeat a path that must be unique.
+function mbStampFragment(html, path) {
+	if (!path || !html) return html;
+	return html.replace(/^(\s*)<([a-zA-Z][\w-]*)/, (match, lead, tag) => `${lead}<${tag}${mbPathAttr(path)}`);
+}
 // `id` becomes an anchor target, `preset` produces semantic classes. `label` is editor-only
 // and is never rendered.
-function mbOpenTag(tag, base, attrs, extra, extraAttrs) {
+function mbOpenTag(tag, base, attrs, extra, extraAttrs, path) {
 	const cls = [base];
 	if (extra) cls.push(extra);
 	const p = mbParsePreset(attrs && attrs.preset);
@@ -804,7 +828,7 @@ function mbOpenTag(tag, base, attrs, extra, extraAttrs) {
 	}
 	const id = attrs && attrs.id ? ` id="${fmEscape(attrs.id)}"` : '';
 	const x = extraAttrs ? ` ${extraAttrs}` : '';
-	return `<${tag} class="${cls.join(' ')}"${id}${x}`;
+	return `<${tag} class="${cls.join(' ')}"${id}${x}${mbPathAttr(path)}`;
 }
 // A refused media destination leaves a MARKER in the output, not just a line in the
 // console. Dropping the destination and rendering the alt text — which is what this
@@ -917,7 +941,7 @@ function mbRenderPlayer(block, media, openTag) {
 	}).join('');
 	return `${openTag}>${renderMediaEl(items[0])}<ol class="nui-blocks-playlist">${tracks}</ol>${caption}</figure>`;
 }
-function mbRenderBlock(block) {
+function mbRenderBlock(block, path) {
 	const media = mbDetectMedia(block);
 	const p = mbParsePreset(block.attrs && block.attrs.preset);
 
@@ -944,7 +968,7 @@ function mbRenderBlock(block) {
 			const fy = Math.max(0, Math.min(1, Number(f.y)));
 			focalAttrs = `data-focal="${fx},${fy}" style="--nui-focal-x:${(fx * 100).toFixed(1)}%;--nui-focal-y:${(fy * 100).toFixed(1)}%"`;
 		}
-		const open = mbOpenTag('figure', 'nui-blocks-block', block.attrs, extra.join(' '), focalAttrs);
+		const open = mbOpenTag('figure', 'nui-blocks-block', block.attrs, extra.join(' '), focalAttrs, path);
 		if (playerWanted) {
 			const player = mbRenderPlayer(block, media, open);
 			// null = inapplicable (warned inside) — fall through to the plain
@@ -962,7 +986,7 @@ function mbRenderBlock(block) {
 		// destination that would 404 wherever only a path prefix is routed
 		// (nui_wc2#33). Same treatment an inline markdown image gets.
 		const resolved = mbMediaUrl(iconAttr, block.attrs.alt || '');
-		const open = mbOpenTag('figure', 'nui-blocks-block', block.attrs, 'nui-blocks-media nui-blocks-image');
+		const open = mbOpenTag('figure', 'nui-blocks-block', block.attrs, 'nui-blocks-media nui-blocks-image', null, path);
 		const alt = block.attrs.alt || '';
 		const mediaHtml = resolved.url
 			? `<img src="${fmEscape(resolved.url)}" alt="${fmEscape(alt)}" loading="lazy">`
@@ -1005,7 +1029,7 @@ function mbRenderBlock(block) {
 		});
 	}
 
-	const open = mbOpenTag(tag, 'nui-blocks-block', block.attrs, null, extraAttrs);
+	const open = mbOpenTag(tag, 'nui-blocks-block', block.attrs, null, extraAttrs, path);
 	return `${open}>${content}</${tag}>`;
 }
 // A `link` block is a set of ACTIONS, not a list of things. The authored Markdown is
@@ -1035,22 +1059,23 @@ function mbActionList(html) {
 	const para = trimmed.match(/^<p>([\s\S]*)<\/p>$/);
 	return para ? para[1] : html;
 }
-function mbRenderColumns(columns) {
+function mbRenderColumns(columns, path) {
 	const count = columns.cols.length;
 	const weights = Array.isArray(columns.attrs.weights) ? columns.attrs.weights : null;
 	const valid = weights && weights.length === count && weights.every((w) => typeof w === 'number' && w > 0);
 	const style = valid ? ` style="grid-template-columns:${weights.map((w) => w + 'fr').join(' ')}"` : '';
-	const open = mbOpenTag('div', 'nui-blocks-columns', columns.attrs);
-	const cells = columns.cols.map((c) => {
-		const cellOpen = mbOpenTag('div', 'nui-blocks-col', c.attrs);
-		return `${cellOpen}>${mbRenderNodes(c.nodes)}</div>`;
+	const open = mbOpenTag('div', 'nui-blocks-columns', columns.attrs, null, null, path);
+	const cells = columns.cols.map((c, index) => {
+		const colPath = path ? `${path}/col${index}` : null;
+		const cellOpen = mbOpenTag('div', 'nui-blocks-col', c.attrs, null, null, colPath);
+		return `${cellOpen}>${mbRenderNodes(c.nodes, colPath)}</div>`;
 	}).join('\n');
-	const lead = mbRenderNodes(columns.nodes);
+	const lead = mbRenderNodes(columns.nodes, path);
 	return `${open} data-cols="${count}"${style}>${lead ? lead + '\n' : ''}${cells}</div>`;
 }
-function mbRenderSection(s) {
-	const open = mbOpenTag('section', 'nui-blocks-section', s.attrs);
-	return `${open}>${mbRenderNodes(s.nodes)}</section>`;
+function mbRenderSection(s, path, paths) {
+	const open = mbOpenTag('section', 'nui-blocks-section', s.attrs, null, null, path);
+	return `${open}>${mbRenderNodes(s.nodes, path, paths)}</section>`;
 }
 function mbSectionHasContent(s) {
 	return !!(Object.keys(s.attrs).length || s.vars.length ||
@@ -1059,29 +1084,39 @@ function mbSectionHasContent(s) {
 function mbMainHasContent(m) {
 	return m.sections.some(mbSectionHasContent);
 }
-function mbRenderMain(main) {
+function mbRenderMain(main, mainPath) {
 	// Chrome is authored once per MAIN and emitted once — on the scope, not on every
 	// region inside it. Repeating it across surfaces (each slide, each printed page) is
 	// the renderer profile's job, because a scope is not the same thing as a surface.
 	const chrome = { header: [], footer: [] };
 	const hadContent = main.sections.map(mbSectionHasContent);
-	for (const s of main.sections) {
-		s.nodes = s.nodes.filter((n) => {
+	// Section paths are fixed before chrome is lifted out of the node lists, and each chrome
+	// block keeps the index it had in its section — the path must locate the node in the tree
+	// parseBlocks returned, not in the filtered rendering order.
+	const entries = main.sections.map((s, index) => ({ s, path: mainPath ? `${mainPath}/s${index}` : null, paths: [] }));
+	for (const entry of entries) {
+		const kept = [];
+		entry.s.nodes.forEach((n, index) => {
 			const slot = n.type === 'block' && n.attrs ? n.attrs.repeat : null;
-			if (slot === 'header' || slot === 'footer') { chrome[slot].push(n); return false; }
-			return true;
+			if (slot === 'header' || slot === 'footer') {
+				chrome[slot].push({ node: n, path: entry.path ? `${entry.path}/n${index}` : null });
+				return;
+			}
+			kept.push(n);
+			entry.paths.push(entry.path ? `${entry.path}/n${index}` : null);
 		});
+		entry.s.nodes = kept;
 	}
 	// Chrome is not content: a region that held nothing but chrome templates is not a
 	// surface, or the canonical "chrome at the top of the main" placement would put a
 	// blank slide in front of every deck. A region that was empty in the source is a
 	// deliberate empty section and is preserved (§4.1).
-	const sections = main.sections.filter((s, i) => mbSectionHasContent(s) || !hadContent[i]);
+	const sections = entries.filter(({ s }, i) => mbSectionHasContent(s) || !hadContent[i]);
 
 	const slot = (name) => chrome[name].length
-		? `<${name} class="nui-blocks-chrome nui-blocks-chrome-${name}">${chrome[name].map(mbRenderBlock).join('\n')}</${name}>`
+		? `<${name} class="nui-blocks-chrome nui-blocks-chrome-${name}">${chrome[name].map(({ node, path }) => mbRenderBlock(node, path)).join('\n')}</${name}>`
 		: '';
-	const open = mbOpenTag('main', 'nui-blocks-main', main.attrs);
+	const open = mbOpenTag('main', 'nui-blocks-main', main.attrs, null, null, mainPath);
 	// The section boundary, opt-in (markdownToHtml({ separators: true|'Section' }) or the
 	// host's `show-breaks`). It is a LABELLED divider — "Slide 3 of 12" — not a bare rule:
 	// the point is an author scanning the rendered page for where slides split, and a plain
@@ -1092,15 +1127,15 @@ function mbRenderMain(main) {
 	// own textContent.
 	const noun = _mdSeparatorNoun;
 	const total = sections.length;
-	const body = sections.map((s, i) => {
-		const html = mbRenderSection(s);
+	const body = sections.map(({ s, path, paths }, i) => {
+		const html = mbRenderSection(s, path, paths);
 		if (!noun || i === total - 1) return html;
 		const label = fmEscape(`${noun} ${i + 2} of ${total}`);
 		return `${html}\n<hr class="nui-blocks-separator" data-label="${label}" aria-label="${label}">`;
 	}).join('\n');
 	return `${open}>${slot('header')}${body}${slot('footer')}</main>`;
 }
-function renderBlocks(doc) {
+function renderBlocks(doc, sourceMap) {
 	const mains = doc.mains.filter(mbMainHasContent);
 
 	// A document with no structure renders exactly as plain Markdown — no wrapper,
@@ -1116,7 +1151,10 @@ function renderBlocks(doc) {
 		return markdownCore(nodes.map((n) => n.lines.join('\n')).join('\n\n'));
 	}
 
-	return mains.map(mbRenderMain).join('\n');
+	return doc.mains
+		.map((main, index) => mbMainHasContent(main) ? mbRenderMain(main, sourceMap ? `m${index}` : null) : '')
+		.filter(Boolean)
+		.join('\n');
 }
 function markdownToHtml(md, options) {
 	options = options || {};
@@ -1172,7 +1210,7 @@ function _markdownToHtmlInner(md, options) {
 		}
 	}
 
-	return fmHtml + renderBlocks(parseBlocks(md));
+	return fmHtml + renderBlocks(parseBlocks(md), !!options.sourceMap);
 }
 // A fenced code block is a block boundary, and blank-line splitting alone cannot
 // see that. The fence tokenizer in markdownCore replaces each fence with a token,

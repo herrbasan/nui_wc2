@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NUI — nui-doc-layout source map + serializer</title>
+<style>
+	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 70rem; color-scheme: dark; background: #141414; color: #e6e6e6; }
+	h1 { font-size: 1.2rem; }
+	#summary { padding: .75rem 1rem; border-radius: .5rem; margin: 1rem 0; font-weight: 600; }
+		#summary.pass { background: #17351f; color: #b7e4c7; }
+		#summary.fail { background: #3f1d1d; color: #fecaca; }
+	ol { padding-left: 1.5rem; }
+	li { margin: .35rem 0; }
+		li.pass::marker { color: #4ade80; }
+		li.fail { color: #f87171; }
+		code { background: #2a2a2a; padding: .1rem .3rem; border-radius: .25rem; }
+	#stage { display: none; }
+</style>
+</head>
+<body>
+<h1>nui-doc-layout — source context, residue normalisation, MD-Blocks serialization</h1>
+<p>The DOM half of slice 5: a real surface rendered from source-mapped MD-Blocks,
+a baseline captured after editor preparation, and a serializer that keeps untouched
+source bytes verbatim while only serializing what changed. Open through the dev server:
+<code>http://127.0.0.1:5500/test/nui-doc-layout.test.html</code></p>
+<div id="summary">running…</div>
+<ol id="results"></ol>
+<div id="stage"></div>
+
+<script type="module">
+import { markdownToHtml, parseBlocks } from '../NUI/markdown.js';
+import { domToMarkdown } from '../NUI/lib/modules/nui-doc-inline.js';
+import { executeDocCommand } from '../NUI/lib/modules/nui-doc-commands.js';
+import '../NUI/lib/modules/nui-doc-editor.js';
+import {
+	SCOPE,
+	classifyElement,
+	nearestScope,
+	nearestTopBlock,
+	createSourceContext,
+	serializeDocument,
+	serializeDocumentDetailed
+} from '../NUI/lib/modules/nui-doc-layout.js';
+
+const results = [];
+function check(name, fn) {
+	try {
+		const problem = fn();
+		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
+		results.push({ name, ok: true, detail: '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+async function checkAsync(name, fn) {
+	try {
+		const problem = await fn();
+		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
+		results.push({ name, ok: true, detail: '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+const SOURCE = [
+	'---',
+	'title: Demo',
+	'---',
+	'',
+	'<!-- mb:block repeat=header -->',
+	'Site title',
+	'<!-- mb:/block -->',
+	'',
+	'# Intro',
+	'',
+	'<!-- mb:block id=b1 data:extra="a b" -->',
+	'Body text',
+	'<!-- mb:/block -->',
+	'',
+	'---',
+	'',
+	'<!-- mb:section preset=band -->',
+	'<!-- mb:columns weights=[2,1] -->',
+	'<!-- mb:col -->',
+	'Left',
+	'<!-- mb:/col -->',
+	'<!-- mb:col -->',
+	'Right',
+	'<!-- mb:/columns -->',
+	'',
+	'<!-- mb:var name=count value=2 -->',
+	''
+].join('\n');
+
+function prepare(source, { trailing = true } = {}) {
+	const surface = document.createElement('div');
+	surface.className = 'surface';
+	surface.setAttribute('contenteditable', 'true');
+	surface.setAttribute('spellcheck', 'true');
+	document.getElementById('stage').appendChild(surface);
+	surface.innerHTML = markdownToHtml(source, { sourceMap: true, frontmatter: 'strip' });
+	if (trailing) {
+		const p = document.createElement('p');
+		p.setAttribute('data-nde-trailing', '');
+		p.appendChild(document.createElement('br'));
+		surface.appendChild(p);
+	}
+	const context = createSourceContext(source, { surface });
+	return { surface, context };
+}
+const pathEl = (surface, path) => surface.querySelector(`[data-mb-path="${path}"]`);
+
+// ── untouched round-trip ────────────────────────────────────────────────────
+check('a completely untouched surface returns the exact original source', () => {
+	const { surface, context } = prepare(SOURCE);
+	const out = serializeDocument(surface, context);
+	if (out !== SOURCE) return 'the original bytes changed';
+	if (context.isDocumentEdited(surface)) return 'an untouched surface was reported edited';
+	return null;
+});
+
+check('CRLF and the final newline survive an untouched document', () => {
+	const crlf = SOURCE.replace(/\n/g, '\r\n');
+	const { surface, context } = prepare(crlf);
+	const out = serializeDocument(surface, context);
+	if (out !== crlf) return 'CRLF bytes changed';
+	if (!out.endsWith('\r\n')) return 'the final newline was lost';
+	return null;
+});
+
+// ── residue normalisation ──────────────────────────────────────────────────
+check('editor and table-editor residue is ignored by the baseline', () => {
+	const { surface, context } = prepare(SOURCE);
+	const table = document.createElement('table');
+	table.setAttribute('data-nui-table-editor', '');
+	table.setAttribute('data-nte-multi', '');
+	table.setAttribute('style', 'user-select: none;');
+	const row = document.createElement('tr');
+	const cell = document.createElement('td');
+	cell.setAttribute('contenteditable', 'true');
+	cell.setAttribute('data-align', 'left');
+	cell.setAttribute('data-selected', '');
+	cell.setAttribute('data-active', '');
+	cell.textContent = 'Cell';
+	row.appendChild(cell);
+	table.appendChild(row);
+	pathEl(surface, 'm0/s0/n2').appendChild(table);
+	context.captureBaseline(surface);
+
+	// The caret's structural frame is paint on a real document node (a section, a
+	// columns container, a card), so it must read as residue — otherwise a caret
+	// simply resting inside an untouched structure would look like an edit.
+	pathEl(surface, 'm0/s0/n1').setAttribute('data-nde-structure-focus', 'true');
+
+	cell.removeAttribute('data-selected');
+	table.removeAttribute('data-nte-multi');
+	cell.setAttribute('contenteditable', 'false');
+	const extra = document.createElement('p');
+	extra.setAttribute('data-nde-trailing', '');
+	extra.appendChild(document.createElement('br'));
+	surface.appendChild(extra);
+
+	if (context.isDocumentEdited(surface)) return 'chrome residue was read as an edit';
+	if (serializeDocument(surface, context) !== context.source) return 'a residue-only change rewrote the source';
+
+	cell.textContent = 'Cell edited';
+	if (!context.isDocumentEdited(surface)) return 'a real table edit was not detected';
+	return null;
+});
+
+// ── changed prose and untouched neighbours ─────────────────────────────────
+check('an edited heading is serialized and untouched blocks keep their exact bytes', () => {
+	const { surface, context } = prepare(SOURCE);
+	pathEl(surface, 'm0/s0/n1').textContent = 'Intro edited';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('# Intro edited')) return 'the edited heading is missing';
+	if (!out.includes('<!-- mb:block id=b1 data:extra="a b" -->\nBody text\n<!-- mb:/block -->')) {
+		return 'the untouched block lost its raw bytes or its unknown attribute';
+	}
+	if (!out.startsWith('---\ntitle: Demo\n---\n\n')) return 'frontmatter was not preserved';
+	const errors = parseBlocks(out).diagnostics.filter(d => d.severity === 'error');
+	if (errors.length) return 'the output does not re-parse: ' + errors[0].message;
+	return null;
+});
+
+check('an edited block keeps id and unknown attributes', () => {
+	const { surface, context } = prepare(SOURCE);
+	const block = pathEl(surface, 'm0/s0/n2');
+	block.querySelector('p').textContent = 'Body changed';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('<!-- mb:block id=b1 data:extra="a b" -->')) return 'attributes were dropped';
+	if (!out.includes('Body changed')) return 'the edit is missing';
+	return null;
+});
+
+check('a prose run stamps one element and serializes all its paragraphs', () => {
+	const source = '<!-- mb:block preset=card -->\nCard\n<!-- mb:/block -->\n\nAlpha\n\nBeta\n';
+	const { surface, context } = prepare(source);
+	const run = surface.querySelectorAll('[data-mb-path="m0/s0/n1"]');
+	if (run.length !== 1) return 'the prose run is not stamped exactly once';
+	// Beta is the second paragraph and carries no path of its own.
+	const beta = [...surface.querySelectorAll('p')].find(el => el.textContent === 'Beta');
+	if (!beta) return 'the second paragraph is missing';
+	beta.textContent = 'Beta edited';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('Alpha')) return 'the intact first paragraph was lost';
+	if (!out.includes('Beta edited')) return 'the edited second paragraph was lost';
+	return null;
+});
+
+check('editor-only gaps and empty insertions do not hide new mapped-run content', () => {
+	const source = 'Alpha\n\n<!-- mb:block preset=card:note -->\nCard\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	const section = pathEl(surface, 'm0/s0');
+	const card = pathEl(surface, 'm0/s0/n1');
+	const gap = () => {
+		const el = document.createElement('div');
+		el.className = 'nde-gap';
+		el.setAttribute('data-nde-chrome', '');
+		return el;
+	};
+	const inserted = document.createElement('p');
+	inserted.setAttribute('data-nde-insertion', '');
+	inserted.appendChild(document.createElement('br'));
+	section.insertBefore(inserted, card);
+	section.insertBefore(gap(), inserted);
+	section.insertBefore(gap(), card);
+	if (serializeDocument(surface, context) !== source) return 'an empty temporary insertion changed the source';
+
+	inserted.textContent = 'Beta';
+	inserted.removeAttribute('data-nde-insertion');
+	const out = serializeDocument(surface, context);
+	if ((out.match(/Beta/g) || []).length !== 1) return 'the paragraph beyond the editor-only gap was discarded';
+	if (!out.includes('Alpha')) return 'the original mapped run was lost';
+	if (!out.includes('<!-- mb:block preset=card:note -->')) return 'the following card was lost';
+	return null;
+});
+
+// ── chrome and multiple mains ──────────────────────────────────────────────
+check('editing a card keeps repeated header chrome before its section directive', () => {
+	const source = '<!-- mb:block repeat=header -->\nHeader\n<!-- mb:/block -->\n\n<!-- mb:section preset=band -->\n\n<!-- mb:block preset=card:note -->\nCard\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	const card = pathEl(surface, 'm0/s0/n1');
+	card.setAttribute('data-nde-preset', 'card:warning');
+	card.classList.remove('nui-variant-note');
+	card.classList.add('nui-variant-warning');
+	const out = serializeDocument(surface, context);
+	if (!out.includes('<!-- mb:block preset=card:warning -->')) return 'the card preset edit was lost';
+	if (!(out.indexOf('repeat=header') < out.indexOf('mb:section'))) return 'the section directive jumped ahead of the header';
+	return null;
+});
+
+check('an edited chrome block maps back without colliding with section prose', () => {
+	const { surface, context } = prepare(SOURCE);
+	const header = surface.querySelector('.nui-blocks-chrome-header');
+	const chromeBlock = header.querySelector('[data-mb-path]');
+	if (chromeBlock.getAttribute('data-mb-path') !== 'm0/s0/n0') return 'chrome path is not the source node path';
+	chromeBlock.querySelector('p').textContent = 'Site edited';
+	const out = serializeDocument(surface, context);
+	if ((out.match(/Site edited/g) || []).length !== 1) return 'the chrome block was emitted more than once';
+	if (!out.includes('<!-- mb:block repeat=header -->\nSite edited\n<!-- mb:/block -->')) return 'the chrome directive was not regenerated';
+	if (out.indexOf('Site edited') > out.indexOf('# Intro')) return 'chrome was not placed before the section content';
+	if (!out.includes('# Intro')) return 'section prose was lost';
+	return null;
+});
+
+check('an unrelated edit keeps a footer template after the section content', () => {
+	const source = '<!-- mb:block repeat=header -->\nHeader\n<!-- mb:/block -->\n\n# Intro\n\n<!-- mb:block repeat=footer -->\nFooter\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	pathEl(surface, 'm0/s0/n1').textContent = 'Intro edited';
+	const out = serializeDocument(surface, context);
+	if (!(out.indexOf('<!-- mb:block repeat=footer -->') > out.indexOf('# Intro edited'))) return 'the footer moved above the content';
+	if (!(out.indexOf('<!-- mb:block repeat=header -->') < out.indexOf('# Intro edited'))) return 'the header moved below the content';
+	return null;
+});
+
+check('multiple mains keep their paths and emit the main markers', () => {
+	const source = ['<!-- mb:main -->', 'First', '', '<!-- mb:main preset=band -->', 'Second', ''].join('\n');
+	const { surface, context } = prepare(source);
+	const mains = surface.querySelectorAll('main[data-mb-path]');
+	if (mains.length !== 2) return 'expected two mains, got ' + mains.length;
+	const second = pathEl(surface, 'm1/s0/n0');
+	if (!second) return 'the second main has no prose node';
+	second.textContent = 'Second edited';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('<!-- mb:main -->')) return 'the implicit first main marker was lost';
+	if (!out.includes('<!-- mb:main preset=band -->')) return 'the second main marker was lost';
+	if (!out.includes('Second edited')) return 'the edit is missing';
+	if (!out.includes('First')) return 'the untouched main was lost';
+	return null;
+});
+
+// ── columns ────────────────────────────────────────────────────────────────
+check('an edited column keeps the untouched sibling column verbatim', () => {
+	const { surface, context } = prepare(SOURCE);
+	pathEl(surface, 'm0/s1/n0/col0/n0').textContent = 'Left edited';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('<!-- mb:columns weights=[2,1] -->')) return 'the columns directive lost its weights';
+	if (!out.includes('Left edited')) return 'the edit is missing';
+	if (!out.includes('<!-- mb:col -->\nRight')) return 'the untouched column was not copied verbatim';
+	if (!out.includes('<!-- mb:var name=count value=2 -->')) return 'the untouched var was not copied verbatim';
+	if (!out.includes('<!-- mb:/columns -->')) return 'the columns close marker is missing';
+	const errors = parseBlocks(out).diagnostics.filter(d => d.severity === 'error');
+	if (errors.length) return 'the output does not re-parse: ' + errors[0].message;
+	return null;
+});
+
+// ── inserted structural nodes ──────────────────────────────────────────────
+check('an inserted block carries its data-nde metadata into the directive', () => {
+	const { surface, context } = prepare(SOURCE);
+	const block = document.createElement('div');
+	block.className = 'nui-blocks-block';
+	block.setAttribute('data-nde-kind', 'block');
+	block.setAttribute('data-nde-preset', 'card:note');
+	block.setAttribute('data-nde-attrs', '{"id":"new1"}');
+	const p = document.createElement('p');
+	p.textContent = 'New block';
+	block.appendChild(p);
+	const section = pathEl(surface, 'm0/s0');
+	section.appendChild(block);
+	const out = serializeDocument(surface, context);
+	if (!out.includes('<!-- mb:block id=new1 preset=card:note -->')) return 'the metadata was not used for the directive';
+	if (!out.includes('New block')) return 'the new content is missing';
+	return null;
+});
+
+check('an inserted section emits a separator and its preset', () => {
+	const { surface, context } = prepare(SOURCE);
+	const section = document.createElement('section');
+	section.className = 'nui-blocks-section';
+	section.setAttribute('data-nde-kind', 'section');
+	section.setAttribute('data-nde-preset', 'center');
+	const p = document.createElement('p');
+	p.textContent = 'New section';
+	section.appendChild(p);
+	surface.querySelector('main').appendChild(section);
+	const out = serializeDocument(surface, context);
+	if (!out.includes('---\n\n<!-- mb:section preset=center -->\n\nNew section')) return 'the new section or separator is malformed';
+	const errors = parseBlocks(out).diagnostics.filter(d => d.severity === 'error');
+	if (errors.length) return 'the output does not re-parse: ' + errors[0].message;
+	return null;
+});
+
+// ── unstructured documents ─────────────────────────────────────────────────
+check('an edited unstructured document keeps domToMarkdown behaviour', () => {
+	const source = 'Plain one\n\nPlain two\n';
+	const { surface, context } = prepare(source);
+	surface.querySelector('p').textContent = 'Plain one edited';
+	const out = serializeDocument(surface, context);
+	const expected = domToMarkdown(surface) + '\n';
+	if (out !== expected) return 'the unstructured serializer diverged:\n' + JSON.stringify(out);
+	return null;
+});
+
+check('an edited unstructured document keeps its frontmatter', () => {
+	const source = '---\ntitle: Note\n---\n\nPlain one\n';
+	const { surface, context } = prepare(source);
+	surface.querySelector('p').textContent = 'Plain edited';
+	const out = serializeDocument(surface, context);
+	if (!out.startsWith('---\ntitle: Note\n---\n\n')) return 'frontmatter was lost';
+	if (!out.includes('Plain edited')) return 'the edit is missing';
+	return null;
+});
+
+// ── policy at the DOM edge ─────────────────────────────────────────────────
+check('nearestScope and nearestTopBlock resolve the real containers', () => {
+	const { surface } = prepare(SOURCE);
+	const left = pathEl(surface, 'm0/s1/n0/col0/n0');
+	const colScope = nearestScope(left, surface);
+	if (colScope.kind !== SCOPE.COL) return 'a column paragraph resolved to ' + colScope.kind;
+	if (nearestTopBlock(left, surface) !== left) return 'the column paragraph is not its own top block';
+
+	const heading = pathEl(surface, 'm0/s0/n1');
+	const sectionScope = nearestScope(heading, surface);
+	if (sectionScope.kind !== SCOPE.SECTION) return 'a section heading resolved to ' + sectionScope.kind;
+	if (nearestTopBlock(heading, surface) !== heading) return 'the heading is not its own top block';
+
+	const block = pathEl(surface, 'm0/s0/n2');
+	if (classifyElement(block) !== 'block') return 'the block was not classified';
+	if (nearestScope(block.querySelector('p'), surface).kind !== SCOPE.BLOCK) return 'a paragraph inside a block did not resolve to the block scope';
+	return null;
+});
+
+check('a blockquote is its own scope with prose as the top block', () => {
+	const source = '<!-- mb:columns weights=[1,1] -->\n<!-- mb:col -->\n> quoted\n<!-- mb:/col -->\n<!-- mb:col -->\nB\n<!-- mb:/columns -->\n';
+	const { surface } = prepare(source, { trailing: false });
+	const quote = surface.querySelector('blockquote');
+	if (!quote) return 'the blockquote did not render';
+	const scope = nearestScope(quote, surface);
+	if (scope.kind !== SCOPE.BLOCKQUOTE) return 'the quote resolved to ' + scope.kind;
+	if (nearestTopBlock(quote, surface) !== quote) return 'the bare quote is not its own top block';
+	return null;
+});
+
+check('a changed player block serializes its media link and caption', () => {
+	const source = '<!-- mb:block preset=player -->\n[Film](../examples/assets/theme-bed.wav)\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	const block = pathEl(surface, 'm0/s0/n0');
+	if (!block) return 'the player block did not render';
+	const caption = document.createElement('figcaption');
+	caption.innerHTML = '<p>Caption added</p>';
+	block.appendChild(caption);
+	const detailed = serializeDocumentDetailed(surface, context);
+	if (!detailed.edited) return 'the document was not reported edited';
+	if (detailed.losses.length) return 'a supported player change reported a loss';
+	if (!detailed.markdown.includes('[Film](../examples/assets/theme-bed.wav)')) return 'the media link was not regenerated';
+	if (!detailed.markdown.includes('Caption added')) return 'the new caption was dropped';
+	return null;
+});
+
+check('a changed player playlist keeps every media link as a list item', () => {
+	const source = '<!-- mb:block preset=player -->\n- [One](../examples/assets/theme-bed.wav)\n- [Two](../examples/assets/theme-bed.wav)\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	const block = pathEl(surface, 'm0/s0/n0');
+	const caption = document.createElement('figcaption');
+	caption.innerHTML = '<p>Tracks</p>';
+	block.appendChild(caption);
+	const detailed = serializeDocumentDetailed(surface, context);
+	if (detailed.losses.length) return 'a supported playlist change reported a loss';
+	if (!detailed.markdown.includes('1. [One](../examples/assets/theme-bed.wav)')) return 'the first track was not serialized as a list link';
+	if (!detailed.markdown.includes('2. [Two](../examples/assets/theme-bed.wav)')) return 'the second track destination was dropped';
+	if (!detailed.markdown.includes('Tracks')) return 'the caption was dropped';
+	return null;
+});
+
+check('a changed image block serializes the image and edited caption', () => {
+	const source = '<!-- mb:block -->\n![Alt](../Playground/images/nui_1.webp)\n\nCaption\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	pathEl(surface, 'm0/s0/n0').querySelector('figcaption p').textContent = 'Caption edited';
+	const detailed = serializeDocumentDetailed(surface, context);
+	if (detailed.losses.length) return 'a supported image change reported a loss';
+	if (!detailed.markdown.includes('![Alt](../Playground/images/nui_1.webp)')) return 'the image destination was dropped';
+	if (!detailed.markdown.includes('Caption edited')) return 'the caption edit was dropped';
+	return null;
+});
+
+check('unsupported icon-attribute edits keep source bytes and report the loss', () => {
+	const source = '<!-- mb:block preset=image:icon icon=../Playground/images/nui_1.webp alt=Icon -->\nCaption\n<!-- mb:/block -->\n';
+	const { surface, context } = prepare(source);
+	pathEl(surface, 'm0/s0/n0').querySelector('figcaption p').textContent = 'Caption edited';
+	const detailed = serializeDocumentDetailed(surface, context);
+	if (!detailed.losses.length) return 'an unsupported icon block change produced no loss report';
+	if (!detailed.markdown.includes('icon=../Playground/images/nui_1.webp')) return 'the icon source bytes were dropped';
+	return null;
+});
+
+check('layout insertion into an empty source keeps typed content', () => {
+	const { surface, context } = prepare('');
+	const p = surface.querySelector('p');
+	p.textContent = 'Hello';
+	p.removeAttribute('data-nde-trailing');
+	const result = executeDocCommand(surface, 'columns', { blockEl: p, doc: document });
+	if (!result.changed) return 'the columns command was refused';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('Hello')) return 'typed content was discarded: ' + JSON.stringify(out);
+	if (!out.includes('<!-- mb:columns weights=[1,1] -->')) return 'the new columns were discarded';
+	return null;
+});
+
+check('layout insertion into frontmatter-only source keeps frontmatter and content', () => {
+	const { surface, context } = prepare('---\ntitle: New\n---\n');
+	const p = surface.querySelector('p');
+	p.textContent = 'Note';
+	p.removeAttribute('data-nde-trailing');
+	const result = executeDocCommand(surface, 'card', { blockEl: p, doc: document });
+	if (!result.changed) return 'the card command was refused';
+	const out = serializeDocument(surface, context);
+	if (!out.startsWith('---\ntitle: New\n---\n')) return 'frontmatter was lost';
+	if (!out.includes('Note')) return 'typed content was discarded: ' + JSON.stringify(out);
+	if (!out.includes('<!-- mb:block preset=card:note -->')) return 'the new card was discarded';
+	return null;
+});
+
+check('chrome in a chrome-only section remains editable', () => {
+	const source = '<!-- mb:block repeat=header -->\nOld header\n<!-- mb:/block -->\n\n---\n\nSecond section\n';
+	const { surface, context } = prepare(source);
+	const header = pathEl(surface, 'm0/s0/n0');
+	header.querySelector('p').textContent = 'New header';
+	const detailed = serializeDocumentDetailed(surface, context);
+	if (!detailed.markdown.includes('New header')) return 'the chrome edit was lost';
+	if (detailed.markdown.includes('Old header')) return 'the original chrome was resurrected';
+	if (!detailed.markdown.includes('Second section')) return 'the following section was lost';
+	return null;
+});
+
+check('a pristine section keeps a trailing hard-break space pair', () => {
+	const source = 'First line\nends with spaces  \n\n---\n\nSecond';
+	const { surface, context } = prepare(source);
+	pathEl(surface, 'm0/s1/n0').textContent = 'Second edited';
+	const out = serializeDocument(surface, context);
+	if (!out.includes('ends with spaces  \n')) return 'the meaningful trailing spaces were stripped: ' + JSON.stringify(out);
+	return null;
+});
+
+check('hover preview and object-selected attributes stay residue', () => {
+	const { surface, context } = prepare(SOURCE);
+	surface.setAttribute('data-nde-object-selected', 'true');
+	pathEl(surface, 'm0/s0').setAttribute('data-nde-hover-target', 'true');
+	if (context.isDocumentEdited(surface)) return 'hover/object-selected residue registered as an edit';
+	if (serializeDocument(surface, context) !== SOURCE) return 'residue changed serialized bytes';
+	return null;
+});
+
+check('section preset options can be updated, cleared, or preserved alongside label', () => {
+	const source = '<!-- mb:section preset=band -->\nFirst\n\n---\n\n<!-- mb:section preset=center -->\nSecond\n';
+	const { surface, context } = prepare(source);
+	const sec0 = pathEl(surface, 'm0/s0');
+	const sec1 = pathEl(surface, 'm0/s1');
+
+	// Update band -> band:bleed:inverted + label
+	sec0.setAttribute('data-nde-preset', 'band:bleed:inverted');
+	sec0.setAttribute('data-nde-attrs', JSON.stringify({ label: 'Hero Intro' }));
+	// Edit label on unknown-preset section without clobbering preset=center
+	sec1.setAttribute('data-nde-attrs', JSON.stringify({ label: 'Details' }));
+	let out = serializeDocument(surface, context);
+	if (!out.includes('<!-- mb:section preset=band:bleed:inverted label="Hero Intro" -->')) return 'band/bleed/inverted + label failed: ' + out;
+	if (!out.includes('<!-- mb:section preset=center label=Details -->')) return 'unknown preset lost when editing label: ' + out;
+
+	// Clear preset and label on sec0 -> bare directive omitted
+	sec0.setAttribute('data-nde-preset', '');
+	sec0.setAttribute('data-nde-attrs', JSON.stringify({ label: null }));
+	out = serializeDocument(surface, context);
+	if (out.includes('preset=band')) return 'clearing section preset did not remove band: ' + out;
+	if (out.includes('Hero Intro')) return 'clearing section label did not remove label: ' + out;
+	const errors = parseBlocks(out).diagnostics.filter(d => d.severity === 'error');
+	if (errors.length) return 're-parse failed: ' + errors[0].message;
+	return null;
+});
+
+check('reordering and deleting sections updates output while preserving chrome', () => {
+	const source = '<!-- mb:block repeat=header -->\nHeader\n<!-- mb:/block -->\n\n<!-- mb:section preset=band -->\nFirst\n\n---\n\nSecond\n';
+	const { surface, context } = prepare(source);
+	const main = surface.querySelector('main');
+	const sec0 = pathEl(surface, 'm0/s0');
+	const sec1 = pathEl(surface, 'm0/s1');
+	// Reorder: move sec1 before sec0
+	main.insertBefore(sec1, sec0);
+	let out = serializeDocument(surface, context);
+	if (!(out.indexOf('Second') < out.indexOf('First'))) return 'section reorder was ignored: ' + out;
+
+	// Delete sec0 (which owned repeat=header) -> sec0 gone, Header preserved
+	sec0.remove();
+	out = serializeDocument(surface, context);
+	if (out.includes('First')) return 'deleted section was resurrected: ' + out;
+	if (!out.includes('repeat=header') || !out.includes('Header')) return 'header chrome was lost on section delete: ' + out;
+	if (!out.includes('Second')) return 'surviving section was lost: ' + out;
+	return null;
+});
+
+await checkAsync('source mode preserves CRLF and prior history without edits', async () => {
+	const host = document.createElement('nui-doc-editor');
+	document.getElementById('stage').appendChild(host);
+	const initial = '# A\r\n';
+	host.load(initial);
+	const heading = host.querySelector('h1');
+	heading.textContent = 'B';
+	heading.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'B' }));
+	await new Promise(resolve => setTimeout(resolve, 400));
+	host.setSourceMode(true);
+	const during = host.serialize();
+	host.setSourceMode(false);
+	const after = host.serialize();
+	const undo = host.undo();
+	const restored = host.serialize();
+	host.destroy();
+	host.remove();
+	if (during !== after || !after.includes('\r\n')) return 'CRLF changed during a no-edit source toggle';
+	if (!undo || restored !== initial) return 'the no-edit source toggle reset history';
+	return null;
+});
+
+// ── report ─────────────────────────────────────────────────────────────────
+const failed = results.filter(r => !r.ok);
+for (const r of results) {
+	const li = document.createElement('li');
+	li.className = r.ok ? 'pass' : 'fail';
+	li.textContent = (r.ok ? 'ok   ' : 'FAIL ') + r.name + (r.detail ? ' — ' + r.detail : '');
+	document.getElementById('results').appendChild(li);
+}
+const summary = document.getElementById('summary');
+summary.className = failed.length ? 'fail' : 'pass';
+summary.textContent = failed.length
+	? `${failed.length} of ${results.length} checks FAILED`
+	: `all ${results.length} checks passed`;
+</script>
+</body>
+</html>

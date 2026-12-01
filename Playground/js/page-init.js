@@ -3878,14 +3878,29 @@ nui.registerPage('experiments/doc-editor', {
 		await customElements.whenDefined('nui-doc-editor');
 
 		const editor = element.querySelector('#de-main');
+		const debugZones = element.querySelector('#de-debug-zones');
+		if (debugZones && editor) {
+			debugZones.addEventListener('change', () => {
+				editor.toggleAttribute('data-nde-debug-zones', debugZones.checked);
+			});
+		}
 		const mdOut = element.querySelector('#de-md code');
 		const preview = element.querySelector('#de-preview');
 		const log = element.querySelector('#de-log');
 
-		// A document with every inline mark the Slice 1 toolbar can toggle, both
-		// link flavours, a nested list and a blockquote -- the round-trip check
-		// is only meaningful if the source exercises the serializer.
+		// Structured source exercises the full Slice 5 contract: frontmatter and
+		// unknown attributes stay byte-faithful while prose, tables, columns,
+		// media and presets remain editable on the real rendered surface.
 		const SAMPLE = [
+			'---',
+			'title: The Shape of a Document',
+			'profile: web',
+			'---',
+			'<!-- mb:main id=editor-demo -->',
+			'<!-- mb:block repeat=header -->',
+			'**NUI** · Document editor',
+			'<!-- mb:/block -->',
+			'<!-- mb:section preset=band -->',
 			'## The Shape of a Document',
 			'',
 			'A paragraph with **bold**, *italic*, ~~strikethrough~~ and `inline code`.',
@@ -3894,6 +3909,8 @@ nui.registerPage('experiments/doc-editor', {
 			'Übung macht den Meister — café & naïve; punctuation stays intact, and so',
 			'does "quoted text", (parentheses), colons: semicolons; and em dashes.',
 			'',
+			'<!-- mb:columns weights=[2,1] -->',
+			'<!-- mb:col -->',
 			'- First level item',
 			'  - Nested item',
 			'    - Deeper still',
@@ -3901,12 +3918,41 @@ nui.registerPage('experiments/doc-editor', {
 			'',
 			'> A blockquote keeps its own voice,',
 			'> even across lines.',
+			'<!-- mb:col preset=card:note -->',
+			'### Bounded layout',
+			'',
+			'Columns accept content, never another column. Unknown source stays untouched.',
+			'<!-- mb:/columns -->',
 			'',
 			'| Feature | State | Count |',
 			'| :--- | :---: | ---: |',
 			'| Embedded tables | **live** | 3 |',
 			'| Escaped pipe | left \\| right | 2 |',
 			'| Inline code | `a_b` | 1 |',
+			'',
+			'<!-- mb:block preset=image:hero data:owner=raum -->',
+			'![Abstract NUI artwork](images/nui_1.webp)',
+			'',
+			'A media block keeps its preset, custom attributes and caption.',
+			'<!-- mb:/block -->',
+			'',
+			'---',
+			'<!-- mb:section preset=center -->',
+			'### Source is always one click away',
+			'',
+			'<!-- mb:var name=seconds value=12 -->',
+			'',
+			'```js',
+			'const fidelity = "untouched bytes stay verbatim";',
+			'```',
+			'',
+			'<!-- mb:block preset=card:note -->',
+			'Switch between **Web**, **Print** and **Slides**, or edit the raw Markdown directly.',
+			'<!-- mb:/block -->',
+			'',
+			'<!-- mb:block repeat=footer -->',
+			'*Slice 5 · MD-Blocks*',
+			'<!-- mb:/block -->',
 			''
 		].join('\n');
 
@@ -3916,6 +3962,10 @@ nui.registerPage('experiments/doc-editor', {
 			if (preview) preview.innerHTML = nui.util.markdownToHtml(md, { frontmatter: 'strip' });
 			return md;
 		}
+
+		editor.addEventListener('nui-doc-notice', (event) => {
+			if (log && event.detail?.message) log.textContent = event.detail.message;
+		});
 
 		editor.addEventListener('nui-change', (e) => {
 			renderExport();
