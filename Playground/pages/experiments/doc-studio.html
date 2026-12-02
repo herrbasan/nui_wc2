@@ -1,0 +1,28 @@
+<header>
+	<h1>Doc Studio</h1>
+	<p class="lead">Canvas-first MD-Blocks editor: pure WYSIWYG writing canvas paired with a Figma-style Outline &amp; Inspector rail and Object Path.</p>
+</header>
+
+<section>
+	<h2>Writing Canvas</h2>
+	<nui-form-row size="small">
+		<nui-select id="ds-sample">
+			<select aria-label="Sample document">
+				<option value="showcase" selected>MD-Blocks Showcase</option>
+				<option value="article">Blog Article</option>
+				<option value="deck">Slide Deck</option>
+				<option value="blank">Blank Document</option>
+			</select>
+		</nui-select>
+		<nui-button size="small" id="ds-copy"><button type="button"><nui-icon name="content_copy"></nui-icon> Copy Markdown</button></nui-button>
+		<nui-badge id="ds-status">Pristine</nui-badge>
+	</nui-form-row>
+	<div class="demo-container">
+		<nui-doc-studio id="ds-main"></nui-doc-studio>
+	</div>
+	<details>
+		<summary>Serialized Markdown</summary>
+		<pre class="demo-result" id="ds-md"><code></code></pre>
+	</details>
+	<p class="demo-result" id="ds-log">Ready.</p>
+</section>

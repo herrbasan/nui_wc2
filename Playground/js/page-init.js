@@ -3979,6 +3979,244 @@ nui.registerPage('experiments/doc-editor', {
 	}
 });
 
+nui.registerPage('experiments/doc-studio', {
+	html: 'experiments/doc-studio.html',
+	async init(element, params, nui) {
+		// Stylesheets are separate concerns from the element module: the module
+		// defines the custom element, these files paint it.
+		const ensureStylesheet = (href, flag) => {
+			if (document.querySelector('link[' + flag + ']')) return;
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = href;
+			link.setAttribute(flag, '');
+			document.head.appendChild(link);
+		};
+		ensureStylesheet('../NUI/css/modules/nui-doc-studio.css', 'data-doc-studio-css');
+		ensureStylesheet('../NUI/css/modules/nui-context-toolbar.css', 'data-context-toolbar-css');
+		ensureStylesheet('../NUI/css/modules/nui-table-editor.css', 'data-table-editor-css');
+		if (!customElements.get('nui-doc-studio')) {
+			await import('../../NUI/lib/modules/nui-doc-studio.js');
+		}
+		await customElements.whenDefined('nui-doc-studio');
+
+		const studio = element.querySelector('#ds-main');
+		const sampleSelect = element.querySelector('#ds-sample select');
+		const copyButton = element.querySelector('#ds-copy');
+		const status = element.querySelector('#ds-status');
+		const mdCode = element.querySelector('#ds-md code');
+		const log = element.querySelector('#ds-log');
+
+		const SAMPLES = {
+			showcase: [
+				'---',
+				'title: Doc Studio Showcase',
+				'author: NUI Workshop',
+				'date: 2026-12-01',
+				'tags: [md-blocks, studio, demo]',
+				'---',
+				'<!-- mb:main id=studio-demo -->',
+				'<!-- mb:block repeat=header -->',
+				'**NUI** · Doc Studio',
+				'<!-- mb:/block -->',
+				'',
+				'<!-- mb:section label="Overview" -->',
+				'## Studio Showcase',
+				'',
+				'A canvas-first document. Everything below is real Markdown that survives the round trip —',
+				'the outline tree and the inspector never own a second copy of it.',
+				'',
+				'- The outline follows the document structure, not a side model',
+				'- The inspector edits the selected object attributes in place',
+				'- Untouched source serializes back byte for byte',
+				'',
+				'> Select a block on the canvas or in the rail; the Object Path mirrors the choice.',
+				'',
+				'---',
+				'<!-- mb:section label="Layout & Data" preset=band -->',
+				'## Layout & Data',
+				'',
+				'<!-- mb:columns weights=[2,1] -->',
+				'<!-- mb:col -->',
+				'### Writing column',
+				'',
+				'Prose stays prose: bold, italic and `inline code` keep their own voice while the',
+				'structure around them stays editable.',
+				'',
+				'| Field | Type | Required |',
+				'| :--- | :---: | ---: |',
+				'| title | string | yes |',
+				'| tags | array | no |',
+				'| version | number | yes |',
+				'<!-- mb:col preset=card:note -->',
+				'#### Note block',
+				'',
+				'Columns accept content, never another column. The note preset marks this one as a callout.',
+				'',
+				'<!-- mb:block preset=card:accent -->',
+				'### Accent block',
+				'',
+				'Presets annotate intent; switching one never rewrites the body.',
+				'<!-- mb:/block -->',
+				'<!-- mb:/columns -->',
+				'',
+				'```javascript',
+				"const studio = document.querySelector('nui-doc-studio');",
+				'studio.load(source);',
+				'console.log(studio.serializeDetailed());',
+				'```',
+				'',
+				'---',
+				'<!-- mb:section label="Media & Config" -->',
+				'## Media & Config',
+				'',
+				'<!-- mb:block preset=image:hero -->',
+				'![NUI artwork](images/nui_2.webp)',
+				'',
+				'A hero media block keeps its preset, its caption and its custom attributes.',
+				'<!-- mb:/block -->',
+				'',
+				'<!-- mb:var name=slideshow -->',
+				'```json',
+				'{ "loop": false, "secondsPerSlide": 12, "transition": "fade" }',
+				'```',
+				'',
+				'<!-- mb:block repeat=footer -->',
+				'*Doc Studio · MD-Blocks*',
+				'<!-- mb:/block -->',
+				''
+			].join('\n'),
+			article: [
+				'---',
+				'title: Shipping a Canvas Editor Without a Framework',
+				'author: NUI Workshop',
+				'date: 2026-12-01',
+				'tags: [writing, editor, md-blocks]',
+				'---',
+				'<!-- mb:main id=article-demo -->',
+				'',
+				'## Why a canvas beats a textarea',
+				'',
+				'Markdown is a good source format and a poor editing surface. A writing canvas keeps the',
+				'author looking at the finished document while the source stays exactly as authored.',
+				'',
+				'- One document, two views: canvas and source',
+				'- No hidden model between the two',
+				'- Losses are reported, never swallowed',
+				'',
+				'> The best editor is the one that never asks the author to think about its internals.',
+				'',
+				'### A small API',
+				'',
+				'```javascript',
+				'const studio = document.querySelector("nui-doc-studio");',
+				'studio.load(markdown);',
+				'const { markdown: out, edited, losses } = studio.serializeDetailed();',
+				'```',
+				'',
+				'| Surface | Editable | Serializes |',
+				'| :--- | :---: | ---: |',
+				'| Paragraph | yes | verbatim |',
+				'| Table | yes | GFM |',
+				'| Frontmatter | yes | YAML |',
+				'',
+				'### What to watch for',
+				'',
+				'1. Structures the canvas cannot model are kept as source text',
+				'2. Unknown attributes survive untouched',
+				'3. Media paths are relative to the page that hosts the document',
+				''
+			].join('\n'),
+			deck: [
+				'---',
+				'title: Doc Studio in Three Slides',
+				'profile: slides',
+				'author: NUI Workshop',
+				'---',
+				'<!-- mb:main id=deck-demo -->',
+				'<!-- mb:section preset=cover -->',
+				'## Doc Studio',
+				'',
+				'A canvas-first writing surface for MD-Blocks.',
+				'',
+				'---',
+				'<!-- mb:section label="Numbers" -->',
+				'## By the numbers',
+				'',
+				'<!-- mb:columns weights=[1,1] -->',
+				'<!-- mb:col preset=card:stat -->',
+				'### 1',
+				'',
+				'Source of truth — the canvas and the markdown are the same document.',
+				'<!-- mb:col preset=card:stat -->',
+				'### 0',
+				'',
+				'Losses on a clean round trip; unsupported nodes stay verbatim.',
+				'<!-- mb:/columns -->',
+				'',
+				'<!-- mb:block preset=narration -->',
+				'Two columns, one document: the numbers are content, never a second model.',
+				'<!-- mb:/block -->',
+				'',
+				'---',
+				'<!-- mb:section label="Close" -->',
+				'## Write, inspect, publish',
+				'',
+				'The outline follows the document; the inspector edits the object you selected.',
+				'',
+				'<!-- mb:block repeat=footer -->',
+				'*Doc Studio · Slide deck sample*',
+				'<!-- mb:/block -->',
+				''
+			].join('\n'),
+			blank: '# Untitled\n\nStart writing or type / to insert a block.\n'
+		};
+
+		function sync(reason) {
+			const detail = studio.serializeDetailed();
+			if (mdCode) mdCode.textContent = detail.markdown;
+			const losses = detail.losses || [];
+			if (status) status.textContent = losses.length ? 'Losses (' + losses.length + ')' : (detail.edited ? 'Edited' : 'Pristine');
+			if (log && reason) log.textContent = reason;
+			return detail;
+		}
+
+		function loadSample(key) {
+			const source = SAMPLES[key] || SAMPLES.showcase;
+			studio.setProfile(key === 'deck' ? 'slides' : 'web');
+			studio.load(source);
+			sync('Loaded ' + key + '.');
+		}
+
+		studio.addEventListener('nui-change', (event) => {
+			sync('Change: ' + (event.detail?.type ?? 'edit'));
+		});
+		studio.addEventListener('nui-profile-change', (event) => {
+			sync('Profile: ' + (event.detail?.profile ?? 'web'));
+		});
+		studio.addEventListener('nui-doc-notice', (event) => {
+			if (log && event.detail?.message) log.textContent = event.detail.message;
+		});
+		studio.addEventListener('nui-doc-losses', (event) => {
+			sync('Losses: ' + (event.detail?.losses || []).length);
+		});
+
+		sampleSelect.addEventListener('change', () => loadSample(sampleSelect.value));
+
+		copyButton.addEventListener('nui-click', async () => {
+			const markdown = studio.serialize();
+			try {
+				await navigator.clipboard.writeText(markdown);
+				if (log) log.textContent = 'Copied ' + markdown.length + ' characters to the clipboard.';
+			} catch (error) {
+				if (log) log.textContent = 'Clipboard unavailable: ' + error.message;
+			}
+		});
+
+		loadSample('showcase');
+	}
+});
+
 // ── Documentation ──
 
 nui.registerPage('documentation/cheatsheet', {

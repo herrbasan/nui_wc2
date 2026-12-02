@@ -1403,3 +1403,16 @@ background: var(--color-shade2);
 .page-suite #summary[data-state='pass'] { color: var(--color-shade5); }
 .page-suite #summary[data-state='fail'] { color: var(--color-highlight); }
 .page-suite #summary[data-state='idle'] { color: var(--text-color-dim); }
+
+/* The Doc Studio is a three-pane editor (Outline · Canvas · Inspector), so its
+   page claims a wide measure; nothing outside this page inherits the change. */
+.content-page.page-doc-studio {
+	--space-page-maxwidth: 96rem;
+	max-width: min(100%, 96rem);
+	margin-inline: auto;
+}
+
+.content-page.page-doc-studio nui-doc-studio {
+	height: min(80vh, 52rem);
+	min-height: 38rem;
+}

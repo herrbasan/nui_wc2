@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NUI — nui-doc-studio outline, inspector, tree moves, source mode</title>
+<link rel="stylesheet" href="../NUI/css/nui-theme.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-context-toolbar.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-table-editor.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-doc-studio.css">
+<style>
+	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 2rem 6rem; color-scheme: dark; background: #141414; color: #e6e6e6; }
+	h1 { font-size: 1.2rem; }
+	#summary { padding: .75rem 1rem; border-radius: .5rem; margin: 1rem 0; font-weight: 600; }
+		#summary.pass { background: #17351f; color: #b7e4c7; }
+		#summary.fail { background: #3f1d1d; color: #fecaca; }
+	ol { padding-left: 1.5rem; }
+	li { margin: .35rem 0; }
+		li.pass::marker { color: #4ade80; }
+		li.fail { color: #f87171; }
+	code { background: #2a2a2a; padding: .1rem .3rem; border-radius: .25rem; }
+	/* The studio has to lay out for real (scroll-yank check measures scrollTop), so
+	   the stage stays in flow at full size but is painted out of the reading flow. */
+	#stage { position: fixed; left: 0; top: 0; width: 1200px; height: 900px; opacity: 0; pointer-events: none; z-index: -1; overflow: hidden; }
+</style>
+</head>
+<body>
+<h1>nui-doc-studio — outline, inspector, tree moves, source mode</h1>
+<p>The real component, mounted against the real stylesheets: outline row descriptions,
+the labelled inspector fields, tree containment rules, node moves/duplicates/deletes,
+inline formatting, source mode and the canvas scroll guard. Open through the dev
+server: <code>http://127.0.0.1:5500/test/nui-doc-studio.test.html</code></p>
+<div id="summary">running…</div>
+<ol id="results"></ol>
+<div id="stage"></div>
+
+<script type="module">
+import '../NUI/nui.js';
+import '../NUI/lib/modules/nui-doc-studio.js';
+import { createSourceContext } from '../NUI/lib/modules/nui-doc-layout.js';
+import { describeStudioNode, canMoveNode, moveNodeInTree, insertIntoContainer } from '../NUI/lib/modules/nui-doc-studio-tree.js';
+
+const results = [];
+const pendingChecks = [];
+function check(name, fn) {
+	try {
+		const problem = fn();
+		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
+		results.push({ name, ok: true, detail: '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+// The gap line is detected on a requestAnimationFrame, so its checks need to
+// await a frame; they run in the same result list, after the sync checks.
+function checkAsync(name, fn) {
+	pendingChecks.push({ name, fn });
+}
+
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+const stage = document.getElementById('stage');
+let activeHost = null;
+
+function mount(source) {
+	if (activeHost) activeHost.remove();
+	const host = document.createElement('nui-doc-studio');
+	const script = document.createElement('script');
+	script.type = 'text/markdown';
+	script.textContent = source;
+	host.appendChild(script);
+	stage.appendChild(host);
+	activeHost = host;
+	return host;
+}
+
+const surfaceOf = host => host.querySelector('.nds-surface');
+const inspectorOf = host => host.querySelector('.nds-inspector-body');
+const cardOf = surface => [...surface.querySelectorAll('.nui-blocks-block')].find(el => el.textContent.includes('Card body text'));
+const directiveLine = (markdown, prefix) => markdown.split('\n').find(line => line.startsWith(prefix)) || '';
+const countOf = (text, needle) => (text.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
+
+function commitField(control, value) {
+	control.value = value;
+	control.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function pick(select, value) {
+	select.value = value;
+	select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function caretAtEnd(el) {
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	range.collapse(false);
+	const selection = window.getSelection();
+	selection.removeAllRanges();
+	selection.addRange(range);
+	document.dispatchEvent(new Event('selectionchange'));
+}
+
+const DOC = [
+	'---',
+	'title: Demo',
+	'author: Tester',
+	'---',
+	'',
+	'<!-- mb:block repeat=header -->',
+	'Site title',
+	'<!-- mb:/block -->',
+	'',
+	'## First Section',
+	'',
+	'Intro paragraph one.',
+	'',
+	'<!-- mb:block preset=card:note -->',
+	'Card body text',
+	'<!-- mb:/block -->',
+	'',
+	'<!-- mb:columns weights=[2,1] -->',
+	'<!-- mb:col -->',
+	'Left side',
+	'<!-- mb:/col -->',
+	'<!-- mb:col -->',
+	'Right side',
+	'<!-- mb:/col -->',
+	'<!-- mb:/columns -->',
+	'',
+	'---',
+	'',
+	'<!-- mb:section preset=band -->',
+	'Second section body.',
+	'',
+	'<!-- mb:var name=count value=2 -->',
+	''
+].join('\n');
+
+// A corpus for the outline descriptions: every node family the tree labels.
+const DESCRIBE_DOC = [
+	'## Heading label test',
+	'',
+	'A scannable paragraph preview.',
+	'',
+	'- Alpha item',
+	'- Beta item',
+	'',
+	'```javascript',
+	'const a = 1;',
+	'```',
+	'',
+	'| A | B | C |',
+	'| - | - | - |',
+	'| 1 | 2 | 3 |',
+	'| 4 | 5 | 6 |',
+	'',
+	'<!-- mb:block preset=image:hero -->',
+	'![Hero alt](../Playground/images/nui_2.webp)',
+	'<!-- mb:/block -->',
+	'',
+	'<!-- mb:var name=count value=2 -->',
+	''
+].join('\n');
+
+(async () => {
+	if (document.readyState !== 'complete') {
+		await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+	}
+
+	// ── 1. outline rows ────────────────────────────────────────────────────
+
+	check('outline row descriptions carry a scannable label and badge', () => {
+		const host = mount(DESCRIBE_DOC);
+		const surface = surfaceOf(host);
+		// The real source map, so directive attributes (preset, weights) resolve
+		// exactly as they do in the studio's own tree.
+		const ctx = createSourceContext(DESCRIBE_DOC, { surface });
+
+		const heading = surface.querySelector('h2');
+		const headingInfo = describeStudioNode(heading, ctx, 0);
+		if (headingInfo.label !== 'Heading label test') return `heading label was "${headingInfo.label}"`;
+		if (headingInfo.badge !== 'H2') return `heading badge was "${headingInfo.badge}"`;
+
+		const paragraph = [...surface.querySelectorAll('p')].find(p => p.textContent.includes('scannable'));
+		const paragraphInfo = describeStudioNode(paragraph, ctx, 0);
+		if (paragraphInfo.label !== 'A scannable paragraph preview.') return `paragraph label was "${paragraphInfo.label}"`;
+		if (paragraphInfo.summary !== 'Paragraph') return `paragraph summary was "${paragraphInfo.summary}"`;
+
+		const empty = document.createElement('p');
+		empty.appendChild(document.createElement('br'));
+		if (describeStudioNode(empty, null, 0).label !== 'Empty paragraph') return 'an empty paragraph was not labelled as empty';
+
+		const list = surface.querySelector('ul');
+		const listInfo = describeStudioNode(list, ctx, 0);
+		if (listInfo.label !== 'Alpha item') return `list label was "${listInfo.label}"`;
+		if (listInfo.badge !== '2') return `list badge was "${listInfo.badge}"`;
+		if (listInfo.badgeKind !== 'meta') return `list badge kind was "${listInfo.badgeKind}"`;
+		if (listInfo.shortLabel !== 'Bullet List') return `list short label was "${listInfo.shortLabel}"`;
+
+		const preInfo = describeStudioNode(surface.querySelector('pre'), ctx, 0);
+		if (preInfo.label !== 'Code block') return `code label was "${preInfo.label}"`;
+		if (preInfo.badge !== 'javascript') return `code badge was "${preInfo.badge}"`;
+		if (preInfo.shortLabel !== 'Code Block') return `code short label was "${preInfo.shortLabel}"`;
+
+		const tableInfo = describeStudioNode(surface.querySelector('table'), ctx, 0);
+		if (tableInfo.label !== 'Table') return `table label was "${tableInfo.label}"`;
+		if (tableInfo.badge !== '3×3') return `table badge was "${tableInfo.badge}"`;
+
+		const mediaInfo = describeStudioNode(surface.querySelector('figure.nui-blocks-media'), ctx, 0);
+		if (mediaInfo.label !== 'Hero alt') return `media label was "${mediaInfo.label}"`;
+		if (mediaInfo.badge !== 'image:hero') return `media badge was "${mediaInfo.badge}"`;
+		if (mediaInfo.badgeKind !== 'preset') return `media badge kind was "${mediaInfo.badgeKind}"`;
+		if (mediaInfo.shortLabel !== 'Media') return `media short label was "${mediaInfo.shortLabel}"`;
+
+		const varInfo = describeStudioNode(surface.querySelector('.nui-blocks-var'), ctx, 0);
+		if (varInfo.label !== 'count') return `var label was "${varInfo.label}"`;
+		if (varInfo.badge !== 'var') return `var badge was "${varInfo.badge}"`;
+		return null;
+	});
+
+	check('the tree row label truncates instead of pushing the badge off-screen', () => {
+		const host = mount(DESCRIBE_DOC);
+		const label = host.querySelector('.nds-tree-label');
+		const style = getComputedStyle(label);
+		if (style.whiteSpace !== 'nowrap') return `label white-space was "${style.whiteSpace}"`;
+		if (style.textOverflow !== 'ellipsis') return `label text-overflow was "${style.textOverflow}"`;
+		if (style.overflow !== 'hidden') return `label overflow was "${style.overflow}"`;
+		const tag = host.querySelector('.nds-tree-tag');
+		const meta = host.querySelector('.nds-tree-meta');
+		if (!tag) return 'no preset tag rendered for the outline rows';
+		if (!meta) return 'no structural meta rendered for the outline rows';
+		if (host.querySelector('.nds-tree-badge')) return 'the boxed badge capsule is still rendered';
+		return null;
+	});
+
+	// ── 2. inspector fields ────────────────────────────────────────────────
+
+	check('the inspector renders labelled property fields', () => {
+		const host = mount(DOC);
+		const labels = [...inspectorOf(host).querySelectorAll('.nds-insp-field-label')].map(el => el.textContent);
+		for (const wanted of ['Style', 'Label', 'ID']) {
+			if (!labels.includes(wanted)) return `the section panel is missing the "${wanted}" field label`;
+		}
+		const ctrl = inspectorOf(host).querySelector('.nds-insp-field-ctrl select[aria-label="Section style preset"]');
+		if (!ctrl) return 'the style control is not inside a field control cell';
+		return null;
+	});
+
+	check('quick-insert chips sit in a full-width two-column grid', () => {
+		const host = mount(DOC);
+		const chips = inspectorOf(host).querySelector('.nds-insp-chips');
+		if (!chips) return 'no quick-insert chips were rendered';
+		const style = getComputedStyle(chips);
+		if (style.display !== 'grid') return `chips display was "${style.display}"`;
+		const tracks = style.gridTemplateColumns.split(/\s+/).filter(Boolean);
+		if (tracks.length !== 2) return `chips laid out ${tracks.length} columns: "${style.gridTemplateColumns}"`;
+		if (chips.children.length < 2) return 'fewer than two chips to lay out';
+		const firstButton = chips.querySelector('nui-button button');
+		if (!firstButton) return 'a chip has no native button';
+		const buttonStyle = getComputedStyle(firstButton);
+		const justify = buttonStyle.justifyContent;
+		// Chrome normalises `flex-start` to `flow-start` in computed style.
+		if (!['flex-start', 'flow-start', 'start', 'normal'].includes(justify)) return `chip justification was "${justify}"`;
+		return null;
+	});
+
+	check('active chrome toggles use a calm tint, not a filled accent block', () => {
+		const host = mount(DOC);
+		const segment = host.querySelector('.nds-seg-btn[aria-pressed="true"]');
+		if (!segment) return 'no pressed segment is rendered';
+		const segmentStyle = getComputedStyle(segment);
+		const base = getComputedStyle(document.documentElement).getPropertyValue('--color-base').trim();
+		if (/rgba\(0, 0, 0, 0\)|transparent/.test(segmentStyle.backgroundColor)) return 'the active segment has no elevated pill surface';
+		if (segmentStyle.boxShadow === 'none') return 'the active segment is not elevated on the track';
+		const track = getComputedStyle(host.querySelector('.nds-seg'));
+		if (/rgba\(0, 0, 0, 0\)|transparent/.test(track.backgroundColor)) return 'the segmented control has no recessed track';
+
+		const railToggle = host.querySelector('.nds-icon-btn[aria-pressed="true"]');
+		if (!railToggle) return 'no pressed rail toggle is rendered';
+		const toggleStyle = getComputedStyle(railToggle);
+		const white = getComputedStyle(document.documentElement).getPropertyValue('--color-white').trim();
+		if (toggleStyle.color === white || toggleStyle.color === 'rgb(255, 255, 255)') return 'the rail toggle still wears the old white-on-accent fill';
+		if (/rgba\(0, 0, 0, 0\)|transparent/.test(toggleStyle.backgroundColor)) return 'the open rail toggle carries no state tint';
+		if (!base) return 'the theme lost --color-base';
+		return null;
+	});
+
+	// ── 3. round-trips ─────────────────────────────────────────────────────
+
+	check('an untouched studio serializes byte-identical', () => {
+		const host = mount(DOC);
+		const result = host.serializeDetailed();
+		if (result.markdown !== DOC) return 'the untouched source bytes changed';
+		if (result.edited) return 'an untouched document reported edited';
+		if (result.losses.length) return `an untouched document reported ${result.losses.length} losses`;
+		return null;
+	});
+
+	check('a frontmatter edit rewrites the YAML without losses', () => {
+		const host = mount(DOC);
+		host.selectNode({ kind: 'frontmatter' });
+		const input = inspectorOf(host).querySelector('input[aria-label="Frontmatter value for title"]');
+		if (!input) return 'the frontmatter panel did not render a title value field';
+		commitField(input, 'Demo Updated');
+
+		const result = host.serializeDetailed();
+		if (result.losses.length) return `the frontmatter edit reported ${result.losses.length} losses`;
+		if (!result.edited) return 'the frontmatter edit was not marked edited';
+		const lines = result.markdown.split('\n');
+		if (lines[0] !== '---') return 'the frontmatter fence was lost';
+		const close = lines.indexOf('---', 1);
+		if (close < 0) return 'the closing frontmatter fence was lost';
+		const yaml = lines.slice(1, close);
+		if (!yaml.includes('title: Demo Updated')) return `the YAML kept "${yaml.join(' | ')}"`;
+		if (!yaml.includes('author: Tester')) return 'the untouched author field was dropped';
+		if (!result.markdown.includes('## First Section')) return 'the document body was lost';
+		return null;
+	});
+
+	check('a section preset and label round-trip through the inspector', () => {
+		const host = mount(DOC);
+		const section = surfaceOf(host).querySelector('.nui-blocks-section');
+		host.selectNode({ element: section });
+
+		const presetSelect = inspectorOf(host).querySelector('select[aria-label="Section style preset"]');
+		if (!presetSelect) return 'the section panel has no style select';
+		pick(presetSelect, 'band:inverted');
+
+		let result = host.serializeDetailed();
+		if (result.losses.length) return `the preset edit reported ${result.losses.length} losses`;
+		let directive = directiveLine(result.markdown, '<!-- mb:section');
+		if (!directive) return 'no section directive was emitted';
+		if (!/preset=band:inverted/.test(directive)) return `the preset did not round-trip: ${directive}`;
+		if (!section.classList.contains('nui-preset-band') || !section.classList.contains('nui-variant-inverted')) {
+			return `the canvas classes did not follow the preset: "${section.className}"`;
+		}
+
+		const labelInput = inspectorOf(host).querySelector('input[aria-label="Section label"]');
+		if (!labelInput) return 'the section panel has no label field';
+		commitField(labelInput, 'Overview');
+
+		result = host.serializeDetailed();
+		if (result.losses.length) return `the label edit reported ${result.losses.length} losses`;
+		directive = directiveLine(result.markdown, '<!-- mb:section');
+		if (!/label="?Overview"?/.test(directive)) return `the label did not round-trip: ${directive}`;
+		if (!/preset=band:inverted/.test(directive)) return `the preset was lost by the label edit: ${directive}`;
+		return null;
+	});
+
+	check('a columns switch (2 → 3 → 2) keeps the slots, their content and the weights', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const columns = surface.querySelector('.nui-blocks-columns');
+		host.selectNode({ element: columns });
+
+		const clickCount = count => {
+			const button = [...inspectorOf(host).querySelectorAll('.nds-insp-seg button')]
+				.find(candidate => candidate.textContent.trim() === String(count));
+			if (!button) return false;
+			button.click();
+			return true;
+		};
+
+		if (!clickCount(3)) return 'the columns panel has no 3-slot control';
+		if (columns.querySelectorAll('.nui-blocks-col').length !== 3) return 'the canvas did not grow to three slots';
+		let result = host.serializeDetailed();
+		if (result.losses.length) return `widening reported ${result.losses.length} losses`;
+		if (countOf(result.markdown, '<!-- mb:col -->') !== 3) return 'three slot markers were not serialized';
+		if (!result.markdown.includes('Left side') || !result.markdown.includes('Right side')) return 'a column lost its content';
+
+		const weightsInput = inspectorOf(host).querySelector('input[aria-label="Custom column weights"]');
+		if (!weightsInput) return 'the columns panel has no weights field';
+		commitField(weightsInput, '2, 1, 1');
+		result = host.serializeDetailed();
+		const weightDirective = directiveLine(result.markdown, '<!-- mb:columns');
+		if (!/weights=\[2,1,1\]/.test(weightDirective)) return `the weights did not round-trip: ${weightDirective}`;
+
+		if (!clickCount(2)) return 'the columns panel has no 2-slot control';
+		if (columns.querySelectorAll('.nui-blocks-col').length !== 2) return 'the canvas did not return to two slots';
+		result = host.serializeDetailed();
+		if (result.losses.length) return `narrowing reported ${result.losses.length} losses`;
+		if (countOf(result.markdown, '<!-- mb:col -->') !== 2) return 'exactly two slot markers were not serialized';
+		if (directiveLine(result.markdown, '<!-- mb:columns') !== '<!-- mb:columns -->') return 'the dropped slot left a stale weights attribute';
+		if (!result.markdown.includes('Left side') || !result.markdown.includes('Right side')) return 'narrowing lost column content';
+		return null;
+	});
+
+	check('a card preset edit updates the canvas classes and the markdown', () => {
+		const host = mount(DOC);
+		const block = cardOf(surfaceOf(host));
+		if (!block) return 'the card block was not found';
+		host.selectNode({ element: block });
+
+		const select = inspectorOf(host).querySelector('select[aria-label="Block style preset"]');
+		if (!select) return 'the block panel has no style select';
+		pick(select, 'card:warning');
+
+		const result = host.serializeDetailed();
+		if (result.losses.length) return `the preset edit reported ${result.losses.length} losses`;
+		if (!result.markdown.includes('<!-- mb:block preset=card:warning -->')) return 'the new preset was not serialized';
+		if (result.markdown.includes('preset=card:note')) return 'the old preset survived the edit';
+		if (!block.classList.contains('nui-variant-warning')) return `the canvas has no warning class: "${block.className}"`;
+		if (block.classList.contains('nui-variant-note')) return 'the canvas kept the old note class';
+		return null;
+	});
+
+	// ── 4. tree containment & moves ────────────────────────────────────────
+
+	check('the tree allows a real move and refuses an illegal one', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const sections = [...surface.querySelectorAll('.nui-blocks-section')];
+		if (sections.length < 2) return `expected two sections, found ${sections.length}`;
+		const card = cardOf(surface);
+		if (!card) return 'the card block was not found';
+		const columns = surface.querySelector('.nui-blocks-columns');
+		const cols = [...columns.children].filter(child => child.classList.contains('nui-blocks-col'));
+
+		const verdict = canMoveNode(card, sections[1], null, surface);
+		if (!verdict.allowed) return `a block was refused a move between sections: ${verdict.reason}`;
+		const moved = moveNodeInTree(card, sections[1], null, surface, null);
+		if (!moved.changed) return `the cross-section move was refused: ${moved.message}`;
+		if (!sections[1].contains(card)) return 'the block did not land in the second section';
+
+		const intoCard = cardOf(surface);
+		if (!intoCard) return 'the moved card block was not found';
+		const refusedById = canMoveNode(columns, intoCard, null, surface);
+		if (refusedById.allowed) return 'a columns container was allowed inside a card block';
+
+		const other = document.createElement('div');
+		other.className = 'nui-blocks-columns';
+		other.setAttribute('data-nde-kind', 'columns');
+		for (let i = 0; i < 2; i += 1) {
+			const col = document.createElement('div');
+			col.className = 'nui-blocks-col';
+			col.setAttribute('data-nde-kind', 'col');
+			other.appendChild(col);
+		}
+		sections[1].appendChild(other);
+		const refusedCol = canMoveNode(cols[0], other, null, surface);
+		if (refusedCol.allowed) return 'a column slot was allowed to leave a two-slot container';
+		return null;
+	});
+
+	// ── 5. duplicate & delete ──────────────────────────────────────────────
+
+	check('duplicate and delete round-trip without losses', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const before = surface.querySelectorAll('.nui-blocks-block').length;
+		const card = cardOf(surface);
+		if (!card) return 'the card block was not found';
+		host.selectNode({ element: card });
+
+		const duplicate = host.querySelector('.nds-insp-actions button[aria-label="Duplicate"]');
+		if (!duplicate) return 'the inspector has no duplicate action';
+		duplicate.click();
+		if (surface.querySelectorAll('.nui-blocks-block').length !== before + 1) return 'duplicate did not add a block';
+
+		let result = host.serializeDetailed();
+		if (result.losses.length) return `duplicate reported ${result.losses.length} losses`;
+		if (countOf(result.markdown, 'Card body text') !== 2) return 'the duplicated content is missing from the serialization';
+
+		const remove = host.querySelector('.nds-insp-actions button[aria-label="Delete"]');
+		if (!remove) return 'the inspector has no delete action';
+		remove.click();
+
+		result = host.serializeDetailed();
+		if (result.losses.length) return `delete reported ${result.losses.length} losses`;
+		if (countOf(result.markdown, 'Card body text') !== 1) return 'delete did not remove the duplicate';
+		if (surface.querySelectorAll('.nui-blocks-block').length !== before) return 'delete left the wrong number of blocks';
+		return null;
+	});
+
+	// ── 6. inline formatting, slash menu, source mode, history ─────────────
+
+	check('bold from the inline toolbar serializes, undoes and redoes', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const paragraph = [...surface.querySelectorAll('p')].find(el => el.textContent.includes('Intro paragraph one'));
+		if (!paragraph) return 'the intro paragraph was not found';
+		const textNode = paragraph.firstChild;
+		if (!textNode || textNode.nodeType !== 3) return 'the intro paragraph has no leading text node';
+
+		const range = document.createRange();
+		range.setStart(textNode, 0);
+		range.setEnd(textNode, 5);
+		const selection = window.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+		document.dispatchEvent(new Event('selectionchange'));
+
+		const bold = host.querySelector('nui-context-toolbar.nds-inline-bar .nct-btn[data-cmd="strong"]');
+		if (!bold) return 'the inline toolbar has no bold button';
+		bold.click();
+		if (!paragraph.querySelector('strong')) return 'bold did not wrap the selected text';
+
+		let result = host.serializeDetailed();
+		if (result.losses.length) return `bold reported ${result.losses.length} losses`;
+		if (!result.markdown.includes('**Intro**')) return 'the bold run did not serialize';
+
+		if (!host.undo()) return 'undo returned false';
+		result = host.serializeDetailed();
+		if (surface.querySelector('strong')) return 'undo left the bold run in place';
+		if (result.markdown !== DOC) return 'undo did not restore the original bytes';
+
+		if (!host.redo()) return 'redo returned false';
+		if (!surface.querySelector('strong')) return 'redo did not restore the bold run';
+		if (!host.serializeDetailed().markdown.includes('**Intro**')) return 'redo did not restore the serialized run';
+		return null;
+	});
+
+	check('the slash menu opens on a typed trigger and closes on Escape', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const section = surface.querySelector('.nui-blocks-section');
+		const paragraph = document.createElement('p');
+		paragraph.textContent = '/';
+		section.appendChild(paragraph);
+		caretAtEnd(paragraph);
+		paragraph.dispatchEvent(new Event('input', { bubbles: true }));
+
+		const menu = host.querySelector('.nds-slash-menu');
+		if (!menu) return 'the studio has no slash menu';
+		if (menu.hidden) return 'the slash menu did not open for a typed trigger';
+		if (!menu.querySelectorAll('.nds-menu-item').length) return 'the slash menu rendered no commands';
+
+		host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		if (!menu.hidden) return 'Escape did not close the slash menu';
+		return null;
+	});
+
+	check('source mode round-trips the document unchanged', () => {
+		const host = mount(DOC);
+		const before = host.serializeDetailed().markdown;
+		host.setSourceMode(true);
+		if (!host.isSourceMode()) return 'source mode did not engage';
+		const inSource = host.serializeDetailed().markdown;
+		if (inSource !== before) return 'source mode showed a different document than the canvas';
+		host.setSourceMode(false);
+		if (host.isSourceMode()) return 'source mode did not disengage';
+		if (host.serializeDetailed().markdown !== before) return 'leaving source mode rewrote the document';
+		return null;
+	});
+
+	// ── 7. scroll guard ────────────────────────────────────────────────────
+
+	check('switching profiles and editing the inspector never yank the canvas scroll', () => {
+		const chunks = Array.from({ length: 24 }, (_, index) => [
+			`## Heading ${index + 1}`,
+			'',
+			`Paragraph body ${index + 1} long enough to wrap onto a second line inside the studio canvas.`
+		].join('\n'));
+		const source = [
+			'---',
+			'title: Long',
+			'---',
+			'',
+			'<!-- mb:section -->',
+			chunks.join('\n\n---\n\n'),
+			''
+		].join('\n');
+		const host = mount(source);
+		const canvasWrap = host.querySelector('.nds-canvas-wrap');
+		if (!canvasWrap) return 'the studio has no scrollable canvas';
+		const scrollable = canvasWrap.scrollHeight - canvasWrap.clientHeight;
+		if (scrollable < 40) return `the canvas did not overflow (scrollable ${scrollable}px)`;
+
+		canvasWrap.scrollTop = 40;
+		const before = canvasWrap.scrollTop;
+		if (before === 0) return 'the canvas refused to scroll';
+
+		host.setProfile('print');
+		if (host.getProfile() !== 'print') return 'the profile did not change';
+		if (canvasWrap.scrollTop !== before) return `the profile switch moved the canvas from ${before} to ${canvasWrap.scrollTop}`;
+
+		const section = surfaceOf(host).querySelector('.nui-blocks-section');
+		host.selectNode({ element: section });
+		const label = inspectorOf(host).querySelector('input[aria-label="Section label"]');
+		if (!label) return 'the section panel has no label field';
+		commitField(label, 'Scroll check');
+		if (canvasWrap.scrollTop !== before) return `the inspector edit moved the canvas from ${before} to ${canvasWrap.scrollTop}`;
+		return null;
+	});
+
+	// ── 8. selection invalidation, 3-pane layout, code spellcheck ───────────
+
+	check('an explicit outline selection is never snapped back by a stale caret', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const paragraph = [...surface.querySelectorAll('p')].find(el => el.textContent.includes('Intro paragraph one'));
+		if (!paragraph) return 'the intro paragraph was not found';
+		surface.focus({ preventScroll: true });
+		caretAtEnd(paragraph);
+
+		const sections = [...surface.querySelectorAll('.nui-blocks-section')];
+		const target = sections[sections.length - 1];
+		if (!target) return 'no second section to select';
+		host.selectNode({ element: target });
+
+		const selection = window.getSelection();
+		if (selection && selection.rangeCount > 0 && selection.anchorNode && surface.contains(selection.anchorNode)) {
+			return 'the stale DOM selection inside the surface survived an explicit selection';
+		}
+		if (surface.contains(document.activeElement) && document.activeElement !== surface) return 'focus stayed inside the surface';
+		if (document.activeElement === surface) return 'the surface kept focus after an explicit selection';
+
+		document.dispatchEvent(new Event('selectionchange'));
+		const painted = surface.querySelector('[data-nde-object-selected]');
+		if (!painted) return 'nothing is painted as selected after the explicit selection';
+		if (painted !== target) return `the selection snapped back to <${painted.tagName.toLowerCase()}>`;
+
+		host.selectNode({ kind: 'frontmatter' });
+		document.dispatchEvent(new Event('selectionchange'));
+		const header = host.querySelector('.nds-inspector-header');
+		if (!header || !header.textContent.includes('Frontmatter')) {
+			return `the frontmatter selection did not stick (header "${header ? header.textContent : '(none)'}")`;
+		}
+		return null;
+	});
+
+	check('the studio lays out Outline | Canvas | Inspector and toggles each rail independently', () => {
+		const host = mount(DOC);
+		const workspace = host.querySelector('.nds-workspace');
+		const rail = host.querySelector('.nds-rail');
+		const canvas = host.querySelector('.nds-canvas-wrap');
+		const inspectorRail = host.querySelector('.nds-inspector-rail');
+		if (!workspace || !rail || !canvas || !inspectorRail) return 'a pane is missing from the workspace';
+
+		const order = [...workspace.children]
+			.filter(el => el.matches('.nds-rail, .nds-canvas-wrap, .nds-inspector-rail'))
+			.map(el => (el === rail ? 'rail' : el === canvas ? 'canvas' : 'inspector'));
+		if (order.join(',') !== 'rail,canvas,inspector') return `panes are ordered ${order.join(',')}`;
+		if (host.isRailOpen()) return 'the outline should start closed by default';
+		if (getComputedStyle(rail).display !== 'none') return 'the closed outline rail is still displayed on load';
+		if (!host.isInspectorOpen()) return 'the inspector should start open';
+
+		host.setRailOpen(true);
+		if (!host.isRailOpen()) return 'setRailOpen(true) did not open the outline';
+		// Below 980px the rails are overlay drawers by design; only the desktop
+		// layout can assert left/right geometry.
+		if (getComputedStyle(rail).position !== 'absolute') {
+			if (rail.getBoundingClientRect().right > canvas.getBoundingClientRect().left + 1) return 'the outline is not left of the canvas';
+			if (inspectorRail.getBoundingClientRect().left < canvas.getBoundingClientRect().right - 1) return 'the inspector is not right of the canvas';
+		}
+
+		host.setInspectorOpen(false);
+		if (host.isInspectorOpen()) return 'setInspectorOpen(false) did not close the inspector';
+		if (getComputedStyle(inspectorRail).display !== 'none') return 'the closed inspector rail is still displayed';
+		if (!host.isRailOpen()) return 'closing the inspector also closed the outline';
+
+		host.setRailOpen(false);
+		if (host.isRailOpen()) return 'setRailOpen(false) did not close the outline';
+		if (host.isInspectorOpen()) return 'closing the outline reopened the inspector';
+		if (getComputedStyle(rail).display !== 'none') return 'the closed outline rail is still displayed';
+
+		host.setInspectorOpen(true);
+		if (getComputedStyle(inspectorRail).display === 'none') return 'the reopened inspector is still hidden';
+		return null;
+	});
+
+	check('code blocks disable spellcheck and the document still serializes pristine', () => {
+		const codeDoc = ['Intro paragraph.', '', '```javascript', 'const a = 1;', '```', ''].join('\n');
+		const host = mount(codeDoc);
+		const surface = surfaceOf(host);
+		const pres = [...surface.querySelectorAll('pre')];
+		if (!pres.length) return 'no code block rendered';
+		for (const pre of pres) {
+			if (pre.getAttribute('spellcheck') !== 'false') return 'a <pre> is missing spellcheck="false"';
+			for (const code of pre.querySelectorAll('code')) {
+				if (code.getAttribute('spellcheck') !== 'false') return 'a <code> is missing spellcheck="false"';
+			}
+		}
+		const result = host.serializeDetailed();
+		if (result.edited) return 'stamping spellcheck marked the document edited';
+		if (result.losses.length) return `stamping spellcheck reported ${result.losses.length} losses`;
+		if (result.markdown !== codeDoc) return 'stamping spellcheck changed the serialized bytes';
+		return null;
+	});
+
+	// ── 9. resizable panes, exact gap insertion, canvas `+` line ────────────
+
+	check('the outline and inspector rails resize by drag, clamp above the canvas minimum, and reset on double-click', () => {
+		const host = mount(DOC);
+		host.setRailOpen(true);
+		const workspace = host.querySelector('.nds-workspace');
+		const rail = host.querySelector('.nds-rail');
+		const inspectorRail = host.querySelector('.nds-inspector-rail');
+		const canvas = host.querySelector('.nds-canvas-wrap');
+		const railSplitter = host.querySelector('.nds-splitter[data-nds-resize="rail"]');
+		const inspectorSplitter = host.querySelector('.nds-splitter[data-nds-resize="inspector"]');
+		if (!railSplitter || !inspectorSplitter) return 'a splitter is missing from the workspace';
+		const order = [...workspace.children]
+			.filter(el => el.matches('.nds-rail, .nds-splitter, .nds-canvas-wrap, .nds-inspector-rail'))
+			.map(el => (el === rail ? 'rail' : el === canvas ? 'canvas' : el === inspectorRail ? 'inspector' : 'splitter'));
+		if (order.join(',') !== 'rail,splitter,canvas,splitter,inspector') return `panes are ordered ${order.join(',')}`;
+
+		const fire = (type, target, x, buttons) => target.dispatchEvent(new PointerEvent(type, {
+			bubbles: true, cancelable: true, clientX: x, pointerId: 7, button: 0, buttons
+		}));
+		const varWidth = name => parseFloat(host.style.getPropertyValue(name));
+
+		const startRail = rail.getBoundingClientRect().width;
+		fire('pointerdown', railSplitter, 300, 1);
+		if (!host.classList.contains('is-resizing') || !railSplitter.classList.contains('is-resizing')) {
+			return 'the drag did not enter the resizing state';
+		}
+		fire('pointermove', railSplitter, 360, 1);
+		let width = varWidth('--nds-rail-width');
+		if (!(width > startRail + 40)) return `dragging the outline right produced ${width}px from ${startRail}px`;
+		fire('pointerup', railSplitter, 360, 0);
+		if (host.classList.contains('is-resizing')) return 'the resizing state survived pointerup';
+
+		fire('pointerdown', railSplitter, 300, 1);
+		fire('pointermove', railSplitter, 5000, 1);
+		fire('pointerup', railSplitter, 5000, 0);
+		width = varWidth('--nds-rail-width');
+		if (width > 440) return `the outline broke its 440px cap (${width}px)`;
+		const canvasWidth = workspace.getBoundingClientRect().width - width - inspectorRail.getBoundingClientRect().width - 2;
+		if (canvasWidth < 319) return `the canvas was squeezed to ${canvasWidth}px`;
+
+		fire('pointerdown', railSplitter, 300, 1);
+		fire('pointermove', railSplitter, -5000, 1);
+		fire('pointerup', railSplitter, -5000, 0);
+		width = varWidth('--nds-rail-width');
+		if (width !== 180) return `the outline bottomed out at ${width}px instead of 180px`;
+
+		const startInspector = inspectorRail.getBoundingClientRect().width;
+		fire('pointerdown', inspectorSplitter, 700, 1);
+		fire('pointermove', inspectorSplitter, 620, 1);
+		let inspectorWidth = varWidth('--nds-inspector-width');
+		if (!(inspectorWidth > startInspector + 40)) return `dragging the inspector left produced ${inspectorWidth}px from ${startInspector}px`;
+		fire('pointerup', inspectorSplitter, 620, 0);
+
+		fire('pointerdown', inspectorSplitter, 700, 1);
+		fire('pointermove', inspectorSplitter, 5000, 1);
+		fire('pointerup', inspectorSplitter, 5000, 0);
+		inspectorWidth = varWidth('--nds-inspector-width');
+		if (inspectorWidth !== 200) return `the inspector bottomed out at ${inspectorWidth}px instead of 200px`;
+
+		host.style.setProperty('--nds-inspector-width', '360px');
+		inspectorSplitter.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+		if (host.style.getPropertyValue('--nds-inspector-width')) return 'double-click did not reset the inspector width';
+		if (Math.abs(inspectorRail.getBoundingClientRect().width - startInspector) > 1) {
+			return `the reset inspector is ${inspectorRail.getBoundingClientRect().width}px, not ${startInspector}px`;
+		}
+
+		host.style.removeProperty('--nds-rail-width');
+		const keyboardStart = rail.getBoundingClientRect().width;
+		railSplitter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		if (varWidth('--nds-rail-width') !== Math.round(keyboardStart) + 16) return 'ArrowRight did not widen the outline by 16px';
+		railSplitter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+		if (varWidth('--nds-rail-width') !== Math.round(keyboardStart) + 56) return 'Shift+ArrowRight did not widen the outline by 40px';
+		railSplitter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		if (host.style.getPropertyValue('--nds-rail-width')) return 'Enter did not reset the outline width';
+		return null;
+	});
+
+	check('insertIntoContainer with beforeEl lands a node at the exact sibling index', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const section = surface.querySelector('.nui-blocks-section');
+		const flow = () => [...section.children].filter(el => !el.hasAttribute('data-nde-chrome'));
+		const before = flow();
+		if (before.length < 2) return `the first section has ${before.length} flow children`;
+		const second = before[1];
+		const secondText = second.textContent;
+
+		const result = insertIntoContainer(section, 'p', surface, null, { beforeEl: second });
+		if (!result.changed) return `the exact insert was refused: ${result.message}`;
+		const after = flow();
+		if (after.indexOf(result.element) !== 1) return `the new node landed at index ${after.indexOf(result.element)} instead of 1`;
+		if (after.indexOf(second) !== 2) return 'the anchor block was not pushed down one slot';
+		if (second.textContent !== secondText) return 'the anchor block content changed';
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the exact insert reported ${detail.losses.length} losses`;
+		if (!detail.markdown.includes('Intro paragraph one.')) return 'the section body was lost in the serialization';
+
+		const main = surface.querySelector('.nui-blocks-main');
+		const sections = [...main.children].filter(el => el.classList.contains('nui-blocks-section'));
+		if (sections.length >= 2) {
+			const sectionResult = insertIntoContainer(main, 'section', surface, null, { beforeEl: sections[1] });
+			if (!sectionResult.changed) return 'a section could not be inserted before a sibling section';
+			const ordered = [...main.children].filter(el => el.classList.contains('nui-blocks-section'));
+			if (ordered.indexOf(sectionResult.element) !== 1) return `the new section landed at index ${ordered.indexOf(sectionResult.element)} instead of 1`;
+			const sectionDetail = host.serializeDetailed();
+			if (sectionDetail.losses.length) return `the section gap insert reported ${sectionDetail.losses.length} losses`;
+		}
+		return null;
+	});
+
+	checkAsync('the canvas gap line appears between two sibling blocks and inserts at that exact position', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const section = surface.querySelector('.nui-blocks-section');
+		const flow = [...section.children].filter(el => !el.hasAttribute('data-nde-chrome'));
+		if (flow.length < 3) return `the first section has ${flow.length} flow children`;
+		const a = flow[0];
+		const b = flow[1];
+		const rectA = a.getBoundingClientRect();
+		const rectB = b.getBoundingClientRect();
+		const midX = (rectA.left + rectA.right) / 2;
+		const midY = (rectA.bottom + rectB.top) / 2;
+
+		section.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: midX, clientY: midY, pointerId: 1, buttons: 0
+		}));
+		await nextFrame();
+
+		const gapLine = host.querySelector('.nds-gap-line');
+		if (!gapLine) return 'the studio has no gap line overlay';
+		if (gapLine.hidden) return 'the gap line did not appear in the natural gap between two blocks';
+		const overlayRect = host.querySelector('.nds-overlay-host').getBoundingClientRect();
+		const lineTop = overlayRect.top + parseFloat(gapLine.style.top);
+		if (Math.abs(lineTop - midY) > 3) return `the gap line sits at ${lineTop}, expected the midpoint ${midY}`;
+
+		const gapButton = gapLine.querySelector('.nds-gap-btn');
+		if (!gapButton) return 'the gap line has no insert button';
+		const btnRect = gapButton.getBoundingClientRect();
+		gapButton.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+		gapButton.click();
+		const menu = host.querySelector('.nds-insert-menu');
+		if (!menu || menu.hidden) return 'clicking the gap button did not open the insert menu';
+		const wsRect = host.querySelector('.nds-workspace').getBoundingClientRect();
+		const menuRect = menu.getBoundingClientRect();
+		if (menuRect.top < wsRect.top || menuRect.bottom > wsRect.bottom + 2) {
+			return `the gap insert menu opened outside the workspace (${Math.round(menuRect.top)}..${Math.round(menuRect.bottom)} vs ${Math.round(wsRect.top)}..${Math.round(wsRect.bottom)})`;
+		}
+		if (Math.abs((menuRect.left + menuRect.width / 2) - (btnRect.left + btnRect.width / 2)) > 160) {
+			return `the gap insert menu did not anchor near the '+' button (menu center ${Math.round(menuRect.left + menuRect.width / 2)} vs button ${Math.round(btnRect.left + btnRect.width / 2)})`;
+		}
+		const commands = [...menu.querySelectorAll('.nds-menu-item')].map(el => el.dataset.command);
+		if (!commands.includes('p')) return `the section gap menu lacks a paragraph command: ${commands.join(', ')}`;
+		if (commands.includes('col')) return 'the gap menu offered a column outside a columns container';
+
+		const item = [...menu.querySelectorAll('.nds-menu-item')].find(el => el.dataset.command === 'p');
+		item.click();
+
+		const after = [...section.children].filter(el => !el.hasAttribute('data-nde-chrome'));
+		const anchorIndex = after.indexOf(a);
+		const insertedIndex = anchorIndex + 1;
+		if (!after[insertedIndex] || after[insertedIndex].tagName !== 'P') {
+			return `the new block did not land between the siblings (${after.map(el => el.tagName).join(',')})`;
+		}
+		if (after.indexOf(b) !== insertedIndex + 1) return 'the second sibling was not pushed directly below the new block';
+		if (!gapLine.hidden) return 'the gap line stayed visible after inserting';
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the gap insert reported ${detail.losses.length} losses`;
+		if (!detail.markdown.includes('Intro paragraph one.')) return 'the document body was lost in the serialization';
+		return null;
+	});
+
+	checkAsync('a section edge uses one unified popup (blocks append to the section, Section splits between sections) and the whole line is clickable', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const main = surface.querySelector('.nui-blocks-main');
+		const getSections = () => [...main.children].filter(el => el.classList.contains('nui-blocks-section'));
+		const initialSections = getSections();
+		if (initialSections.length < 2) return `expected at least 2 sections, got ${initialSections.length}`;
+
+		const s0 = initialSections[0];
+		const s1 = initialSections[1];
+		const r0 = s0.getBoundingClientRect();
+		const r1 = s1.getBoundingClientRect();
+		const midX = r0.left + 40;
+		const midY = (r0.bottom + r1.top) / 2;
+
+		main.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: midX, clientY: midY, pointerId: 1, buttons: 0
+		}));
+		await nextFrame();
+
+		const gapLine = host.querySelector('.nds-gap-line');
+		if (!gapLine || gapLine.hidden) return 'the unified gap line did not appear between sections';
+
+		// Click the line itself (far left, NOT the centered '+' button)
+		gapLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: midX, clientY: midY }));
+		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: midX, clientY: midY }));
+		const menu = host.querySelector('.nds-insert-menu');
+		if (!menu || menu.hidden) return 'clicking the gap line outside the + button did not open the popup';
+		const commands = [...menu.querySelectorAll('.nds-menu-item')].map(el => el.dataset.command);
+		if (!commands.includes('p') || !commands.includes('section')) {
+			return `section-edge menu should include both blocks and section, got: ${commands.join(', ')}`;
+		}
+		if (commands[0] !== 'section' || commands[1] !== 'chromeHeader' || commands[2] !== 'chromeFooter') {
+			return `section options must come first at section edges, got: ${commands.slice(0, 5).join(', ')}`;
+		}
+
+		// Pick a block -> appends to end of section 0
+		const pCountBefore = s0.children.length;
+		menu.querySelector('.nds-menu-item[data-command="p"]').click();
+		if (s0.children.length !== pCountBefore + 1) return 'picking a block at section edge did not append to the section';
+		if (getSections().length !== initialSections.length) return 'picking a block unexpectedly changed section count';
+
+		// Hover the same section edge again and pick Section -> inserts a new section between s0 and s1
+		const r0b = s0.getBoundingClientRect();
+		const r1b = s1.getBoundingClientRect();
+		const midYb = (r0b.bottom + r1b.top) / 2;
+		main.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: midX, clientY: midYb, pointerId: 1, buttons: 0
+		}));
+		await nextFrame();
+		if (gapLine.hidden) return 'the section-edge gap line did not reappear';
+		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: midX, clientY: midYb }));
+		const secItem = menu.querySelector('.nds-menu-item[data-command="section"]');
+		if (!secItem) return 'section item missing from unified section-edge menu';
+		secItem.click();
+
+		const afterSections = getSections();
+		if (afterSections.length !== initialSections.length + 1) return `expected ${initialSections.length + 1} sections, got ${afterSections.length}`;
+		if (afterSections[0] !== s0 || afterSections[2] !== s1) return 'new section did not land between section 0 and section 1';
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `unified section-edge inserts reported ${detail.losses.length} losses`;
+		return null;
+	});
+
+	// ── report ─────────────────────────────────────────────────────────────
+
+	// ── 10. spatial structure gutter ─────────────────────────────────────────
+
+	const GUTTER_DOC = [
+		'## Gutter Section',
+		'',
+		'Intro block.',
+		'',
+		'<!-- mb:columns weights=[1,1] -->',
+		'<!-- mb:col -->',
+		'Left plain.',
+		'',
+		'<!-- mb:block preset=card:note -->',
+		'Nested card body',
+		'<!-- mb:/block -->',
+		'<!-- mb:col -->',
+		'Right plain.',
+		'<!-- mb:/col -->',
+		'<!-- mb:/columns -->',
+		'',
+		'---',
+		'',
+		'Second section body.',
+		''
+	].join('\n');
+
+	function firePointer(target, type, x, y, pointerId, buttons) {
+		target.dispatchEvent(new PointerEvent(type, {
+			bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId, button: 0, buttons
+		}));
+	}
+
+	function nestedParagraphOf(host) {
+		const surface = surfaceOf(host);
+		const card = surface.querySelector('.nui-blocks-col .nui-blocks-block');
+		if (!card) return null;
+		return [...card.querySelectorAll('p')].find(p => p.textContent.includes('Nested card body')) || null;
+	}
+
+	checkAsync('the spatial gutter renders colour-coded ancestor lanes and passive section spines', async () => {
+		const host = mount(GUTTER_DOC);
+		const surface = surfaceOf(host);
+		const paragraph = nestedParagraphOf(host);
+		if (!paragraph) return 'the nested card paragraph was not found';
+		const card = paragraph.parentElement;
+		host.selectNode({ element: paragraph });
+		await nextFrame();
+
+		const gutterBar = host.querySelector('.nds-gutter');
+		if (!gutterBar || gutterBar.hidden) return 'the structure gutter did not render';
+		const active = [...gutterBar.querySelectorAll('.nds-gutter-bar:not(.is-passive)')];
+		if (active.length < 5) return `expected a 5-lane ancestor chain, got ${active.length} lane bars`;
+		const tiers = active.slice(0, 5).map(bar => bar.dataset.ndsTier);
+		const expected = ['section', 'container', 'container', 'container', 'element'];
+		if (tiers.join(',') !== expected.join(',')) return `lane tiers are ${tiers.join(', ')}`;
+
+		const lefts = active.slice(0, 5).map(bar => parseFloat(bar.style.left));
+		const rects = active.slice(0, 5).map(bar => bar.getBoundingClientRect());
+		for (let i = 1; i < lefts.length; i += 1) {
+			if (!(lefts[i] > lefts[i - 1])) return `lane ${i} does not sit right of lane ${i - 1} (${lefts.join(', ')})`;
+			if (rects[i - 1].right > rects[i].left + 1) {
+				return `lane ${i - 1} overlaps lane ${i} (${Math.round(rects[i - 1].right)} > ${Math.round(rects[i].left)})`;
+			}
+		}
+
+		const overlayRect = host.querySelector('.nds-overlay-host').getBoundingClientRect();
+		const chainEls = [
+			surface.querySelector('.nui-blocks-section'),
+			surface.querySelector('.nui-blocks-columns'),
+			surface.querySelector('.nui-blocks-col'),
+			card,
+			paragraph
+		];
+		for (let i = 0; i < chainEls.length; i += 1) {
+			const rect = chainEls[i].getBoundingClientRect();
+			const barTop = overlayRect.top + parseFloat(active[i].style.top);
+			const barHeight = parseFloat(active[i].style.height);
+			if (Math.abs(barTop - rect.top) > 2) return `lane ${i} starts at ${Math.round(barTop)}, node at ${Math.round(rect.top)}`;
+			if (Math.abs(barHeight - Math.max(12, Math.round(rect.height))) > 2) {
+				return `lane ${i} is ${barHeight}px tall, node is ${Math.round(rect.height)}px`;
+			}
+		}
+
+		const last = active[active.length - 1];
+		if (!last.classList.contains('is-selected')) return 'the innermost lane is not marked as the selection';
+		if (last.dataset.ndsTier !== 'element') return 'the selected lane is not the paragraph element';
+
+		const passive = [...gutterBar.querySelectorAll('.nds-gutter-bar.is-passive')];
+		if (!passive.length) return 'no passive section spines rendered for the other sections';
+		for (const bar of passive) {
+			if (bar.dataset.ndsTier !== 'section') return 'a passive spine is not a section tier';
+			if (parseFloat(bar.style.left) !== lefts[0]) return 'a passive spine left lane 0';
+		}
+		return null;
+	});
+
+	checkAsync('gutter bar hover outlines the node and clicking selects that ancestor without snapping back', async () => {
+		const host = mount(GUTTER_DOC);
+		const surface = surfaceOf(host);
+		const paragraph = nestedParagraphOf(host);
+		if (!paragraph) return 'the nested card paragraph was not found';
+		host.selectNode({ element: paragraph });
+		await nextFrame();
+
+		const gutterBar = host.querySelector('.nds-gutter');
+		const active = [...gutterBar.querySelectorAll('.nds-gutter-bar:not(.is-passive)')];
+		const sectionBar = active[0];
+		const section = surface.querySelector('.nui-blocks-section');
+		if (!sectionBar) return 'the section lane bar is missing';
+
+		sectionBar.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+		if (!section.hasAttribute('data-nde-hover-target')) return 'hovering the bar did not paint the hover outline on the node';
+		const tip = host.querySelector('.nds-gutter-tip');
+		if (!tip || tip.hidden) return 'the gutter tip did not appear on hover';
+		const dot = tip.querySelector('.nds-gutter-tip-dot');
+		if (!dot || dot.dataset.ndsTier !== 'section') return 'the tip has no section-tier dot';
+		if (!tip.textContent.includes('Section')) return `the tip reads "${tip.textContent}"`;
+
+		sectionBar.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+		if (section.hasAttribute('data-nde-hover-target')) return 'leaving the bar did not clear the hover outline';
+		if (!tip.hidden) return 'the gutter tip stayed visible after leaving the bar';
+
+		const rect = sectionBar.getBoundingClientRect();
+		const x = rect.left + rect.width / 2;
+		const y = rect.top + rect.height / 2;
+		firePointer(sectionBar, 'pointerdown', x, y, 13, 1);
+		firePointer(document.body, 'pointerup', x, y, 13, 0);
+
+		const painted = surface.querySelector('[data-nde-object-selected]');
+		if (painted !== section) return 'clicking the bar did not select the ancestor section';
+		const header = host.querySelector('.nds-inspector-header');
+		if (!header || !header.textContent.includes('Section')) {
+			return `the inspector did not move to the section ("${header ? header.textContent : '(none)'}")`;
+		}
+		const crumbs = [...host.querySelectorAll('.nds-crumb')].map(crumb => crumb.textContent);
+		if (!crumbs.length) return 'the object path emptied after the bar click';
+		document.dispatchEvent(new Event('selectionchange'));
+		if (surface.querySelector('[data-nde-object-selected]') !== section) return 'the selection snapped back after a late selectionchange';
+		return null;
+	});
+
+	checkAsync('gutter drag and drop reorders siblings and sections, and undo restores the original order', async () => {
+		const stageEl = document.getElementById('stage');
+		const restorePointerEvents = stageEl.style.pointerEvents;
+		stageEl.style.pointerEvents = 'auto';
+		try {
+			const parHost = mount(['## Move Tier', '', 'Alpha block.', '', 'Bravo block.', '', 'Charlie block.', ''].join('\n'));
+			const surface = surfaceOf(parHost);
+			const paragraphs = () => [...surface.querySelectorAll('p')].filter(p => !p.hasAttribute('data-nde-trailing'));
+			const findText = text => paragraphs().find(p => p.textContent.includes(text));
+			const bravo = findText('Bravo');
+			if (!bravo) return 'the Bravo paragraph was not found';
+			parHost.selectNode({ element: bravo });
+			await nextFrame();
+
+			const selectedBar = [...parHost.querySelectorAll('.nds-gutter-bar.is-selected')][0];
+			if (!selectedBar) return 'the selected paragraph has no selected gutter bar';
+			const charlie = findText('Charlie');
+			const barRect = selectedBar.getBoundingClientRect();
+			const targetRect = charlie.getBoundingClientRect();
+			const startX = barRect.left + barRect.width / 2;
+			const startY = barRect.top + barRect.height / 2;
+			const endX = targetRect.left + Math.min(40, targetRect.width / 2);
+			const endY = targetRect.bottom - 2;
+			firePointer(selectedBar, 'pointerdown', startX, startY, 21, 1);
+			firePointer(document.body, 'pointermove', startX, startY + 12, 21, 1);
+			firePointer(document.body, 'pointermove', endX, endY, 21, 1);
+			const indicator = parHost.querySelector('.nds-drop-indicator');
+			if (!indicator || indicator.hidden) return 'the drop indicator did not appear during the gutter drag';
+			firePointer(document.body, 'pointerup', endX, endY, 21, 0);
+
+			const movedOrder = paragraphs().map(p => p.textContent.trim());
+			if (movedOrder.join('|') !== 'Alpha block.|Charlie block.|Bravo block.') {
+				return `paragraph order after the drag is ${movedOrder.join(' / ')}`;
+			}
+			const movedDetail = parHost.serializeDetailed();
+			if (movedDetail.losses.length) return `the gutter move reported ${movedDetail.losses.length} losses`;
+
+			parHost.undo();
+			const undone = paragraphs().map(p => p.textContent.trim());
+			if (undone.join('|') !== 'Alpha block.|Bravo block.|Charlie block.') {
+				return `undo produced ${undone.join(' / ')}`;
+			}
+
+			const secHost = mount(['## One', '', 'First body.', '', '---', '', '## Two', '', 'Second body.', ''].join('\n'));
+			const secSurface = surfaceOf(secHost);
+			const sections = () => {
+				const mainEl = secSurface.querySelector('.nui-blocks-main') || secSurface;
+				return [...mainEl.children].filter(el => el.classList.contains('nui-blocks-section'));
+			};
+			const initial = sections();
+			if (initial.length < 2) return `expected 2 sections, got ${initial.length}`;
+			secHost.selectNode({ element: initial[0] });
+			await nextFrame();
+			const sectionBar = [...secHost.querySelectorAll('.nds-gutter-bar.is-selected')][0];
+			if (!sectionBar) return 'the selected section has no selected gutter bar';
+			const barBox = sectionBar.getBoundingClientRect();
+			const secondRect = initial[1].getBoundingClientRect();
+			const sx = barBox.left + barBox.width / 2;
+			const sy = barBox.top + barBox.height / 2;
+			const tx = secondRect.left + Math.min(60, secondRect.width / 2);
+			const ty = secondRect.bottom - 2;
+			firePointer(sectionBar, 'pointerdown', sx, sy, 23, 1);
+			firePointer(document.body, 'pointermove', sx, sy + 12, 23, 1);
+			firePointer(document.body, 'pointermove', tx, ty, 23, 1);
+			firePointer(document.body, 'pointerup', tx, ty, 23, 0);
+
+			const reordered = sections();
+			if (reordered[0] !== initial[1] || reordered[1] !== initial[0]) return 'the section drag did not swap the sections';
+			const secDetail = secHost.serializeDetailed();
+			if (secDetail.losses.length) return `the section move reported ${secDetail.losses.length} losses`;
+
+			secHost.undo();
+			const restored = sections();
+			const restoredOrder = restored.map(el => (el.textContent.includes('First body') ? 'first' : 'second'));
+			if (restoredOrder.join(',') !== 'first,second') return `undo restored the section order as ${restoredOrder.join(', ')}`;
+			const afterUndo = secHost.serializeDetailed();
+			if (afterUndo.losses.length) return `undo reported ${afterUndo.losses.length} losses`;
+			return null;
+		} finally {
+			stageEl.style.pointerEvents = restorePointerEvents;
+		}
+	});
+
+	for (const pending of pendingChecks) {
+		try {
+			const problem = await pending.fn();
+			results.push({ name: pending.name, ok: !problem, detail: problem || '' });
+		} catch (err) {
+			results.push({ name: pending.name, ok: false, detail: err && err.message ? err.message : String(err) });
+		}
+	}
+
+	const list = document.getElementById('results');
+	const summary = document.getElementById('summary');
+	for (const result of results) {
+		const item = document.createElement('li');
+		item.className = result.ok ? 'pass' : 'fail';
+		item.textContent = result.ok ? result.name : `${result.name} — ${result.detail}`;
+		list.appendChild(item);
+	}
+	const failed = results.filter(result => !result.ok).length;
+	summary.className = failed ? 'fail' : 'pass';
+	summary.textContent = failed
+		? `${failed} of ${results.length} checks failed`
+		: `all ${results.length} checks passed`;
+	document.documentElement.dataset.result = failed ? 'fail' : 'pass';
+
+	if (activeHost) activeHost.remove();
+})();
+</script>
+</body>
+</html>

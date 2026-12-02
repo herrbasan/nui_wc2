@@ -1,0 +1,3570 @@
+// <nui-doc-studio> — canvas-first document studio.
+//
+// The canvas is the document and the only place writing happens. The rail is a
+// Figma-style reader of that same DOM: the outline and the inspector are
+// projections of the live surface, never a second copy of the document.
+// History is HTML snapshots of the surface plus the frontmatter state.
+
+import { markdownToHtml } from '../../markdown.js';
+import {
+	allowsChild,
+	commandAllowed,
+	commandKind,
+	createSourceContext,
+	nearestScope,
+	nearestTopBlock,
+	readNodeMeta
+} from './nui-doc-layout.js';
+import {
+	applyFormatToSelection,
+	domToRuns,
+	getEditableBlocks,
+	querySelectionState,
+	restoreSelection,
+	sanitizePastedHtmlToMarkdown,
+	saveSelection
+} from './nui-doc-inline.js';
+import {
+	executeDocCommand,
+	filterDocCommands,
+	indentListItem,
+	outdentListItem,
+	parseSlashTrigger,
+	setCodeLanguage
+} from './nui-doc-commands.js';
+import {
+	STUDIO_NODE_ICONS,
+	applyNodeAttr,
+	applyNodePreset,
+	buildStudioTree,
+	canMoveNode,
+	classifyStudioNode,
+	deleteNode,
+	describeStudioNode,
+	duplicateNode,
+	getObjectPath,
+	insertIntoContainer,
+	moveNodeInTree,
+	parseStudioFrontmatter,
+	readEffectiveAttrs,
+	serializeStudioDocument,
+	updateColumnsLayout,
+	updateMediaNode,
+	updateVarNode
+} from './nui-doc-studio-tree.js';
+import { renderInspector } from './nui-doc-studio-inspector.js';
+import { setupTableEditor } from './nui-table-editor.js';
+import { makeContextButton, makeContextSeparator } from './nui-context-toolbar.js';
+
+const HISTORY_LIMIT = 100;
+const INPUT_FLUSH_DELAY = 300;
+const DROP_EDGE = 0.25;
+const UNSAFE_URL = /^\s*(javascript|vbscript|data):/i;
+const DRAGGABLE_SKIP = new Set(['frontmatter', 'chromeHeader', 'chromeFooter']);
+const LEAF_KINDS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote']);
+
+const PROFILES = [
+	{ id: 'web', label: 'Web', icon: 'wysiwyg' },
+	{ id: 'print', label: 'Print', icon: 'print' },
+	{ id: 'slides', label: 'Slides', icon: 'smart_display' }
+];
+
+const INLINE_TOOLS = [
+	{ cmd: 'strong', icon: 'format_bold', label: 'Bold' },
+	{ cmd: 'em', icon: 'format_italic', label: 'Italic' },
+	{ cmd: 'code', icon: 'code', label: 'Inline code' },
+	{ cmd: 'del', icon: 'strikethrough_s', label: 'Strikethrough' },
+	{ cmd: 'link', icon: 'link', label: 'Link' },
+	{ sep: true },
+	{ cmd: 'clear', icon: 'format_clear', label: 'Clear formatting' }
+];
+
+const TOGGLE_COMMANDS = ['strong', 'em', 'del', 'code'];
+
+// Insert catalogue shared by the outline's `+` and every tree row's inline `+`.
+// The command ids are the catalogue's own, so the same id means the same node
+// everywhere a document can be inserted into.
+const SECTION_COMMANDS = new Set(['section', 'chromeHeader', 'chromeFooter']);
+
+const INSERT_ITEMS = [
+	{ command: 'section', label: 'Section', icon: 'layers' },
+	{ command: 'chromeHeader', label: 'Header Chrome', icon: 'article' },
+	{ command: 'chromeFooter', label: 'Footer Chrome', icon: 'article' },
+	{ command: 'p', label: 'Text', icon: 'article' },
+	{ command: 'h2', label: 'Heading', icon: 'format_size' },
+	{ command: 'ul', label: 'List', icon: 'format_list_bulleted' },
+	{ command: 'code', label: 'Code', icon: 'code' },
+	{ command: 'table', label: 'Table', icon: 'table_view' },
+	{ command: 'image', label: 'Media', icon: 'image' },
+	{ command: 'card', label: 'Card', icon: 'sticky_note' },
+	{ command: 'block', label: 'Block', icon: 'sticky_note' },
+	{ command: 'columns', label: 'Columns', icon: 'view_column' },
+	{ command: 'col', label: 'Column', icon: 'view_column' },
+	{ command: 'var', label: 'Var', icon: 'label' },
+	{ command: 'hr', label: 'Divider', icon: 'drag_handle' }
+];
+
+const elementKeys = new WeakMap();
+let elementKeySeq = 0;
+
+function elementKey(el) {
+	let key = elementKeys.get(el);
+	if (!key) {
+		elementKeySeq += 1;
+		key = `nds-node-${elementKeySeq}`;
+		elementKeys.set(el, key);
+	}
+	return key;
+}
+
+function make(doc, tag, className) {
+	const node = doc.createElement(tag);
+	if (className) node.className = className;
+	return node;
+}
+
+function icon(doc, name) {
+	const glyph = doc.createElement('nui-icon');
+	glyph.setAttribute('name', name);
+	return glyph;
+}
+
+function isEmptyParagraph(el) {
+	if (!el || el.tagName !== 'P') return false;
+	if ((el.textContent || '').trim() !== '') return false;
+	for (const child of el.children) {
+		if (child.tagName !== 'BR') return false;
+	}
+	return true;
+}
+
+function directColumns(columnsEl) {
+	return [...columnsEl.children].filter(child => child.classList.contains('nui-blocks-col'));
+}
+
+function setupStudio(host) {
+	if (!host) throw new TypeError('setupStudio needs a host element');
+	const doc = host.ownerDocument;
+	const view = doc.defaultView || globalThis;
+
+	// ── state ───────────────────────────────────────────────────────────────
+
+	let sourceContext = null;
+	let frontmatterState = { exists: false, entries: [], raw: '', edited: false };
+	let selectedTarget = null;
+	let hoverElement = null;
+	let profile = 'web';
+	let sourceMode = false;
+	let sourceBeforeEdit = '';
+	let sourceEol = '\n';
+	let lastSelection = null;
+	let linkMode = false;
+	let menuState = null;
+	let insertState = null;
+	let draggedItem = null;
+	let pendingDrop = null;
+	let history = [];
+	let historyIndex = -1;
+	let pendingInput = false;
+	let inputTimer = null;
+	let noticeTimer = null;
+	let inspectorRevision = 0;
+	let inspectorKey = '';
+	let lastLossSignature = '';
+	let destroyed = false;
+	let resizeState = null;
+	let activeGap = null;
+	let gapFrame = 0;
+	let gapPointerEvent = null;
+	let gutterBars = [];
+	let gutterFrame = 0;
+	let gutterDrag = null;
+	// An explicit selection (outline click, breadcrumb click, canvas block click)
+	// must beat a stale DOM selection: the browser keeps a caret inside the surface
+	// until we invalidate it, and its `selectionchange` can otherwise fire after
+	// ours and snap the selection back to the previously edited block.
+	let lastExplicitSelectAt = 0;
+	let suppressNextSelectionSync = false;
+	const collapsedNodes = new Set();
+	const treeItems = new Map();
+	const elementIds = new WeakMap();
+	const tableEditors = new Set();
+	const listeners = [];
+
+	function on(target, type, handler, options) {
+		target.addEventListener(type, handler, options);
+		listeners.push([target, type, handler, options]);
+	}
+
+	// ── DOM scaffold ────────────────────────────────────────────────────────
+
+	host.textContent = '';
+	host.dataset.ndsRail = 'closed';
+	host.dataset.ndsInspector = 'open';
+	host.dataset.ndsProfile = profile;
+
+	const topbar = make(doc, 'div', 'nds-topbar');
+	const topbarLeft = make(doc, 'div', 'nds-topbar-group');
+	const topbarRight = make(doc, 'div', 'nds-topbar-group');
+	topbar.append(topbarLeft, topbarRight);
+
+	function iconButton(iconName, label, onClick) {
+		const wrap = doc.createElement('nui-button');
+		wrap.setAttribute('size', 'small');
+		wrap.setAttribute('variant', 'icon');
+		const button = doc.createElement('button');
+		button.type = 'button';
+		button.className = 'nds-icon-btn';
+		button.setAttribute('aria-label', label);
+		button.setAttribute('title', label);
+		button.appendChild(icon(doc, iconName));
+		button.addEventListener('click', onClick);
+		wrap.appendChild(button);
+		return { wrap, button, glyph: button.firstElementChild };
+	}
+
+	const railToggle = iconButton('layers', 'Toggle outline', () => {
+		setRailOpen(host.dataset.ndsRail !== 'open');
+	});
+	railToggle.button.setAttribute('aria-pressed', 'false');
+
+	const undoButton = iconButton('undo', 'Undo', () => undo());
+	const redoButton = iconButton('redo', 'Redo', () => redo());
+	undoButton.button.disabled = true;
+	redoButton.button.disabled = true;
+
+	const breadcrumbs = make(doc, 'nav', 'nds-breadcrumbs');
+	breadcrumbs.setAttribute('aria-label', 'Object path');
+
+	const topbarDivider = make(doc, 'span', 'nds-topbar-divider');
+	topbarDivider.setAttribute('aria-hidden', 'true');
+
+	topbarLeft.append(railToggle.wrap, undoButton.wrap, redoButton.wrap, topbarDivider, breadcrumbs);
+
+	const profileGroup = make(doc, 'div', 'nds-seg');
+	profileGroup.setAttribute('role', 'group');
+	profileGroup.setAttribute('aria-label', 'View profile');
+	const profileButtons = new Map();
+	for (const spec of PROFILES) {
+		const button = doc.createElement('button');
+		button.type = 'button';
+		button.className = 'nds-seg-btn';
+		button.dataset.profile = spec.id;
+		button.style.cssText = 'display:inline-flex;align-items:center;gap:0.25rem;';
+		button.setAttribute('aria-label', `${spec.label} view`);
+		button.setAttribute('title', `${spec.label} view`);
+		button.setAttribute('aria-pressed', spec.id === profile ? 'true' : 'false');
+		button.appendChild(icon(doc, spec.icon));
+		const label = doc.createElement('span');
+		label.textContent = spec.label;
+		button.appendChild(label);
+		button.addEventListener('click', () => setProfile(spec.id));
+		profileButtons.set(spec.id, button);
+		profileGroup.appendChild(button);
+	}
+
+	const sourceToggle = iconButton('code', 'Edit Markdown source', () => setSourceMode(!sourceMode));
+	sourceToggle.button.setAttribute('aria-pressed', 'false');
+
+	const inspectorToggle = iconButton('settings', 'Toggle inspector', () => {
+		setInspectorOpen(host.dataset.ndsInspector !== 'open');
+	});
+	inspectorToggle.button.setAttribute('aria-pressed', 'true');
+
+	topbarRight.append(profileGroup, sourceToggle.wrap, inspectorToggle.wrap);
+
+	const workspace = make(doc, 'div', 'nds-workspace');
+
+	const rail = make(doc, 'aside', 'nds-rail');
+	rail.setAttribute('aria-label', 'Document structure');
+
+	const outline = make(doc, 'div', 'nds-outline');
+	const outlineHeader = make(doc, 'div', 'nds-pane-header');
+	const outlineTitle = make(doc, 'span', 'nds-pane-title');
+	outlineTitle.append(icon(doc, 'layers'), make(doc, 'span'));
+	outlineTitle.lastChild.textContent = 'Outline';
+	const outlineAdd = iconButton('add', 'Insert into document', () => {
+		openInsertMenu({ kind: 'root', element: surface, isContainer: true }, outlineAdd.button);
+	});
+	outlineHeader.append(outlineTitle, outlineAdd.wrap);
+
+	const treeList = make(doc, 'div', 'nds-tree-list');
+	treeList.setAttribute('role', 'tree');
+	treeList.setAttribute('aria-label', 'Document outline');
+
+	outline.append(outlineHeader, treeList);
+
+	const inspectorRail = make(doc, 'div', 'nds-inspector-rail');
+	const inspector = make(doc, 'div', 'nds-inspector');
+	const inspectorHeader = make(doc, 'div', 'nds-pane-header nds-inspector-header');
+	const inspectorTitle = make(doc, 'span', 'nds-pane-title');
+	const inspectorTitleIcon = icon(doc, 'settings');
+	const inspectorTitleLabel = make(doc, 'span');
+	inspectorTitleLabel.textContent = 'Properties';
+	inspectorTitle.append(inspectorTitleIcon, inspectorTitleLabel);
+	inspectorHeader.append(inspectorTitle);
+	const inspectorBody = make(doc, 'div', 'nds-inspector-body');
+
+	inspector.append(inspectorHeader, inspectorBody);
+	inspectorRail.append(inspector);
+	rail.append(outline);
+
+	const canvasWrap = make(doc, 'div', 'nds-canvas-wrap');
+	const overlayHost = make(doc, 'div', 'nds-overlay-host');
+	const surface = make(doc, 'div', 'nds-surface');
+	surface.setAttribute('contenteditable', 'true');
+	surface.setAttribute('role', 'textbox');
+	surface.setAttribute('aria-multiline', 'true');
+	surface.setAttribute('spellcheck', 'true');
+	surface.setAttribute('aria-label', 'Document');
+	overlayHost.appendChild(surface);
+	canvasWrap.appendChild(overlayHost);
+
+	const gapLine = make(doc, 'div', 'nds-gap-line');
+	gapLine.setAttribute('data-nde-chrome', '');
+	gapLine.hidden = true;
+	gapLine.append(make(doc, 'span', 'nds-gap-rule'), make(doc, 'span', 'nds-gap-rule'));
+	gapLine.firstChild.setAttribute('aria-hidden', 'true');
+	gapLine.lastChild.setAttribute('aria-hidden', 'true');
+	const gapButton = doc.createElement('button');
+	gapButton.type = 'button';
+	gapButton.className = 'nds-gap-btn';
+	gapButton.setAttribute('aria-label', 'Insert block here');
+	gapButton.setAttribute('title', 'Insert block');
+	gapButton.appendChild(icon(doc, 'add'));
+	gapLine.insertBefore(gapButton, gapLine.lastChild);
+	overlayHost.appendChild(gapLine);
+
+	// Bars live in the overlay host, which wraps the surface: they scroll with the
+	// document instead of being repositioned on every scroll frame. `data-nde-chrome`
+	// keeps them out of snapshots and serialization.
+	const gutter = make(doc, 'div', 'nds-gutter');
+	gutter.setAttribute('data-nde-chrome', '');
+	gutter.setAttribute('aria-label', 'Document structure gutter');
+	gutter.hidden = true;
+
+	const gutterTip = make(doc, 'div', 'nds-gutter-tip');
+	gutterTip.setAttribute('data-nde-chrome', '');
+	gutterTip.setAttribute('role', 'tooltip');
+	gutterTip.hidden = true;
+
+	const dropIndicator = make(doc, 'div', 'nds-drop-indicator');
+	dropIndicator.setAttribute('data-nde-chrome', '');
+	dropIndicator.setAttribute('aria-hidden', 'true');
+	dropIndicator.hidden = true;
+
+	overlayHost.append(gutter, gutterTip, dropIndicator);
+
+	const notice = make(doc, 'div', 'nds-notice');
+	notice.hidden = true;
+	notice.setAttribute('role', 'status');
+
+	const sourceEditor = make(doc, 'textarea', 'nds-source-editor');
+	sourceEditor.spellcheck = false;
+	sourceEditor.setAttribute('aria-label', 'Markdown source');
+	sourceEditor.hidden = true;
+	canvasWrap.appendChild(sourceEditor);
+
+	function makeSplitter(which, label) {
+		const el = make(doc, 'div', 'nds-splitter');
+		el.dataset.ndsResize = which;
+		el.setAttribute('role', 'separator');
+		el.setAttribute('aria-orientation', 'vertical');
+		el.setAttribute('aria-label', label);
+		el.setAttribute('title', label);
+		el.tabIndex = 0;
+		return el;
+	}
+
+	const railSplitter = makeSplitter('rail', 'Resize outline panel');
+	const inspectorSplitter = makeSplitter('inspector', 'Resize inspector panel');
+
+	workspace.append(rail, railSplitter, canvasWrap, inspectorSplitter, inspectorRail, notice);
+	host.append(topbar, workspace);
+
+	// ── floating chrome ─────────────────────────────────────────────────────
+
+	const toolbar = doc.createElement('nui-context-toolbar');
+	toolbar.className = 'nds-inline-bar';
+	toolbar.setAttribute('aria-label', 'Text formatting');
+	const toolbarButtons = new Map();
+	for (const spec of INLINE_TOOLS) {
+		if (spec.sep) {
+			const separator = makeContextSeparator(doc);
+			toolbarButtons.set('sep', separator);
+			toolbar.appendChild(separator);
+			continue;
+		}
+		const button = makeContextButton(doc, {
+			icon: spec.icon,
+			label: spec.label,
+			pressed: false,
+			attrs: { 'data-cmd': spec.cmd }
+		});
+		toolbarButtons.set(spec.cmd, button);
+		toolbar.appendChild(button);
+	}
+
+	const linkBar = make(doc, 'div', 'nds-link-bar');
+	linkBar.style.display = 'none';
+	const linkInputWrap = doc.createElement('nui-input');
+	linkInputWrap.setAttribute('size', 'small');
+	const linkInput = doc.createElement('input');
+	linkInput.type = 'text';
+	linkInput.placeholder = 'https://…';
+	linkInput.setAttribute('aria-label', 'Link URL');
+	linkInputWrap.appendChild(linkInput);
+	const linkApply = makeContextButton(doc, { text: 'Apply', label: 'Apply link', attrs: { 'data-link-action': 'apply' } });
+	const linkCancel = makeContextButton(doc, { text: 'Cancel', label: 'Cancel link', attrs: { 'data-link-action': 'cancel' } });
+	linkBar.append(linkInputWrap, linkApply, linkCancel);
+	toolbar.appendChild(linkBar);
+	canvasWrap.appendChild(toolbar);
+
+	const slashMenu = make(doc, 'div', 'nds-slash-menu');
+	slashMenu.setAttribute('role', 'listbox');
+	slashMenu.setAttribute('aria-label', 'Block commands');
+	slashMenu.hidden = true;
+	canvasWrap.appendChild(slashMenu);
+
+	const insertMenu = make(doc, 'div', 'nds-insert-menu');
+	insertMenu.setAttribute('role', 'listbox');
+	insertMenu.setAttribute('aria-label', 'Insert node');
+	insertMenu.tabIndex = -1;
+	insertMenu.hidden = true;
+	workspace.appendChild(insertMenu);
+
+	// ── small helpers ───────────────────────────────────────────────────────
+
+	function clearHoverTarget() {
+		if (hoverElement) hoverElement.removeAttribute('data-nde-hover-target');
+		hoverElement = null;
+	}
+
+	function setHoverTarget(element) {
+		if (hoverElement === element) return;
+		clearHoverTarget();
+		if (!element || !surface.contains(element)) return;
+		element.setAttribute('data-nde-hover-target', '');
+		hoverElement = element;
+	}
+
+	function paintSelection() {
+		for (const node of surface.querySelectorAll('[data-nde-object-selected]')) {
+			node.removeAttribute('data-nde-object-selected');
+		}
+		const element = selectedTarget && selectedTarget.element;
+		if (element && surface.contains(element)) element.setAttribute('data-nde-object-selected', '');
+	}
+
+	function showNotice(message) {
+		notice.textContent = String(message == null ? '' : message);
+		notice.hidden = false;
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
+	}
+
+	function syncUndoButtons() {
+		undoButton.button.disabled = historyIndex <= 0;
+		redoButton.button.disabled = historyIndex >= history.length - 1;
+	}
+
+	function emitChange(type) {
+		if (destroyed) return;
+		scheduleGutterRefresh();
+		host.dispatchEvent(new CustomEvent('nui-change', { bubbles: true, detail: { type } }));
+	}
+
+	function currentBlock() {
+		const saved = saveSelection(surface);
+		if (!saved) return null;
+		return getEditableBlocks(surface)[saved.focus.block] || null;
+	}
+
+	function selectionRect() {
+		const selection = view.getSelection();
+		if (!selection || selection.rangeCount === 0) return null;
+		const range = selection.getRangeAt(0);
+		if (!surface.contains(range.commonAncestorContainer)) return null;
+		let rect = range.getBoundingClientRect();
+		if (rect.width === 0 && rect.height === 0) {
+			const rects = range.getClientRects();
+			if (rects.length) rect = rects[0];
+		}
+		return rect && (rect.width || rect.height) ? rect : null;
+	}
+
+	function clamp(value, min, max) {
+		if (max < min) return min;
+		return Math.min(Math.max(value, min), max);
+	}
+
+	// The canvas is the scroll container, so floating chrome is placed in its
+	// CONTENT coordinates: a popover anchored to a block must follow that block
+	// when the canvas scrolls, while its clamp still keeps it inside the visible
+	// box (never clipped by the overflow).
+	function placeInCanvas(element, left, top) {
+		const wrapRect = canvasWrap.getBoundingClientRect();
+		const width = element.offsetWidth || 220;
+		const height = element.offsetHeight || 40;
+		const scrollLeft = canvasWrap.scrollLeft || 0;
+		const scrollTop = canvasWrap.scrollTop || 0;
+		const contentLeft = left - wrapRect.left + scrollLeft;
+		const contentTop = top - wrapRect.top + scrollTop;
+		const minLeft = scrollLeft + 8;
+		const maxLeft = scrollLeft + canvasWrap.clientWidth - width - 8;
+		const minTop = scrollTop + 8;
+		const maxTop = scrollTop + canvasWrap.clientHeight - height - 8;
+		element.style.left = `${Math.round(clamp(contentLeft, minLeft, maxLeft))}px`;
+		element.style.top = `${Math.round(clamp(contentTop, minTop, maxTop))}px`;
+	}
+
+	// ── profile & rail ──────────────────────────────────────────────────────
+
+	function setProfile(value) {
+		const next = String(value == null ? '' : value).toLowerCase();
+		if (!PROFILES.some(spec => spec.id === next)) {
+			throw new RangeError(`Unknown studio profile "${value}"; expected web, print or slides`);
+		}
+		profile = next;
+		host.dataset.ndsProfile = next;
+		for (const [id, button] of profileButtons) button.setAttribute('aria-pressed', id === next ? 'true' : 'false');
+		for (const api of tableEditors) api.position();
+		host.dispatchEvent(new CustomEvent('nui-profile-change', { bubbles: true, detail: { profile: next } }));
+		scheduleGutterRefresh();
+	}
+
+	function setRailOpen(value) {
+		const open = Boolean(value);
+		host.dataset.ndsRail = open ? 'open' : 'closed';
+		railToggle.button.setAttribute('aria-pressed', open ? 'true' : 'false');
+		railToggle.button.setAttribute('aria-label', open ? 'Hide outline' : 'Show outline');
+		railToggle.button.setAttribute('title', open ? 'Hide outline' : 'Show outline');
+		hideGapLine();
+		scheduleGutterRefresh();
+	}
+
+	function isRailOpen() {
+		return host.dataset.ndsRail === 'open';
+	}
+
+	function setInspectorOpen(value) {
+		const open = Boolean(value);
+		host.dataset.ndsInspector = open ? 'open' : 'closed';
+		inspectorToggle.button.setAttribute('aria-pressed', open ? 'true' : 'false');
+		inspectorToggle.button.setAttribute('aria-label', open ? 'Hide inspector' : 'Show inspector');
+		inspectorToggle.button.setAttribute('title', open ? 'Hide inspector' : 'Show inspector');
+		hideGapLine();
+		scheduleGutterRefresh();
+	}
+
+	function isInspectorOpen() {
+		return host.dataset.ndsInspector === 'open';
+	}
+
+	// ── history ─────────────────────────────────────────────────────────────
+
+	function snapshotHtml() {
+		const clone = surface.cloneNode(true);
+		clone.removeAttribute('data-nde-object-selected');
+		clone.removeAttribute('data-nde-hover-target');
+		clone.removeAttribute('data-nde-dragging');
+		for (const node of clone.querySelectorAll('[data-nde-object-selected], [data-nde-hover-target], [data-nde-dragging]')) {
+			node.removeAttribute('data-nde-object-selected');
+			node.removeAttribute('data-nde-hover-target');
+			node.removeAttribute('data-nde-dragging');
+		}
+		for (const node of clone.querySelectorAll('[data-nde-chrome]')) node.remove();
+		for (const table of clone.querySelectorAll('table')) {
+			table.removeAttribute('data-nui-table-editor');
+			table.removeAttribute('data-nte-multi');
+			for (const cell of table.querySelectorAll('th,td')) {
+				cell.removeAttribute('contenteditable');
+				cell.removeAttribute('data-selected');
+				cell.removeAttribute('data-active');
+				if (!cell.firstChild) cell.appendChild(doc.createElement('br'));
+			}
+		}
+		return clone.innerHTML;
+	}
+
+	function frontmatterSignature() {
+		return JSON.stringify(frontmatterState.entries.map(entry => [entry.key, entry.value]));
+	}
+
+	function pushHistory(savedOverride) {
+		stampCodeSpellcheck();
+		const html = snapshotHtml();
+		const stateSignature = frontmatterSignature();
+		history.length = historyIndex + 1;
+		const current = history[historyIndex];
+		// Frontmatter lives outside the surface HTML: two snapshots with identical
+		// DOM but different fields are two different states.
+		if (current && current.html === html && current.stateSignature === stateSignature) {
+			current.saved = savedOverride || current.saved;
+			syncUndoButtons();
+			return;
+		}
+		history.push({
+			html,
+			stateSignature,
+			saved: savedOverride || saveSelection(surface),
+			frontmatterState: structuredClone(frontmatterState)
+		});
+		if (history.length > HISTORY_LIMIT) history.shift();
+		historyIndex = history.length - 1;
+		syncUndoButtons();
+	}
+
+	function flushInput() {
+		if (inputTimer) {
+			clearTimeout(inputTimer);
+			inputTimer = null;
+		}
+		if (!pendingInput) return;
+		pendingInput = false;
+		ensureTrailingSpace();
+		pushHistory();
+		emitChange('input');
+	}
+
+	function restoreEntry(entry) {
+		destroyTableEditors();
+		surface.innerHTML = entry.html;
+		enhanceTables();
+		stampCodeSpellcheck();
+		ensureTrailingSpace();
+		frontmatterState = entry.frontmatterState ? structuredClone(entry.frontmatterState) : frontmatterState;
+		selectedTarget = null;
+		lastSelection = entry.saved || null;
+		paintSelection();
+		surface.focus({ preventScroll: true });
+		if (entry.saved) restoreSelection(surface, entry.saved);
+		refreshTree();
+		refreshBreadcrumbs();
+		inspectorRevision += 1;
+		syncInspector();
+		syncUndoButtons();
+		emitChange('history');
+		scheduleGutterRefresh();
+	}
+
+	function undo() {
+		if (sourceMode) return false;
+		flushInput();
+		if (historyIndex <= 0) return false;
+		historyIndex -= 1;
+		restoreEntry(history[historyIndex]);
+		return true;
+	}
+
+	function redo() {
+		if (sourceMode) return false;
+		flushInput();
+		if (historyIndex >= history.length - 1) return false;
+		historyIndex += 1;
+		restoreEntry(history[historyIndex]);
+		return true;
+	}
+
+	// ── trailing landing paragraph & tables ────────────────────────────────
+
+	function trailingContainer() {
+		const mains = [...surface.children].filter(child => child.tagName === 'MAIN');
+		if (!mains.length) return surface;
+		const main = mains[mains.length - 1];
+		const sections = [...main.children].filter(child => child.tagName === 'SECTION');
+		return sections[sections.length - 1] || main;
+	}
+
+	function ensureTrailingSpace() {
+		const container = trailingContainer();
+		for (const paragraph of [...surface.querySelectorAll('p[data-nde-trailing]')]) {
+			if (!isEmptyParagraph(paragraph)) paragraph.removeAttribute('data-nde-trailing');
+			else if (paragraph.parentElement !== container) paragraph.remove();
+		}
+		const landings = [...container.children].filter(child => child.tagName === 'P' && child.hasAttribute('data-nde-trailing'));
+		for (let i = 0; i < landings.length - 1; i += 1) landings[i].remove();
+		const last = container.lastElementChild;
+		if (last && last.tagName === 'P' && isEmptyParagraph(last)) {
+			last.setAttribute('data-nde-trailing', '');
+		} else {
+			const paragraph = doc.createElement('p');
+			paragraph.setAttribute('data-nde-trailing', '');
+			paragraph.appendChild(doc.createElement('br'));
+			container.appendChild(paragraph);
+		}
+	}
+
+	function ensureEditableCells(table) {
+		for (const cell of table.querySelectorAll('th,td')) {
+			if (cell.getAttribute('contenteditable') !== 'true') cell.setAttribute('contenteditable', 'true');
+			if (!cell.firstChild) cell.appendChild(doc.createElement('br'));
+		}
+	}
+
+	function enhanceTables() {
+		for (const api of [...tableEditors]) {
+			if (surface.contains(api.table)) continue;
+			api.destroy();
+			tableEditors.delete(api);
+		}
+		for (const table of surface.querySelectorAll('table')) {
+			ensureEditableCells(table);
+			if (table._nuiTableEditor) {
+				table._nuiTableEditor.refresh();
+				continue;
+			}
+			const api = setupTableEditor(table, { editable: false, chromeHost: overlayHost, chromeBounds: canvasWrap });
+			api.overlay.setAttribute('contenteditable', 'false');
+			api.overlay.setAttribute('data-nde-chrome', '');
+			tableEditors.add(api);
+		}
+	}
+
+	function destroyTableEditors() {
+		for (const api of tableEditors) api.destroy();
+		tableEditors.clear();
+	}
+
+	// ── source conversion (renderer wrappers → editable blocks) ────────────
+
+	function toEditableBlocks(container) {
+		for (const wrapper of [...container.querySelectorAll('nui-code')]) {
+			const script = wrapper.querySelector('script[type="example"]');
+			const path = wrapper.getAttribute('data-mb-path');
+			for (const button of [...wrapper.querySelectorAll('.nui-code-copy')]) button.remove();
+			if (!script) {
+				const pre = wrapper.querySelector('pre');
+				if (pre && path) pre.setAttribute('data-mb-path', path);
+				wrapper.replaceWith(...wrapper.childNodes);
+				continue;
+			}
+			const lang = script.getAttribute('data-lang');
+			const pre = doc.createElement('pre');
+			const code = doc.createElement('code');
+			if (path) pre.setAttribute('data-mb-path', path);
+			if (lang) code.setAttribute('data-lang', lang);
+			const raw = script.textContent.replace(/<\\\/script/gi, '</script');
+			code.textContent = raw.replace(/\n$/, '');
+			pre.appendChild(code);
+			wrapper.replaceWith(pre);
+		}
+	}
+
+	// ── tree ────────────────────────────────────────────────────────────────
+
+	function insertItemsFor(item) {
+		if (!item || !item.isContainer) return [];
+		if (item.kind === 'chromeHeader' || item.kind === 'chromeFooter') {
+			// Document chrome holds blocks only — the containment table has no entry
+			// for it, because it is not a scope the Markdown tree can nest.
+			return INSERT_ITEMS.filter(entry => entry.command === 'block' || entry.command === 'card' || entry.command === 'image');
+		}
+		if (item.kind === 'main' && item.element && item.element.querySelector(':scope > .nui-blocks-section')) {
+			return INSERT_ITEMS.filter(entry => entry.command === 'section' || entry.command === 'chromeHeader' || entry.command === 'chromeFooter');
+		}
+		const scopeKind = item.kind;
+		const items = [];
+		for (const candidate of INSERT_ITEMS) {
+			if (candidate.command === 'col') {
+				if (scopeKind === 'columns') items.push(candidate);
+				continue;
+			}
+			if (candidate.command === 'chromeHeader' || candidate.command === 'chromeFooter') {
+				if (scopeKind === 'main' || scopeKind === 'root' || item.isSectionEdge) items.push(candidate);
+				continue;
+			}
+			const kind = commandKind(candidate.command);
+			if (!kind) continue;
+			if (candidate.command === 'section') {
+				if (scopeKind === 'root' || scopeKind === 'main' || scopeKind === 'section') items.push(candidate);
+				continue;
+			}
+			if (allowsChild(scopeKind, kind)) items.push(candidate);
+		}
+		return items;
+	}
+
+	function isItemSelected(item) {
+		if (!selectedTarget) return false;
+		if (selectedTarget.kind === 'frontmatter') return item.kind === 'frontmatter';
+		return Boolean(selectedTarget.element) && item.element === selectedTarget.element;
+	}
+
+	function toggleCollapsed(item) {
+		if (collapsedNodes.has(item.id)) collapsedNodes.delete(item.id);
+		else collapsedNodes.add(item.id);
+		refreshTree();
+	}
+
+	function makeChevron(item, expanded) {
+		const button = doc.createElement('button');
+		button.type = 'button';
+		button.className = 'nds-tree-chevron';
+		button.style.cssText = 'flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:1rem;height:1rem;padding:0;border:none;background:transparent;color:inherit;cursor:pointer;';
+		button.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+		button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+		const glyph = icon(doc, 'chevron_right');
+		glyph.style.cssText = 'width:.95rem;height:.95rem;transition:transform 120ms;';
+		if (expanded) glyph.style.transform = 'rotate(90deg)';
+		button.appendChild(glyph);
+		button.addEventListener('click', event => {
+			event.stopPropagation();
+			toggleCollapsed(item);
+		});
+		return button;
+	}
+
+	function makeTreeRow(item) {
+		const row = make(doc, 'div', 'nds-tree-row');
+		row.dataset.nodeId = item.id;
+		row.dataset.kind = item.kind;
+		row.dataset.depth = String(item.depth);
+		row.classList.add(LEAF_KINDS.has(item.kind) ? 'is-leaf' : 'is-structure');
+		row.style.setProperty('--nds-depth', String(item.depth));
+		row.setAttribute('role', 'treeitem');
+		row.setAttribute('aria-level', String(item.depth + 1));
+		const selected = isItemSelected(item);
+		if (selected) {
+			row.classList.add('is-selected');
+			row.setAttribute('aria-selected', 'true');
+		}
+		row.tabIndex = selected ? 0 : -1;
+
+		const hasChildren = item.isContainer && item.children.length > 0;
+		const expanded = hasChildren && !collapsedNodes.has(item.id);
+		if (hasChildren) {
+			row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+			row.appendChild(makeChevron(item, expanded));
+		} else {
+			const spacer = make(doc, 'span', 'nds-tree-spacer');
+			spacer.style.cssText = 'flex:0 0 auto;width:1rem;';
+			row.appendChild(spacer);
+		}
+
+		row.appendChild(icon(doc, item.icon));
+		const label = make(doc, 'span', 'nds-tree-label');
+		label.textContent = item.label;
+		row.appendChild(label);
+		if (item.badge) {
+			const badge = make(doc, 'span', item.badgeKind === 'preset' ? 'nds-tree-tag' : 'nds-tree-meta');
+			badge.textContent = item.badge;
+			row.appendChild(badge);
+		}
+
+		if (insertItemsFor(item).length) {
+			const add = doc.createElement('button');
+			add.type = 'button';
+			add.className = 'nds-tree-add';
+			add.setAttribute('aria-label', `Insert into ${item.label}`);
+			add.setAttribute('title', 'Insert…');
+			add.appendChild(icon(doc, 'add'));
+			add.addEventListener('click', event => {
+				event.stopPropagation();
+				openInsertMenu(item, add);
+			});
+			row.appendChild(add);
+		}
+
+		row.addEventListener('click', event => {
+			if (event.target.closest && event.target.closest('.nds-tree-add, .nds-tree-chevron')) return;
+			if (item.element) selectNode({ element: item.element }, { scroll: true });
+			else selectNode({ kind: 'frontmatter' });
+		});
+		row.addEventListener('keydown', event => {
+			if (event.key !== 'Enter' && event.key !== ' ') return;
+			event.preventDefault();
+			if (item.element) selectNode({ element: item.element }, { scroll: true });
+			else selectNode({ kind: 'frontmatter' });
+		});
+		row.addEventListener('mouseenter', () => {
+			if (item.element) setHoverTarget(item.element);
+		});
+		row.addEventListener('mouseleave', () => clearHoverTarget());
+
+		if (item.element && !DRAGGABLE_SKIP.has(item.kind)) attachDrag(row, item);
+		return row;
+	}
+
+	function attachDrag(row, item) {
+		row.draggable = true;
+		row.addEventListener('dragstart', event => {
+			draggedItem = item;
+			row.classList.add('is-dragging');
+			if (event.dataTransfer) {
+				event.dataTransfer.effectAllowed = 'move';
+				event.dataTransfer.setData('text/plain', item.label);
+			}
+		});
+		row.addEventListener('dragend', () => {
+			row.classList.remove('is-dragging');
+			clearDropMarkers();
+			draggedItem = null;
+			pendingDrop = null;
+		});
+		row.addEventListener('dragover', event => {
+			if (!draggedItem || draggedItem === item) return;
+			const drop = computeDrop(row, event, item);
+			clearDropMarkers();
+			pendingDrop = drop;
+			if (!drop || !drop.allowed) return;
+			event.preventDefault();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+			row.classList.add(`is-drop-${drop.zone}`);
+		});
+		row.addEventListener('dragleave', () => {
+			row.classList.remove('is-drop-before', 'is-drop-after', 'is-drop-inside');
+		});
+		row.addEventListener('drop', event => {
+			if (!draggedItem) return;
+			const drop = computeDrop(row, event, item);
+			clearDropMarkers();
+			if (!drop || !drop.allowed) return;
+			event.preventDefault();
+			flushInput();
+			const result = moveNodeInTree(draggedItem.element, drop.containerEl, drop.beforeEl, surface, sourceContext);
+			draggedItem = null;
+			pendingDrop = null;
+			if (!result.changed) {
+				if (result.message) showNotice(result.message);
+				return;
+			}
+			ensureTrailingSpace();
+			pushHistory();
+			refreshTree();
+			refreshBreadcrumbs();
+			inspectorRevision += 1;
+			syncInspector();
+			paintSelection();
+			emitChange('structure');
+		});
+	}
+
+	function clearDropMarkers() {
+		for (const row of treeList.querySelectorAll('.is-drop-before, .is-drop-after, .is-drop-inside')) {
+			row.classList.remove('is-drop-before', 'is-drop-after', 'is-drop-inside');
+		}
+	}
+
+	function computeDrop(row, event, item) {
+		const target = item.element;
+		if (!target || !target.parentElement) return null;
+		const rect = row.getBoundingClientRect();
+		const ratio = rect.height ? (event.clientY - rect.top) / rect.height : 0.5;
+		let zone;
+		if (ratio < DROP_EDGE) zone = 'before';
+		else if (ratio > 1 - DROP_EDGE) zone = 'after';
+		else zone = item.isContainer ? 'inside' : (ratio < 0.5 ? 'before' : 'after');
+
+		let containerEl;
+		let beforeEl = null;
+		if (zone === 'inside') {
+			containerEl = target;
+		} else {
+			containerEl = target.parentElement;
+			beforeEl = zone === 'before' ? target : target.nextElementSibling;
+		}
+		if (!containerEl) return null;
+		const draggedKind = classifyStudioNode(draggedItem.element);
+		if (zone === 'inside' && item.kind === 'main' && draggedKind !== 'section') {
+			// A block placed directly in a <main> sits outside the section flow and is
+			// lost on serialization; it belongs inside a section.
+			return { zone, containerEl, beforeEl, allowed: false, reason: 'Blocks belong inside a section' };
+		}
+		const verdict = canMoveNode(draggedItem.element, containerEl, beforeEl, surface);
+		return { zone, containerEl, beforeEl, allowed: verdict.allowed, reason: verdict.reason };
+	}
+
+	function refreshTree() {
+		treeItems.clear();
+		treeList.textContent = '';
+		if (!sourceContext) return;
+		const items = buildStudioTree(surface, sourceContext, frontmatterState);
+		const walk = list => {
+			for (const item of list) {
+				treeItems.set(item.id, item);
+				if (item.element) elementIds.set(item.element, item.id);
+				treeList.appendChild(makeTreeRow(item));
+				if (item.children.length && !collapsedNodes.has(item.id)) walk(item.children);
+			}
+		};
+		walk(items);
+	}
+
+	function expandAncestors(element) {
+		let node = element.parentElement;
+		while (node && node !== surface) {
+			const id = elementIds.get(node);
+			if (id) collapsedNodes.delete(id);
+			node = node.parentElement;
+		}
+	}
+
+	function ensureElementVisible(element) {
+		const wrapRect = canvasWrap.getBoundingClientRect();
+		const rect = element.getBoundingClientRect();
+		if (rect.top < wrapRect.top || rect.bottom > wrapRect.bottom) {
+			element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		}
+	}
+
+	// ── breadcrumbs ─────────────────────────────────────────────────────────
+
+	function makeCrumb(crumb, current) {
+		const button = doc.createElement('button');
+		button.type = 'button';
+		button.className = 'nds-crumb';
+		if (current) button.setAttribute('aria-current', 'true');
+		if (crumb.icon) button.appendChild(icon(doc, crumb.icon));
+		const label = doc.createElement('span');
+		label.textContent = crumb.label;
+		button.appendChild(label);
+		return button;
+	}
+
+	function refreshBreadcrumbs() {
+		breadcrumbs.textContent = '';
+		if (selectedTarget && selectedTarget.kind === 'frontmatter') {
+			breadcrumbs.appendChild(makeCrumb({
+				label: 'Frontmatter',
+				icon: STUDIO_NODE_ICONS.frontmatter
+			}, true));
+			return;
+		}
+		const element = selectedTarget && selectedTarget.element;
+		if (!element) return;
+		const path = getObjectPath(element, surface, sourceContext);
+		path.forEach((node, index) => {
+			if (index) {
+				const separator = make(doc, 'span', 'nds-crumb-sep');
+				separator.textContent = '›';
+				breadcrumbs.appendChild(separator);
+			}
+			const crumb = makeCrumb(node, index === path.length - 1);
+			crumb.addEventListener('mouseenter', () => setHoverTarget(node.element));
+			crumb.addEventListener('mouseleave', () => clearHoverTarget());
+			crumb.addEventListener('click', () => selectNode({ element: node.element }));
+			breadcrumbs.appendChild(crumb);
+		});
+	}
+
+	// ── selection & inspector ───────────────────────────────────────────────
+
+	function clearForeignTableSelections(target) {
+		for (const api of tableEditors) {
+			if (api.table === target.element) continue;
+			if (target.element && target.element.contains(api.table)) continue;
+			api.clearSelection();
+		}
+	}
+
+	function selectNode(target, options = {}) {
+		if (!target || typeof target !== 'object') {
+			throw new TypeError('selectNode needs { kind: "frontmatter" } or { element }');
+		}
+		if (target.element) {
+			if (target.element.nodeType !== 1) throw new TypeError('selectNode: element must be a DOM element');
+			if (!surface.contains(target.element)) throw new TypeError('selectNode: the element is outside the studio surface');
+		} else if (target.kind !== 'frontmatter') {
+			throw new TypeError('selectNode needs { kind: "frontmatter" } or { element }');
+		}
+		if (!options.keepCaret) {
+			// Rule: an explicit selection invalidates the previous one — the stale
+			// caret is what let a late `selectionchange` snap the selection back.
+			const selection = view.getSelection();
+			if (selection && selection.rangeCount > 0 && selection.anchorNode && surface.contains(selection.anchorNode)) {
+				selection.removeAllRanges();
+			}
+			if (doc.activeElement === surface) surface.blur();
+			hideInlineBar();
+			closeSlashMenu();
+			clearForeignTableSelections(target);
+		}
+		if (target.element) {
+			selectedTarget = { element: target.element };
+			expandAncestors(target.element);
+			if (options.scroll) ensureElementVisible(target.element);
+		} else {
+			selectedTarget = { kind: 'frontmatter' };
+		}
+		lastExplicitSelectAt = Date.now();
+		suppressNextSelectionSync = true;
+		clearHoverTarget();
+		paintSelection();
+		refreshTree();
+		refreshBreadcrumbs();
+		syncInspector();
+		scheduleGutterRefresh();
+	}
+
+	function readMediaInfo(element) {
+		const img = element.querySelector('img');
+		const caption = element.querySelector('figcaption');
+		return {
+			src: img ? String(img.getAttribute('src') || '') : '',
+			alt: img ? String(img.getAttribute('alt') || '') : '',
+			caption: caption ? String(caption.textContent || '').trim() : '',
+			preset: element.getAttribute('data-nde-preset') || ''
+		};
+	}
+
+	function readTableInfo(table) {
+		const firstRow = table.querySelector('tr');
+		return {
+			rows: table.querySelectorAll('tr').length,
+			cols: firstRow ? firstRow.children.length : 0
+		};
+	}
+
+	function readVarInfo(element) {
+		const code = element.querySelector('code');
+		const valueEl = element.querySelector('.nui-blocks-var-value');
+		const dt = element.querySelector('dt');
+		return {
+			name: element.getAttribute('data-nde-name') || (dt ? String(dt.textContent || '').trim() : ''),
+			value: code ? String(code.textContent || '') : (valueEl ? String(valueEl.textContent || '') : '')
+		};
+	}
+
+	function readCodeLang(pre) {
+		const code = pre.querySelector('code');
+		return code ? String(code.getAttribute('data-lang') || '') : '';
+	}
+
+	function movableSibling(element, direction) {
+		const step = direction < 0 ? 'previousElementSibling' : 'nextElementSibling';
+		let node = element[step];
+		while (node) {
+			if (!node.hasAttribute('data-nde-chrome') && !node.hasAttribute('data-nde-trailing') && classifyStudioNode(node)) return node;
+			node = node[step];
+		}
+		return null;
+	}
+
+	function canDeleteElement(element) {
+		const kind = classifyStudioNode(element);
+		if (kind === 'col') {
+			const parent = element.parentElement;
+			if (parent && parent.classList.contains('nui-blocks-columns') && directColumns(parent).length <= 2) return false;
+		}
+		return true;
+	}
+
+	function buildSelection() {
+		if (!selectedTarget) return null;
+		if (selectedTarget.kind === 'frontmatter') return { kind: 'frontmatter', frontmatterState };
+		const element = selectedTarget.element;
+		if (!element || !element.isConnected) return null;
+		const kind = classifyStudioNode(element);
+		if (!kind) return null;
+		// The inspector has no panel for a <main>: it is a document container, not a
+		// property-bearing node, so it reads as "nothing selected".
+		if (kind === 'main') return null;
+		const selection = {
+			kind,
+			attrs: readEffectiveAttrs(element, sourceContext),
+			meta: readNodeMeta(element),
+			canMoveUp: Boolean(movableSibling(element, -1)),
+			canMoveDown: Boolean(movableSibling(element, 1)),
+			canDelete: canDeleteElement(element)
+		};
+		if (kind === 'columns') selection.colCount = directColumns(element).length;
+		if (kind === 'media') selection.mediaInfo = readMediaInfo(element);
+		if (kind === 'table') selection.tableInfo = readTableInfo(element);
+		if (kind === 'var') selection.varInfo = readVarInfo(element);
+		if (kind === 'pre') selection.codeLang = readCodeLang(element);
+		return selection;
+	}
+
+	function selectionKey() {
+		if (!selectedTarget) return 'none';
+		if (selectedTarget.kind === 'frontmatter') return 'frontmatter';
+		return elementKey(selectedTarget.element);
+	}
+
+	function updateInspectorHeader() {
+		if (!selectedTarget) {
+			inspectorTitleIcon.setAttribute('name', 'settings');
+			inspectorTitleLabel.textContent = 'Properties';
+			return;
+		}
+		let info;
+		if (selectedTarget.kind === 'frontmatter') {
+			info = { label: 'Frontmatter', icon: STUDIO_NODE_ICONS.frontmatter };
+		} else {
+			const element = selectedTarget.element;
+			const id = elementIds.get(element);
+			const item = id ? treeItems.get(id) : null;
+			if (item) info = { label: item.shortLabel || item.label, icon: item.icon };
+			else {
+				const described = describeStudioNode(element, sourceContext, 0);
+				info = { label: described.shortLabel || described.label, icon: described.icon };
+			}
+		}
+		inspectorTitleIcon.setAttribute('name', info.icon || 'settings');
+		inspectorTitleLabel.textContent = info.label || 'Properties';
+	}
+
+	function syncInspector(force = false) {
+		updateInspectorHeader();
+		const key = `${selectionKey()}:${inspectorRevision}`;
+		if (!force && key === inspectorKey) return;
+		inspectorKey = key;
+		renderInspector(inspectorBody, buildSelection(), inspectorCallbacks);
+	}
+
+	function requireSelectedElement(expected) {
+		const element = selectedTarget && selectedTarget.element;
+		if (!element || !element.isConnected) throw new Error('The inspector has no selected node');
+		if (expected) {
+			const kind = classifyStudioNode(element);
+			if (kind !== expected) throw new Error(`The inspector expected a "${expected}" node but the selection is "${kind}"`);
+		}
+		return element;
+	}
+
+	function commitMutation(type, options = {}) {
+		ensureTrailingSpace();
+		pushHistory();
+		if (options.tree !== false) refreshTree();
+		if (options.breadcrumbs !== false) refreshBreadcrumbs();
+		if (options.inspector) inspectorRevision += 1;
+		syncInspector();
+		paintSelection();
+		emitChange(type);
+	}
+
+	function insertNode(commandId, containerEl, options = {}) {
+		flushInput();
+		const result = insertIntoContainer(containerEl, commandId, surface, sourceContext, options);
+		if (!result.changed) {
+			if (result.message) showNotice(result.message);
+			return false;
+		}
+		enhanceTables();
+		ensureTrailingSpace();
+		pushHistory();
+		if (result.element) {
+			selectNode({ element: result.element });
+			if (result.focusEl) placeCaret(result.focusEl, 0);
+		} else {
+			refreshTree();
+			refreshBreadcrumbs();
+			syncInspector();
+		}
+		paintSelection();
+		emitChange(options.changeType || 'insert');
+		return true;
+	}
+
+	// ── pane resize (left outline / right inspector) ────────────────────────
+
+	const PANE_LIMITS = { rail: { min: 180, other: 'inspector' }, inspector: { min: 200, other: 'rail' } };
+	const PANE_MAX = 440;
+	const CANVAS_MIN = 320;
+	const PANE_PROP = { rail: '--nds-rail-width', inspector: '--nds-inspector-width' };
+	const PANE_ELEMENT = { rail: () => rail, inspector: () => inspectorRail };
+
+	function paneElement(which) {
+		return PANE_ELEMENT[which]();
+	}
+
+	function paneIsVisible(which) {
+		const el = paneElement(which);
+		return Boolean(el && el.isConnected && view.getComputedStyle(el).display !== 'none');
+	}
+
+	function paneWidth(which) {
+		const declared = parseFloat(host.style.getPropertyValue(PANE_PROP[which]));
+		if (Number.isFinite(declared) && declared > 0) return declared;
+		return paneElement(which).getBoundingClientRect().width;
+	}
+
+	function clampPaneWidth(which, width) {
+		const limits = PANE_LIMITS[which];
+		const otherWidth = paneIsVisible(limits.other) ? paneElement(limits.other).getBoundingClientRect().width : 0;
+		const workspaceWidth = workspace.getBoundingClientRect().width;
+		const max = Math.max(limits.min, Math.min(PANE_MAX, workspaceWidth - otherWidth - CANVAS_MIN));
+		return Math.min(Math.max(width, limits.min), max);
+	}
+
+	function applyPaneWidth(which, width) {
+		host.style.setProperty(PANE_PROP[which], `${Math.round(clampPaneWidth(which, width))}px`);
+		repositionFloating();
+	}
+
+	function resetPaneWidth(which) {
+		host.style.removeProperty(PANE_PROP[which]);
+		repositionFloating();
+	}
+
+	function repositionFloating() {
+		if (toolbar.open) positionInlineBar();
+		if (menuState) positionSlashMenu(menuState.blockEl);
+		for (const api of tableEditors) api.position();
+		hideGapLine();
+		scheduleGutterRefresh();
+	}
+
+	function isResizing() {
+		return Boolean(resizeState);
+	}
+
+	function beginResize(event, which) {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		const splitter = event.currentTarget;
+		resizeState = {
+			which,
+			splitter,
+			pointerId: event.pointerId,
+			startX: event.clientX,
+			startWidth: paneElement(which).getBoundingClientRect().width
+		};
+		if (typeof splitter.setPointerCapture === 'function' && event.pointerId !== undefined) {
+			try {
+				splitter.setPointerCapture(event.pointerId);
+			} catch {
+				// A synthetic pointerdown has no active pointer to capture; the drag
+				// still works because the move/up listeners sit on the splitter.
+			}
+		}
+		splitter.classList.add('is-resizing');
+		host.classList.add('is-resizing');
+		hideGapLine();
+		splitter.focus({ preventScroll: true });
+	}
+
+	function moveResize(event) {
+		if (!resizeState || event.pointerId !== resizeState.pointerId) return;
+		const dx = event.clientX - resizeState.startX;
+		const raw = resizeState.which === 'rail' ? resizeState.startWidth + dx : resizeState.startWidth - dx;
+		applyPaneWidth(resizeState.which, raw);
+	}
+
+	function endResize(event) {
+		if (!resizeState) return;
+		const { splitter, pointerId, which } = resizeState;
+		if (event && typeof splitter.releasePointerCapture === 'function' && pointerId !== undefined
+			&& typeof splitter.hasPointerCapture === 'function' && splitter.hasPointerCapture(pointerId)) {
+			splitter.releasePointerCapture(pointerId);
+		}
+		splitter.classList.remove('is-resizing');
+		host.classList.remove('is-resizing');
+		resizeState = null;
+		applyPaneWidth(which, paneWidth(which));
+	}
+
+	function nudgePane(which, event) {
+		if (event.key === 'Home' || event.key === 'Enter') {
+			event.preventDefault();
+			resetPaneWidth(which);
+			return;
+		}
+		const step = event.shiftKey ? 40 : 16;
+		const direction = which === 'rail' ? 1 : -1;
+		if (event.key === 'ArrowRight') {
+			event.preventDefault();
+			applyPaneWidth(which, paneWidth(which) + step * direction);
+		} else if (event.key === 'ArrowLeft') {
+			event.preventDefault();
+			applyPaneWidth(which, paneWidth(which) - step * direction);
+		}
+	}
+
+	// ── canvas gap insert line ──────────────────────────────────────────────
+
+	function hideGapLine() {
+		if (!gapLine.hidden) gapLine.hidden = true;
+		activeGap = null;
+	}
+
+	function isGapBlocked() {
+		return sourceMode || isResizing() || Boolean(insertState) || Boolean(menuState) || Boolean(toolbar.open);
+	}
+
+	const GAP_CONTAINER_SELECTOR = '.nui-blocks-col, .nui-blocks-block:not(.nui-blocks-media), .nui-blocks-section, .nui-blocks-main';
+
+	// The DOM node under the pointer decides the container: the innermost gap
+	// owner (a column, a block, a section) wins, main owns the gaps between
+	// sections, and an unstructured document falls back to the surface.
+	function flowContainerAt(target, x, y) {
+		const start = target && target.nodeType === 1 ? target : (target && target.parentElement);
+		if (start && start !== surface && surface.contains(start)) {
+			const match = start.closest(GAP_CONTAINER_SELECTOR);
+			if (match && surface.contains(match)) return match;
+			return surface;
+		}
+		const stack = typeof doc.elementsFromPoint === 'function'
+			? doc.elementsFromPoint(x, y)
+			: [doc.elementFromPoint(x, y)];
+		for (const el of stack) {
+			if (!el || el === surface || !el.nodeType || !surface.contains(el)) continue;
+			if (el.matches(GAP_CONTAINER_SELECTOR)) return el;
+		}
+		return surface;
+	}
+
+	function flowChildren(containerEl) {
+		return [...containerEl.children].filter(el => {
+			if (el.hasAttribute('data-nde-chrome')) return false;
+			if (el.classList.contains('nte-overlay')) return false;
+			if (el.classList.contains('nui-blocks-chrome')) return false;
+			if (el.hasAttribute('data-nde-trailing') && !String(el.textContent || '').trim() && !el.querySelector('img,hr,table,video,audio')) return false;
+			return true;
+		});
+	}
+
+	function gapGeometry(containerEl) {
+		const hostRect = overlayHost.getBoundingClientRect();
+		const rect = containerEl.getBoundingClientRect();
+		const style = view.getComputedStyle(containerEl);
+		const padLeft = parseFloat(style.paddingLeft) || 0;
+		const padRight = parseFloat(style.paddingRight) || 0;
+		return {
+			originTop: hostRect.top,
+			originLeft: hostRect.left,
+			left: rect.left + padLeft - hostRect.left,
+			width: Math.max(48, rect.width - padLeft - padRight)
+		};
+	}
+
+	// Unified section-edge slot: hovering the gap between two sections (or the
+	// bottom/top edge of a section) yields ONE line and ONE popup. Picking a
+	// block appends it to the section; picking Section inserts into <main> at
+	// that exact section boundary.
+	function findSectionEdgeSlot(x, y) {
+		const mains = [...surface.querySelectorAll(':scope > .nui-blocks-main')];
+		for (const main of mains) {
+			const mr = main.getBoundingClientRect();
+			if (x < mr.left || x > mr.right) continue;
+			const sections = [...main.children].filter(el => el.classList.contains('nui-blocks-section'));
+			if (!sections.length) continue;
+			const geometry = gapGeometry(main);
+			const makeEdge = (sectionEl, beforeEl, beforeSection, gapY) => ({
+				containerEl: sectionEl,
+				beforeEl,
+				sectionTarget: { mainEl: main, beforeSection },
+				y: gapY - geometry.originTop,
+				left: geometry.left,
+				width: geometry.width
+			});
+
+			const first = sections[0];
+			const firstR = first.getBoundingClientRect();
+			if (y >= firstR.top - 16 && y <= firstR.top + 4) {
+				const firstChildren = flowChildren(first);
+				return makeEdge(first, firstChildren[0] || null, first, firstR.top);
+			}
+
+			for (let i = 0; i < sections.length - 1; i += 1) {
+				const a = sections[i];
+				const b = sections[i + 1];
+				const ar = a.getBoundingClientRect();
+				const br = b.getBoundingClientRect();
+				const aKids = flowChildren(a);
+				const aContentBottom = aKids.length ? aKids[aKids.length - 1].getBoundingClientRect().bottom : ar.bottom;
+				const bKids = flowChildren(b);
+				const bContentTop = bKids.length ? bKids[0].getBoundingClientRect().top : br.top;
+				const topEdge = Math.min(aContentBottom, ar.bottom) - 4;
+				const bottomEdge = Math.max(bContentTop, br.top) + 4;
+				if (y >= topEdge && y <= bottomEdge) {
+					const mid = (ar.bottom + br.top) / 2;
+					return makeEdge(a, null, b, mid);
+				}
+			}
+
+			const last = sections[sections.length - 1];
+			const lastR = last.getBoundingClientRect();
+			const lastKids = flowChildren(last);
+			const lastContentBottom = lastKids.length ? lastKids[lastKids.length - 1].getBoundingClientRect().bottom : lastR.bottom;
+			if (y >= Math.min(lastContentBottom, lastR.bottom) - 4 && y <= lastR.bottom + 20) {
+				return makeEdge(last, null, null, lastR.bottom);
+			}
+		}
+		return null;
+	}
+
+	// A gap slot is the natural space between two flow siblings. Vertical bands
+	// stay inside the margin, never inside a text line: `a.bottom - 5` is above
+	// the next line box, `b.top + 5` is below the previous one.
+	function findGapSlot(target, x, y) {
+		const bounds = surface.getBoundingClientRect();
+		if (x < bounds.left || x > bounds.right) return null;
+		if (y < bounds.top - 40) return null;
+		const containerEl = flowContainerAt(target, x, y);
+		if (!containerEl) return null;
+
+		// At section boundaries (or directly on <main>), unify block-append and
+		// section-insert into one single slot so edges never fight.
+		if (containerEl.classList.contains('nui-blocks-main') || containerEl.classList.contains('nui-blocks-section')) {
+			const edgeSlot = findSectionEdgeSlot(x, y);
+			if (edgeSlot) return edgeSlot;
+			if (containerEl.classList.contains('nui-blocks-main')) return null;
+		}
+
+		const children = flowChildren(containerEl).map(el => ({ el, rect: el.getBoundingClientRect() }));
+		if (!children.length) return null;
+		const geometry = gapGeometry(containerEl);
+		const slots = [];
+		const push = (beforeEl, gapY) => slots.push({ containerEl, beforeEl, sectionTarget: null, y: gapY - geometry.originTop, left: geometry.left, width: geometry.width });
+
+		const first = children[0];
+		if (y >= first.rect.top - 12 && y <= first.rect.top + 4) push(first.el, first.rect.top);
+		for (let i = 0; i < children.length - 1; i += 1) {
+			const a = children[i];
+			const b = children[i + 1];
+			const mid = (a.rect.bottom + b.rect.top) / 2;
+			const bandTop = Math.min(a.rect.bottom, mid) - 5;
+			const bandBottom = Math.max(b.rect.top, mid) + 5;
+			if (y >= bandTop && y <= bandBottom) push(b.el, mid);
+		}
+		const last = children[children.length - 1];
+		if (y >= last.rect.bottom - 4 && y <= last.rect.bottom + 18) push(null, last.rect.bottom);
+		if (!slots.length) return null;
+		slots.sort((a, b) => Math.abs(y - (a.y + geometry.originTop)) - Math.abs(y - (b.y + geometry.originTop)));
+		return slots[0];
+	}
+
+	function updateGapLine(event) {
+		if (isGapBlocked() || event.buttons) {
+			hideGapLine();
+			return;
+		}
+		const target = event.target;
+		if (target && target.closest && target.closest('.nds-gap-line')) return;
+		if (target && target.closest && target.closest('table, .nte-overlay')) {
+			hideGapLine();
+			return;
+		}
+		const slot = findGapSlot(target, event.clientX, event.clientY);
+		if (!slot) {
+			hideGapLine();
+			return;
+		}
+		activeGap = {
+			containerEl: slot.containerEl,
+			beforeEl: slot.beforeEl,
+			sectionTarget: slot.sectionTarget || null
+		};
+		gapLine.style.top = `${Math.round(slot.y)}px`;
+		gapLine.style.left = `${Math.round(slot.left)}px`;
+		gapLine.style.width = `${Math.round(slot.width)}px`;
+		gapLine.hidden = false;
+	}
+
+	function onCanvasPointerMove(event) {
+		gapPointerEvent = event;
+		if (gapFrame) return;
+		const raf = typeof view.requestAnimationFrame === 'function'
+			? view.requestAnimationFrame.bind(view)
+			: callback => view.setTimeout(callback, 16);
+		gapFrame = raf(() => {
+			gapFrame = 0;
+			const pending = gapPointerEvent;
+			gapPointerEvent = null;
+			if (pending && !destroyed) updateGapLine(pending);
+		});
+	}
+
+	function cancelGapFrame() {
+		if (!gapFrame) return;
+		const cancel = typeof view.cancelAnimationFrame === 'function' ? view.cancelAnimationFrame : view.clearTimeout;
+		cancel.call(view, gapFrame);
+		gapFrame = 0;
+		gapPointerEvent = null;
+	}
+
+	// ── spatial structure gutter ──────────────────────────────────────────────
+	//
+	// The gutter is a projection of the same live DOM the outline reads. Bars are
+	// absolutely positioned inside the overlay host, so they scroll with the
+	// document (no per-scroll repositioning) and never participate in layout.
+
+	const LANE_PITCH = 12;
+	const GUTTER_EDGE_GAP = 14;
+	const GUTTER_CONTAINER_SELECTOR = '.nui-blocks-col, .nui-blocks-block:not(.nui-blocks-media), .nui-blocks-section, .nui-blocks-chrome-header, .nui-blocks-chrome-footer';
+	const ELEMENT_TIERS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'hr']);
+
+	function gutterTier(kind) {
+		if (kind === 'section') return 'section';
+		if (ELEMENT_TIERS.has(kind)) return 'element';
+		return 'container';
+	}
+
+	function gutterLabel(entry) {
+		const base = entry.label || entry.kind || 'Node';
+		return entry.badge ? `${base} · ${entry.badge}` : base;
+	}
+
+	function hideGutterTip() {
+		if (!gutterTip.hidden) gutterTip.hidden = true;
+	}
+
+	function placeGutterTip(clientX, clientY) {
+		const hostRect = overlayHost.getBoundingClientRect();
+		const width = gutterTip.offsetWidth || 120;
+		const height = gutterTip.offsetHeight || 20;
+		const top = clamp(clientY - hostRect.top - height / 2, 2, Math.max(2, overlayHost.clientHeight - height - 2));
+		const left = clamp(clientX - hostRect.left + 14, 2, Math.max(2, overlayHost.clientWidth - width - 2));
+		gutterTip.style.left = `${Math.round(left)}px`;
+		gutterTip.style.top = `${Math.round(top)}px`;
+	}
+
+	function showGutterTip(tier, text, clientX, clientY, blocked) {
+		gutterTip.textContent = '';
+		gutterTip.classList.toggle('is-blocked', Boolean(blocked));
+		const dot = make(doc, 'span', 'nds-gutter-tip-dot');
+		dot.dataset.ndsTier = tier;
+		const label = make(doc, 'span', 'nds-gutter-tip-label');
+		label.textContent = text;
+		gutterTip.append(dot, label);
+		gutterTip.hidden = false;
+		placeGutterTip(clientX, clientY);
+	}
+
+	function onGutterBarEnter(event) {
+		const bar = event.currentTarget;
+		const entry = bar._gutterEntry;
+		if (!entry) return;
+		if (gutterDrag && gutterDrag.dragging) return;
+		setHoverTarget(entry.element);
+		let x = event.clientX;
+		let y = event.clientY;
+		if (!x && !y) {
+			const rect = bar.getBoundingClientRect();
+			x = rect.right;
+			y = rect.top + rect.height / 2;
+		}
+		showGutterTip(entry.tier, `${gutterLabel(entry)} · drag to move`, x, y);
+	}
+
+	function onGutterBarLeave() {
+		if (gutterDrag) return;
+		clearHoverTarget();
+		hideGutterTip();
+	}
+
+	function makeGutterBar(element, entry, tier, left, selected, passive, hostRect) {
+		const rect = element.getBoundingClientRect();
+		const bar = doc.createElement('button');
+		bar.type = 'button';
+		bar.className = 'nds-gutter-bar';
+		bar.dataset.ndsTier = tier;
+		bar.setAttribute('data-nde-chrome', '');
+		if (selected) bar.classList.add('is-selected');
+		if (passive) bar.classList.add('is-passive');
+		bar.style.left = `${Math.round(left)}px`;
+		bar.style.top = `${Math.round(rect.top - hostRect.top)}px`;
+		bar.style.height = `${Math.max(12, Math.round(rect.height))}px`;
+		const label = gutterLabel(entry);
+		bar.setAttribute('aria-label', passive ? `${label} (section)` : label);
+		bar._gutterEntry = { element, kind: entry.kind, label: entry.label, badge: entry.badge, tier };
+		bar.addEventListener('pointerenter', onGutterBarEnter);
+		bar.addEventListener('mouseenter', onGutterBarEnter);
+		bar.addEventListener('pointerleave', onGutterBarLeave);
+		bar.addEventListener('mouseleave', onGutterBarLeave);
+		bar.addEventListener('pointerdown', onGutterPointerDown);
+		return bar;
+	}
+
+	function clearGutterBars() {
+		for (const bar of gutterBars) bar.remove();
+		gutterBars = [];
+	}
+
+	// Lane index is fixed by depth, and the left column is anchored to the deepest
+	// lane of the active chain: between depth 1 and 4 lane 0 never moves sideways.
+	function gutterBaseLeft(rightEdge, depth) {
+		return Math.max(-56, rightEdge - Math.max(4, depth) * LANE_PITCH);
+	}
+
+	function refreshGutter() {
+		if (destroyed) return;
+		if (gutterDrag) return;
+		if (sourceMode) {
+			clearGutterBars();
+			gutter.hidden = true;
+			hideGutterTip();
+			return;
+		}
+		const anchorEl = selectedTarget && selectedTarget.element && surface.contains(selectedTarget.element)
+			? selectedTarget.element
+			: null;
+		const chain = anchorEl
+			? getObjectPath(anchorEl, surface, sourceContext).filter(entry => !entry.element.hasAttribute('data-nde-trailing'))
+			: [];
+		const sections = [...surface.querySelectorAll('.nui-blocks-section')];
+		if (!chain.length && !sections.length) {
+			clearGutterBars();
+			gutter.hidden = true;
+			hideGutterTip();
+			return;
+		}
+		const hostRect = overlayHost.getBoundingClientRect();
+		const surfaceRect = surface.getBoundingClientRect();
+		if (!surfaceRect.width && !surfaceRect.height) return;
+		const rightEdge = (surfaceRect.left - hostRect.left) - GUTTER_EDGE_GAP;
+		const baseLeft = gutterBaseLeft(rightEdge, chain.length);
+		const chainSet = new Set(chain.map(entry => entry.element));
+
+		clearGutterBars();
+		chain.forEach((entry, index) => {
+			const tier = gutterTier(entry.kind);
+			const bar = makeGutterBar(entry.element, entry, tier, baseLeft + index * LANE_PITCH, entry.element === anchorEl, false, hostRect);
+			gutter.appendChild(bar);
+			gutterBars.push(bar);
+		});
+		sections.forEach((section, index) => {
+			if (chainSet.has(section)) return;
+			const info = describeStudioNode(section, sourceContext, index);
+			const bar = makeGutterBar(section, {
+				element: section,
+				kind: 'section',
+				label: info.shortLabel || info.label || 'Section',
+				badge: info.badge || ''
+			}, 'section', baseLeft, false, true, hostRect);
+			gutter.appendChild(bar);
+			gutterBars.push(bar);
+		});
+		gutter.hidden = false;
+	}
+
+	function scheduleGutterRefresh() {
+		if (destroyed || gutterFrame) return;
+		const raf = typeof view.requestAnimationFrame === 'function'
+			? view.requestAnimationFrame.bind(view)
+			: callback => view.setTimeout(callback, 16);
+		gutterFrame = raf(() => {
+			gutterFrame = 0;
+			if (!destroyed) refreshGutter();
+		});
+	}
+
+	function cancelGutterFrame() {
+		if (!gutterFrame) return;
+		const cancel = typeof view.cancelAnimationFrame === 'function' ? view.cancelAnimationFrame : view.clearTimeout;
+		cancel.call(view, gutterFrame);
+		gutterFrame = 0;
+	}
+
+	function isGutterContainer(el) {
+		if (!el) return false;
+		if (el === surface || el.classList.contains('nui-blocks-main')) return true;
+		return el.matches(GUTTER_CONTAINER_SELECTOR);
+	}
+
+	function gutterContainerAt(x, y, draggedEl) {
+		const stack = typeof doc.elementsFromPoint === 'function'
+			? doc.elementsFromPoint(x, y)
+			: [doc.elementFromPoint(x, y)];
+		for (const el of stack) {
+			if (!el || el.nodeType !== 1 || !surface.contains(el)) continue;
+			if (el === draggedEl || draggedEl.contains(el)) continue;
+			if (isGutterContainer(el)) return el;
+		}
+		return surface;
+	}
+
+	function gutterColumnsAt(x, y, draggedEl) {
+		const stack = typeof doc.elementsFromPoint === 'function'
+			? doc.elementsFromPoint(x, y)
+			: [doc.elementFromPoint(x, y)];
+		for (const el of stack) {
+			if (!el || el.nodeType !== 1 || !surface.contains(el)) continue;
+			if (el === draggedEl || draggedEl.contains(el)) continue;
+			const cols = el.closest('.nui-blocks-columns');
+			if (cols) return cols;
+		}
+		return null;
+	}
+
+	function gutterSlotIn(containerEl, x, y, draggedEl) {
+		const horizontal = containerEl.classList.contains('nui-blocks-columns');
+		const children = flowChildren(containerEl).filter(el => el !== draggedEl);
+		if (!children.length) return { containerEl, beforeEl: null, horizontal };
+		const point = horizontal ? x : y;
+		let beforeEl = null;
+		for (const child of children) {
+			const rect = child.getBoundingClientRect();
+			const edge = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
+			if (point < edge) { beforeEl = child; break; }
+		}
+		return { containerEl, beforeEl, horizontal };
+	}
+
+	function isNoopGutterSlot(draggedEl, slot) {
+		if (slot.beforeEl === draggedEl) return true;
+		return draggedEl.parentElement === slot.containerEl && slot.beforeEl === draggedEl.nextElementSibling;
+	}
+
+	function findGutterDropSlot(draggedEl, x, y) {
+		const dragKind = classifyStudioNode(draggedEl);
+		if (dragKind === 'section') {
+			const main = draggedEl.closest('.nui-blocks-main')
+				|| [...surface.querySelectorAll('.nui-blocks-main')].pop()
+				|| surface;
+			const sections = [...main.children].filter(el => el.classList.contains('nui-blocks-section') && el !== draggedEl);
+			let beforeEl = null;
+			for (const section of sections) {
+				const rect = section.getBoundingClientRect();
+				if (y < rect.top + rect.height / 2) { beforeEl = section; break; }
+			}
+			const verdict = canMoveNode(draggedEl, main, beforeEl, surface);
+			if (!verdict.allowed) return null;
+			const slot = { containerEl: main, beforeEl, horizontal: false };
+			return isNoopGutterSlot(draggedEl, slot) ? null : slot;
+		}
+
+		if (dragKind === 'col') {
+			const colsEl = gutterColumnsAt(x, y, draggedEl) || draggedEl.parentElement;
+			if (!colsEl) return null;
+			const slot = gutterSlotIn(colsEl, x, y, draggedEl);
+			const verdict = canMoveNode(draggedEl, slot.containerEl, slot.beforeEl, surface);
+			if (!verdict.allowed) return null;
+			return isNoopGutterSlot(draggedEl, slot) ? null : slot;
+		}
+
+		// Blocks, cards, columns, media, vars and leaf elements: the innermost valid
+		// container under the pointer wins, and a refusal walks outward (a columns
+		// node cannot sit inside a col, but it can sit beside it in the section).
+		let containerEl = gutterContainerAt(x, y, draggedEl);
+		let guard = 0;
+		while (containerEl && guard < 12) {
+			guard += 1;
+			const slot = gutterSlotIn(containerEl, x, y, draggedEl);
+			const verdict = canMoveNode(draggedEl, slot.containerEl, slot.beforeEl, surface);
+			if (verdict.allowed && !isNoopGutterSlot(draggedEl, slot)) return slot;
+			if (containerEl === surface) break;
+			const parent = containerEl.parentElement;
+			if (!parent || !surface.contains(parent)) break;
+			if (parent === surface) {
+				containerEl = surface;
+			} else {
+				containerEl = parent.closest(GUTTER_CONTAINER_SELECTOR) || (parent.classList.contains('nui-blocks-main') ? parent : surface);
+			}
+			if (containerEl === draggedEl || draggedEl.contains(containerEl)) containerEl = surface;
+		}
+		return null;
+	}
+
+	function renderDropIndicator(slot) {
+		const hostRect = overlayHost.getBoundingClientRect();
+		const containerRect = slot.containerEl.getBoundingClientRect();
+		if (slot.horizontal) {
+			const ref = slot.beforeEl ? slot.beforeEl.getBoundingClientRect() : null;
+			const x = ref ? ref.left : containerRect.right;
+			dropIndicator.style.left = `${Math.round(x - hostRect.left - 1)}px`;
+			dropIndicator.style.top = `${Math.round(containerRect.top - hostRect.top)}px`;
+			dropIndicator.style.width = '2px';
+			dropIndicator.style.height = `${Math.max(8, Math.round(containerRect.height))}px`;
+		} else {
+			const y = slot.beforeEl ? slot.beforeEl.getBoundingClientRect().top : containerRect.bottom;
+			dropIndicator.style.left = `${Math.round(containerRect.left - hostRect.left)}px`;
+			dropIndicator.style.top = `${Math.round(y - hostRect.top - 1)}px`;
+			dropIndicator.style.width = `${Math.max(12, Math.round(containerRect.width))}px`;
+			dropIndicator.style.height = '2px';
+		}
+		dropIndicator.hidden = false;
+	}
+
+	function finishGutterDrag() {
+		const drag = gutterDrag;
+		gutterDrag = null;
+		doc.removeEventListener('pointermove', onGutterPointerMove, true);
+		doc.removeEventListener('pointerup', onGutterPointerUp, true);
+		doc.removeEventListener('pointercancel', onGutterPointerCancel, true);
+		doc.removeEventListener('keydown', onGutterDragKeyDown, true);
+		if (!drag) return;
+		const { bar, entry } = drag;
+		bar.classList.remove('is-dragging');
+		if (typeof bar.releasePointerCapture === 'function' && drag.pointerId !== undefined) {
+			try {
+				if (typeof bar.hasPointerCapture !== 'function' || bar.hasPointerCapture(drag.pointerId)) {
+					bar.releasePointerCapture(drag.pointerId);
+				}
+			} catch {
+				// A synthetic pointerdown has no capture to release.
+			}
+		}
+		entry.element.removeAttribute('data-nde-dragging');
+		host.classList.remove('is-gutter-dragging');
+		gutter.classList.remove('is-dragging');
+		dropIndicator.hidden = true;
+		hideGutterTip();
+		scheduleGutterRefresh();
+	}
+
+	function onGutterPointerDown(event) {
+		if (event.button !== 0) return;
+		const bar = event.currentTarget;
+		const entry = bar._gutterEntry;
+		if (!entry) return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (gutterDrag) finishGutterDrag();
+		gutterDrag = {
+			bar,
+			entry,
+			startX: event.clientX,
+			startY: event.clientY,
+			pointerId: event.pointerId,
+			dragging: false,
+			dropTarget: null
+		};
+		if (typeof bar.setPointerCapture === 'function' && event.pointerId !== undefined) {
+			try {
+				bar.setPointerCapture(event.pointerId);
+			} catch {
+				// Synthetic pointers have nothing active to capture; the document
+				// listeners still receive the move/up pair.
+			}
+		}
+		doc.addEventListener('pointermove', onGutterPointerMove, true);
+		doc.addEventListener('pointerup', onGutterPointerUp, true);
+		doc.addEventListener('pointercancel', onGutterPointerCancel, true);
+		doc.addEventListener('keydown', onGutterDragKeyDown, true);
+	}
+
+	function onGutterPointerMove(event) {
+		const drag = gutterDrag;
+		if (!drag) return;
+		if (drag.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
+		if (!drag.dragging) {
+			if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
+			drag.dragging = true;
+			host.classList.add('is-gutter-dragging');
+			gutter.classList.add('is-dragging');
+			drag.bar.classList.add('is-dragging');
+			drag.entry.element.setAttribute('data-nde-dragging', 'true');
+			clearHoverTarget();
+			hideGapLine();
+			hideInlineBar();
+		}
+		const slot = findGutterDropSlot(drag.entry.element, event.clientX, event.clientY);
+		drag.dropTarget = slot;
+		if (slot) {
+			renderDropIndicator(slot);
+			showGutterTip(drag.entry.tier, `Move: ${gutterLabel(drag.entry)}`, event.clientX, event.clientY);
+		} else {
+			dropIndicator.hidden = true;
+			showGutterTip(drag.entry.tier, "Can't drop here", event.clientX, event.clientY, true);
+		}
+	}
+
+	function onGutterPointerUp(event) {
+		const drag = gutterDrag;
+		if (!drag) return;
+		if (drag.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
+		const wasDragging = drag.dragging;
+		const slot = drag.dropTarget;
+		const entry = drag.entry;
+		finishGutterDrag();
+		if (!wasDragging) {
+			selectNode({ element: entry.element });
+			return;
+		}
+		if (!slot) return;
+		flushInput();
+		const result = moveNodeInTree(entry.element, slot.containerEl, slot.beforeEl, surface, sourceContext);
+		if (!result.changed) {
+			if (result.message) showNotice(result.message);
+			return;
+		}
+		enhanceTables();
+		ensureTrailingSpace();
+		pushHistory();
+		selectNode({ element: result.element });
+		paintSelection();
+		emitChange('structure');
+	}
+
+	function onGutterPointerCancel() {
+		if (gutterDrag) finishGutterDrag();
+	}
+
+	function onGutterDragKeyDown(event) {
+		if (event.key !== 'Escape' || !gutterDrag) return;
+		event.preventDefault();
+		event.stopPropagation();
+		finishGutterDrag();
+	}
+
+	function containerKindOf(containerEl) {
+		if (!containerEl || containerEl === surface) return 'root';
+		return classifyStudioNode(containerEl) || 'root';
+	}
+
+	function openGapInsert(event) {
+		if (!activeGap) return;
+		if (insertState && insertState.fromGap) {
+			closeInsertMenu();
+			return;
+		}
+		const containerEl = activeGap.containerEl;
+		const beforeEl = activeGap.beforeEl;
+		const sectionTarget = activeGap.sectionTarget || null;
+		const item = {
+			kind: containerKindOf(containerEl),
+			element: containerEl,
+			isContainer: true,
+			isSectionEdge: Boolean(sectionTarget),
+			label: 'Canvas gap'
+		};
+		const lineRect = gapLine.getBoundingClientRect();
+		const btnRect = gapButton.getBoundingClientRect();
+		const usePointerX = Boolean(event && event.detail > 0 && typeof event.clientX === 'number' && event.clientX > 0);
+		const anchorRect = usePointerX
+			? { left: event.clientX, right: event.clientX, width: 0, top: lineRect.top, bottom: lineRect.bottom }
+			: btnRect;
+		openInsertMenu(item, gapButton, { beforeEl, sectionTarget, fromGap: true, anchorRect });
+	}
+
+	function applyTableAction(action) {
+		const table = requireSelectedElement('table');
+		flushInput();
+		if (action === 'add-row') {
+			const row = doc.createElement('tr');
+			const template = table.querySelector('tr');
+			const count = template ? template.children.length : 1;
+			for (let i = 0; i < count; i += 1) {
+				const cell = doc.createElement('td');
+				cell.setAttribute('data-align', 'left');
+				cell.appendChild(doc.createElement('br'));
+				row.appendChild(cell);
+			}
+			const body = table.tBodies[0] || table;
+			body.appendChild(row);
+		} else if (action === 'add-col') {
+			for (const row of table.querySelectorAll('tr')) {
+				const cell = doc.createElement(row.closest('thead') ? 'th' : 'td');
+				cell.setAttribute('data-align', 'left');
+				cell.appendChild(doc.createElement('br'));
+				row.appendChild(cell);
+			}
+		} else if (action === 'toggle-header') {
+			if (table.tHead) {
+				const headerRow = table.tHead.rows[0];
+				for (const cell of [...headerRow.cells]) {
+					const replacement = doc.createElement('td');
+					replacement.setAttribute('data-align', cell.getAttribute('data-align') || 'left');
+					replacement.innerHTML = cell.innerHTML;
+					cell.replaceWith(replacement);
+				}
+				const body = table.tBodies[0] || table.appendChild(doc.createElement('tbody'));
+				body.insertBefore(headerRow, body.firstChild);
+				table.tHead.remove();
+			} else {
+				const firstRow = table.querySelector('tr');
+				if (!firstRow) return;
+				for (const cell of [...firstRow.cells]) {
+					const replacement = doc.createElement('th');
+					replacement.setAttribute('data-align', cell.getAttribute('data-align') || 'left');
+					replacement.innerHTML = cell.innerHTML;
+					cell.replaceWith(replacement);
+				}
+				const head = doc.createElement('thead');
+				head.appendChild(firstRow);
+				table.insertBefore(head, table.firstChild);
+			}
+		} else {
+			throw new RangeError(`Unknown table action "${action}"`);
+		}
+		enhanceTables();
+		pushHistory();
+		inspectorRevision += 1;
+		refreshTree();
+		syncInspector();
+		paintSelection();
+		emitChange('table');
+	}
+
+	function convertSelection(type) {
+		const element = requireSelectedElement();
+		flushInput();
+		const result = executeDocCommand(surface, type, { blockEl: element, doc });
+		if (!result.changed) {
+			if (result.message) showNotice(result.message);
+			return;
+		}
+		const target = result.focusEl ? (nearestTopBlock(result.focusEl, surface) || result.focusEl) : null;
+		ensureTrailingSpace();
+		pushHistory();
+		if (target) {
+			selectNode({ element: target });
+			if (result.focusEl) placeCaret(result.focusEl, result.caretOffset || 0);
+		} else {
+			refreshTree();
+			refreshBreadcrumbs();
+			inspectorRevision += 1;
+			syncInspector();
+			paintSelection();
+		}
+		emitChange('convert');
+	}
+
+	function moveSelection(direction) {
+		const element = requireSelectedElement();
+		const sibling = movableSibling(element, direction === 'up' ? -1 : 1);
+		if (!sibling) return;
+		flushInput();
+		const parent = element.parentElement;
+		if (direction === 'up') parent.insertBefore(element, sibling);
+		else parent.insertBefore(sibling, element);
+		commitMutation('move', { inspector: true });
+	}
+
+	function duplicateSelection() {
+		const element = requireSelectedElement();
+		flushInput();
+		const result = duplicateNode(element, surface, sourceContext);
+		if (!result.changed) return;
+		enhanceTables();
+		pushHistory();
+		selectNode({ element: result.element });
+		paintSelection();
+		emitChange('duplicate');	}
+
+	function deleteSelection() {
+		const element = requireSelectedElement();
+		flushInput();
+		const result = deleteNode(element, surface, sourceContext);
+		if (!result.changed) {
+			if (result.message) showNotice(result.message);
+			return;
+		}
+		selectedTarget = null;
+		destroyTableEditors();
+		enhanceTables();
+		ensureTrailingSpace();
+		pushHistory();
+		const next = result.focusEl && result.focusEl.nodeType === 1 && surface.contains(result.focusEl)
+			? (nearestTopBlock(result.focusEl, surface) || result.focusEl)
+			: null;
+		refreshTree();
+		refreshBreadcrumbs();
+		inspectorRevision += 1;
+		if (next) {
+			selectNode({ element: next });
+			placeCaret(result.focusEl, 0);
+		} else {
+			syncInspector();
+		}
+		paintSelection();
+		emitChange('delete');
+	}
+
+	const inspectorCallbacks = {
+		onPreset(value) {
+			const element = requireSelectedElement();
+			flushInput();
+			applyNodePreset(element, value, sourceContext);
+			commitMutation('preset');
+		},
+		onAttr(key, value) {
+			const element = requireSelectedElement();
+			flushInput();
+			applyNodeAttr(element, key, value, sourceContext);
+			commitMutation('attr');
+		},
+		onColumns(options) {
+			const element = requireSelectedElement('columns');
+			flushInput();
+			updateColumnsLayout(element, options, sourceContext);
+			commitMutation('columns', { inspector: true });
+		},
+		onMedia(info) {
+			const element = requireSelectedElement('media');
+			flushInput();
+			const result = updateMediaNode(element, info, sourceContext);
+			if (!result.changed && result.message) {
+				showNotice(result.message);
+				return;
+			}
+			commitMutation('media');
+		},
+		onVar(info) {
+			const element = requireSelectedElement('var');
+			flushInput();
+			updateVarNode(element, info, sourceContext);
+			commitMutation('var');
+		},
+		onCodeLang(lang) {
+			const element = requireSelectedElement('pre');
+			flushInput();
+			setCodeLanguage(element, lang);
+			commitMutation('code');
+		},
+		onConvert(type) {
+			convertSelection(type);
+		},
+		onFrontmatter(state) {
+			frontmatterState = {
+				exists: true,
+				entries: Array.isArray(state.entries) ? state.entries.map(entry => ({ ...entry })) : [],
+				raw: state.raw != null ? state.raw : frontmatterState.raw,
+				edited: true
+			};
+			flushInput();
+			pushHistory();
+			refreshTree();
+			refreshBreadcrumbs();
+			syncInspector();
+			emitChange('frontmatter');
+		},
+		onInsert(command) {
+			const element = requireSelectedElement();
+			insertNode(command, element);
+		},
+		onMove(direction) {
+			moveSelection(direction);
+		},
+		onDuplicate() {
+			duplicateSelection();
+		},
+		onDelete() {
+			deleteSelection();
+		},
+		onTableAction(action) {
+			applyTableAction(action);
+		}
+	};
+
+	// ── inline toolbar ──────────────────────────────────────────────────────
+
+	function setLinkMode(active) {
+		linkMode = active;
+		for (const [key, button] of toolbarButtons) {
+			if (key === 'sep') continue;
+			button.style.display = active ? 'none' : '';
+		}
+		const separator = toolbarButtons.get('sep');
+		if (separator) separator.style.display = active ? 'none' : '';
+		linkBar.style.display = active ? '' : 'none';
+	}
+
+	function syncToolbarState(saved) {
+		const state = querySelectionState(surface, saved);
+		for (const command of TOGGLE_COMMANDS) {
+			const button = toolbarButtons.get(command);
+			if (button) button.setAttribute('aria-pressed', state[command] ? 'true' : 'false');
+		}
+		const linkButton = toolbarButtons.get('link');
+		if (linkButton) linkButton.setAttribute('aria-pressed', state.hasLink ? 'true' : 'false');
+	}
+
+	function positionInlineBar() {
+		const rect = selectionRect();
+		if (!rect) return;
+		toolbar.open = true;
+		const width = toolbar.offsetWidth || 260;
+		const height = toolbar.offsetHeight || 40;
+		const wrapRect = canvasWrap.getBoundingClientRect();
+		const scrollLeft = canvasWrap.scrollLeft || 0;
+		const scrollTop = canvasWrap.scrollTop || 0;
+		const left = rect.left + rect.width / 2 - width / 2;
+		let top = rect.top - height - 8;
+		let below = false;
+		if (rect.top - height - 8 < wrapRect.top) {
+			top = rect.bottom + 8;
+			below = true;
+		}
+		toolbar.classList.toggle('is-below', below);
+		placeInCanvas(toolbar, left, top);
+	}
+
+	function showInlineBar(saved) {
+		if (!saved || saved.collapsed) {
+			hideInlineBar();
+			return;
+		}
+		lastSelection = saved;
+		syncToolbarState(saved);
+		positionInlineBar();
+	}
+
+	function hideInlineBar() {
+		// While the link field holds focus the surface selection is parked on purpose;
+		// a selectionchange from the field must not tear the field down.
+		if (linkMode) return;
+		toolbar.open = false;
+	}
+
+	function openLinkBar() {
+		const saved = saveSelection(surface) || lastSelection;
+		if (!saved || saved.collapsed) return;
+		lastSelection = saved;
+		const state = querySelectionState(surface, saved);
+		linkInput.value = state.href || '';
+		linkInput.setCustomValidity('');
+		setLinkMode(true);
+		toolbar.open = true;
+		positionInlineBar();
+		linkInput.focus({ preventScroll: true });
+		linkInput.select();
+	}
+
+	function closeLinkBar(restore) {
+		setLinkMode(false);
+		if (restore && lastSelection) {
+			surface.focus({ preventScroll: true });
+			restoreSelection(surface, lastSelection);
+		}
+	}
+
+	function commitLink() {
+		const url = linkInput.value.trim();
+		if (url && UNSAFE_URL.test(url)) {
+			linkInput.setCustomValidity('Unsafe URL scheme');
+			linkInput.reportValidity();
+			linkInput.focus({ preventScroll: true });
+			return;
+		}
+		flushInput();
+		const saved = lastSelection;
+		if (!saved) {
+			closeLinkBar(false);
+			return;
+		}
+		const current = history[historyIndex];
+		if (current) current.saved = saved;
+		surface.focus({ preventScroll: true });
+		const result = applyFormatToSelection(surface, saved, url ? 'link' : 'unlink', url || null);
+		if (result.changed) {
+			pushHistory(result.saved);
+			emitChange('format');
+		}
+		closeLinkBar(false);
+		positionInlineBar();
+	}
+
+	function applyInlineFormat(action) {
+		if (action === 'link') {
+			openLinkBar();
+			return;
+		}
+		flushInput();
+		const saved = saveSelection(surface) || lastSelection;
+		if (!saved || saved.collapsed) return;
+		const current = history[historyIndex];
+		if (current) current.saved = saved;
+		const result = applyFormatToSelection(surface, saved, action);
+		if (!result.changed) return;
+		pushHistory(result.saved);
+		emitChange('format');
+		const restored = saveSelection(surface);
+		if (restored) showInlineBar(restored);
+	}
+
+	function onToolbarMouseDown(event) {
+		// Cancelling mousedown (NOT pointerdown) keeps the surface selection alive
+		// while the button is pressed — cancelling pointerdown also suppresses the
+		// compatibility click, so the button would never fire.
+		if (event.target.closest && event.target.closest('.nct-btn')) event.preventDefault();
+	}
+
+	function captureToolbarSelection(event) {
+		if (!event.target.closest || !event.target.closest('.nct-btn')) return;
+		const saved = saveSelection(surface);
+		if (saved && !saved.collapsed) lastSelection = saved;
+	}
+
+	function onToolbarClick(event) {
+		const target = event.target;
+		if (!target || !target.closest) return;
+		const linkAction = target.closest('[data-link-action]');
+		if (linkAction) {
+			if (linkAction.getAttribute('data-link-action') === 'apply') commitLink();
+			else closeLinkBar(true);
+			return;
+		}
+		const button = target.closest('.nct-btn');
+		if (!button) return;
+		const command = button.getAttribute('data-cmd');
+		if (command) applyInlineFormat(command);
+	}
+
+	// ── slash menu ──────────────────────────────────────────────────────────
+
+	function renderSlashMenu() {
+		slashMenu.textContent = '';
+		if (!menuState) return;
+		let lastGroup = null;
+		let groupEl = null;
+		const buttons = [];
+		for (const item of menuState.items) {
+			if (item.group !== lastGroup) {
+				groupEl = make(doc, 'div', 'nds-menu-group');
+				const label = make(doc, 'div', 'nds-menu-label');
+				label.textContent = item.group || 'Commands';
+				groupEl.appendChild(label);
+				slashMenu.appendChild(groupEl);
+				lastGroup = item.group;
+			}
+			const button = make(doc, 'button', 'nds-menu-item');
+			button.type = 'button';
+			button.setAttribute('role', 'option');
+			button.dataset.cmdId = item.id;
+			if (item.icon) button.appendChild(icon(doc, item.icon));
+			const label = make(doc, 'span', 'nds-menu-label-text');
+			label.textContent = item.label;
+			button.appendChild(label);
+			groupEl.appendChild(button);
+			buttons.push(button);
+		}
+		menuState.buttons = buttons;
+	}
+
+	function updateActiveMenuItem() {
+		if (!menuState) return;
+		menuState.buttons.forEach((button, index) => {
+			const active = index === menuState.activeIndex;
+			button.classList.toggle('is-active', active);
+			button.setAttribute('aria-selected', active ? 'true' : 'false');
+			if (active) button.scrollIntoView({ block: 'nearest' });
+		});
+	}
+
+	function positionSlashMenu(blockEl) {
+		const rect = selectionRect() || blockEl.getBoundingClientRect();
+		slashMenu.hidden = false;
+		const height = slashMenu.offsetHeight || 240;
+		const wrapRect = canvasWrap.getBoundingClientRect();
+		let top = rect.bottom + 4;
+		if (rect.bottom + 4 + height > wrapRect.bottom) top = rect.top - height - 4;
+		placeInCanvas(slashMenu, rect.left, top);
+	}
+
+	function openSlashMenu(state) {
+		menuState = state;
+		renderSlashMenu();
+		positionSlashMenu(state.blockEl);
+		updateActiveMenuItem();
+	}
+
+	function closeSlashMenu() {
+		menuState = null;
+		slashMenu.hidden = true;
+		slashMenu.textContent = '';
+	}
+
+	function checkSlashTrigger() {
+		if (sourceMode) return;
+		const saved = saveSelection(surface);
+		if (!saved || !saved.collapsed) {
+			if (menuState) closeSlashMenu();
+			return;
+		}
+		const blockEl = getEditableBlocks(surface)[saved.focus.block];
+		if (!blockEl || blockEl.tagName === 'PRE' || blockEl.closest('code') || blockEl.closest('table')) {
+			if (menuState) closeSlashMenu();
+			return;
+		}
+		const textBeforeCaret = (blockEl.textContent || '').slice(0, saved.anchor.offset);
+		const hit = parseSlashTrigger(textBeforeCaret);
+		if (!hit) {
+			if (menuState) closeSlashMenu();
+			return;
+		}
+		const scope = nearestScope(blockEl, surface);
+		const items = filterDocCommands(hit.query).filter(command => commandAllowed(scope.kind, command.id));
+		if (!items.length) {
+			if (menuState) closeSlashMenu();
+			return;
+		}
+		openSlashMenu({
+			blockEl,
+			slashRange: { start: hit.start, end: hit.end },
+			items,
+			activeIndex: 0,
+			buttons: []
+		});
+	}
+
+	function commitSlashCommand(commandId) {
+		const context = menuState;
+		if (!context) return;
+		closeSlashMenu();
+		flushInput();
+		const result = executeDocCommand(surface, commandId, {
+			blockEl: context.blockEl,
+			slashRange: context.slashRange,
+			doc
+		});
+		if (!result || !result.changed) {
+			if (result && result.message) showNotice(result.message);
+			return;
+		}
+		enhanceTables();
+		ensureTrailingSpace();
+		pushHistory();
+		const target = result.focusEl ? (nearestTopBlock(result.focusEl, surface) || result.focusEl) : null;
+		if (target) selectNode({ element: target });
+		if (result.focusEl) placeCaret(result.focusEl, result.caretOffset || 0);
+		emitChange('command');	}
+
+	function onSlashMenuClick(event) {
+		const button = event.target.closest && event.target.closest('.nds-menu-item');
+		if (!button) return;
+		const id = button.dataset.cmdId;
+		if (id) commitSlashCommand(id);
+	}
+
+	function onSlashMenuMove(event) {
+		if (!menuState) return;
+		const button = event.target.closest && event.target.closest('.nds-menu-item');
+		if (!button) return;
+		const index = menuState.buttons.indexOf(button);
+		if (index === -1 || index === menuState.activeIndex) return;
+		menuState.activeIndex = index;
+		updateActiveMenuItem();
+	}
+
+	// ── insert menu ─────────────────────────────────────────────────────────
+
+	function openInsertMenu(item, anchor, options = {}) {
+		const entries = insertItemsFor(item);
+		if (!entries.length) return;
+		const fromGap = Boolean(options.fromGap);
+		const anchorRect = options.anchorRect || anchor.getBoundingClientRect();
+		closeInsertMenu();
+		if (!fromGap) hideGapLine();
+		else gapLine.classList.add('is-open');
+		insertState = {
+			item,
+			entries,
+			activeIndex: 0,
+			buttons: [],
+			beforeEl: options.beforeEl || null,
+			sectionTarget: options.sectionTarget || null,
+			fromGap
+		};
+		insertMenu.textContent = '';
+		const sectionEntries = entries.filter(entry => SECTION_COMMANDS.has(entry.command));
+		const otherEntries = entries.filter(entry => !SECTION_COMMANDS.has(entry.command));
+		const groups = sectionEntries.length && otherEntries.length
+			? [
+				{ title: 'Section', items: sectionEntries },
+				{ title: 'Blocks', items: otherEntries }
+			]
+			: [{ title: item.kind === 'columns' ? 'Column slots' : (sectionEntries.length ? 'Section' : 'Insert'), items: entries }];
+
+		for (const def of groups) {
+			const group = make(doc, 'div', 'nds-menu-group');
+			const label = make(doc, 'div', 'nds-menu-label');
+			label.textContent = def.title;
+			group.appendChild(label);
+			for (const entry of def.items) {
+				const button = make(doc, 'button', 'nds-menu-item');
+				button.type = 'button';
+				button.setAttribute('role', 'option');
+				button.dataset.command = entry.command;
+				button.appendChild(icon(doc, entry.icon));
+				const text = make(doc, 'span', 'nds-menu-label-text');
+				text.textContent = entry.label;
+				button.appendChild(text);
+				group.appendChild(button);
+				insertState.buttons.push(button);
+			}
+			insertMenu.appendChild(group);
+		}
+		insertMenu.hidden = false;
+		positionInsertMenu(anchorRect, { center: fromGap });
+		updateInsertActive();
+		insertMenu.focus({ preventScroll: true });
+	}
+
+	function updateInsertActive() {
+		if (!insertState) return;
+		insertState.buttons.forEach((button, index) => {
+			const active = index === insertState.activeIndex;
+			button.classList.toggle('is-active', active);
+			button.setAttribute('aria-selected', active ? 'true' : 'false');
+			if (active) button.scrollIntoView({ block: 'nearest' });
+		});
+	}
+
+	function positionInsertMenu(anchorRect, options = {}) {
+		const workspaceRect = workspace.getBoundingClientRect();
+		const width = insertMenu.offsetWidth || 200;
+		const height = insertMenu.offsetHeight || 200;
+		let left = options.center
+			? anchorRect.left + anchorRect.width / 2 - width / 2 - workspaceRect.left
+			: anchorRect.left - workspaceRect.left;
+		let top = anchorRect.bottom - workspaceRect.top + 6;
+		if (top + height > workspaceRect.height - 8) {
+			top = anchorRect.top - workspaceRect.top - height - 6;
+		}
+		left = clamp(left, 8, Math.max(8, workspaceRect.width - width - 8));
+		top = clamp(top, 8, Math.max(8, workspaceRect.height - height - 8));
+		insertMenu.style.left = `${Math.round(left)}px`;
+		insertMenu.style.top = `${Math.round(top)}px`;
+	}
+
+	function closeInsertMenu() {
+		const wasGap = Boolean(insertState && insertState.fromGap);
+		insertState = null;
+		insertMenu.hidden = true;
+		insertMenu.textContent = '';
+		gapLine.classList.remove('is-open');
+		if (wasGap) hideGapLine();
+	}
+
+	function pickInsert(commandId) {
+		const context = insertState;
+		if (!context) return;
+		closeInsertMenu();
+		hideGapLine();
+		if (commandId === 'section' && context.sectionTarget) {
+			insertNode('section', context.sectionTarget.mainEl, {
+				beforeEl: context.sectionTarget.beforeSection,
+				changeType: 'structure'
+			});
+			return;
+		}
+		if ((commandId === 'chromeHeader' || commandId === 'chromeFooter') && context.sectionTarget) {
+			insertNode(commandId, context.sectionTarget.mainEl, { changeType: 'structure' });
+			return;
+		}
+		if (context.beforeEl) {
+			insertNode(commandId, context.item.element, { beforeEl: context.beforeEl, changeType: 'structure' });
+			return;
+		}
+		insertNode(commandId, context.item.element);
+	}
+
+	function onInsertMenuKeyDown(event) {
+		if (!insertState) return;
+		const count = insertState.entries.length;
+		if (event.key === 'ArrowDown') {
+			event.preventDefault();
+			insertState.activeIndex = count ? (insertState.activeIndex + 1) % count : 0;
+			updateInsertActive();
+			return;
+		}
+		if (event.key === 'ArrowUp') {
+			event.preventDefault();
+			insertState.activeIndex = count ? (insertState.activeIndex - 1 + count) % count : 0;
+			updateInsertActive();
+			return;
+		}
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			const entry = insertState.entries[insertState.activeIndex];
+			if (entry) pickInsert(entry.command);
+			return;
+		}
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			closeInsertMenu();
+		}
+	}
+
+	function onInsertMenuClick(event) {
+		const button = event.target.closest && event.target.closest('.nds-menu-item');
+		if (!button) return;
+		if (button.dataset.command) pickInsert(button.dataset.command);
+	}
+
+	function onInsertMenuMove(event) {
+		if (!insertState) return;
+		const button = event.target.closest && event.target.closest('.nds-menu-item');
+		if (!button) return;
+		const index = insertState.buttons.indexOf(button);
+		if (index === -1 || index === insertState.activeIndex) return;
+		insertState.activeIndex = index;
+		updateInsertActive();
+	}
+
+	// ── caret & insertion primitives ────────────────────────────────────────
+
+	function setCaretAt(node, offset) {
+		const range = doc.createRange();
+		range.setStart(node, offset);
+		range.collapse(true);
+		const selection = view.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+	}
+
+	function placeCaret(element, offset) {
+		if (!element || !element.isConnected) return;
+		const target = Math.max(0, offset | 0);
+		surface.focus({ preventScroll: true });
+		const blocks = getEditableBlocks(surface);
+		const index = blocks.indexOf(element);
+		if (index !== -1) {
+			const point = { block: index, offset: target };
+			if (restoreSelection(surface, { anchor: point, focus: point, collapsed: true })) return;
+		}
+		const walker = doc.createTreeWalker(element, view.NodeFilter.SHOW_TEXT);
+		let remaining = target;
+		let node = walker.nextNode();
+		let last = null;
+		while (node) {
+			const length = node.data.length;
+			if (remaining <= length) {
+				setCaretAt(node, remaining);
+				return;
+			}
+			remaining -= length;
+			last = node;
+			node = walker.nextNode();
+		}
+		if (last) {
+			setCaretAt(last, last.data.length);
+			return;
+		}
+		const range = doc.createRange();
+		range.selectNodeContents(element);
+		range.collapse(true);
+		const selection = view.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+	}
+
+	function blockTextLength(element) {
+		let length = 0;
+		for (const run of domToRuns(element)) if (!run.br) length += run.text.length;
+		return length;
+	}
+
+	function placeCaretAfter(element) {
+		if (!element || !element.isConnected) return;
+		if (element.tagName === 'HR' || element.tagName === 'TABLE') {
+			const next = element.nextElementSibling;
+			const blocks = next && next.tagName !== 'HR' && next.tagName !== 'TABLE' ? getEditableBlocks(next) : [];
+			if (blocks.length) {
+				placeCaret(blocks[0], 0);
+				return;
+			}
+			const paragraph = doc.createElement('p');
+			paragraph.appendChild(doc.createElement('br'));
+			element.parentNode.insertBefore(paragraph, element.nextSibling);
+			placeCaret(paragraph, 0);
+			return;
+		}
+		const blocks = getEditableBlocks(element);
+		const target = blocks.length ? blocks[blocks.length - 1] : element;
+		placeCaret(target, blockTextLength(target));
+	}
+
+	function insertInlineAtCaret(paragraph, range) {
+		const fragment = doc.createDocumentFragment();
+		while (paragraph.firstChild) fragment.appendChild(paragraph.firstChild);
+		const anchor = fragment.lastChild;
+		range.insertNode(fragment);
+		if (!anchor) return;
+		range.setStartAfter(anchor);
+		range.collapse(true);
+	}
+
+	function splitBlockTail(blockEl, caretRange) {
+		if (!blockEl.contains(caretRange.startContainer)) return null;
+		const tailRange = doc.createRange();
+		tailRange.selectNodeContents(blockEl);
+		tailRange.setStart(caretRange.startContainer, caretRange.startOffset);
+		const tail = doc.createElement('p');
+		tail.appendChild(tailRange.extractContents());
+		if (!tail.textContent && !tail.querySelector('img,br')) tail.appendChild(doc.createElement('br'));
+		return tail;
+	}
+
+	function hasRealContent(element) {
+		if ((element.textContent || '').trim() !== '') return true;
+		for (const node of element.querySelectorAll('*')) {
+			if (node.tagName === 'BR') continue;
+			if ((node.textContent || '').trim() !== '') return true;
+		}
+		return false;
+	}
+
+	function pruneDeletedShells() {
+		for (const li of [...surface.querySelectorAll('li')].reverse()) {
+			if (!hasRealContent(li)) li.remove();
+		}
+		for (const list of [...surface.querySelectorAll('ul,ol')].reverse()) {
+			if (!list.querySelector('li')) list.remove();
+		}
+	}
+
+	// ── paste ───────────────────────────────────────────────────────────────
+
+	function preAtCaret(node) {
+		const element = node.nodeType === 1 ? node : node.parentElement;
+		return element && element.closest ? element.closest('pre') : null;
+	}
+
+	function offsetInside(element, node, offset) {
+		if (!element.contains(node)) return null;
+		const probe = doc.createRange();
+		probe.selectNodeContents(element);
+		probe.setEnd(node, offset);
+		return probe.toString().length;
+	}
+
+	function pasteIntoPre(pre, text) {
+		const code = pre.querySelector('code') || pre;
+		const selection = view.getSelection();
+		if (!selection || selection.rangeCount === 0) return false;
+		const range = selection.getRangeAt(0);
+		if (!code.contains(range.startContainer)) return false;
+		const full = code.textContent || '';
+		const start = offsetInside(code, range.startContainer, range.startOffset);
+		const end = offsetInside(code, range.endContainer, range.endOffset);
+		if (start === null) return false;
+		const nextText = full.slice(0, start) + text + full.slice(end === null ? full.length : end);
+		code.textContent = '';
+		const node = doc.createTextNode(nextText);
+		code.appendChild(node);
+		if (nextText.endsWith('\n')) code.appendChild(doc.createElement('br'));
+		setCaretAt(node, start + text.length);
+		return true;
+	}
+
+	function constrainPaste(container, scope) {
+		const allowed = [];
+		const collect = node => {
+			const kind = classifyStudioNode(node);
+			if (kind && allowsChild(scope.kind, kind)) {
+				allowed.push(node);
+				return;
+			}
+			for (const child of [...node.children]) collect(child);
+		};
+		for (const node of [...container.children]) collect(node);
+		if (!allowed.length && container.textContent.trim()) {
+			const paragraph = doc.createElement('p');
+			paragraph.textContent = container.textContent.trim();
+			allowed.push(paragraph);
+		}
+		container.replaceChildren(...allowed);
+	}
+
+	function insertPastedBlocks(temp, range) {
+		const saved = saveSelection(surface);
+		const blocks = getEditableBlocks(surface);
+		const blockEl = saved ? blocks[saved.focus.block] || null : null;
+		const nodes = [...temp.childNodes];
+		if (!nodes.length) return;
+
+		if (blockEl && temp.children.length === 1 && temp.firstElementChild.tagName === 'P') {
+			insertInlineAtCaret(temp.firstElementChild, range);
+			return;
+		}
+
+		if (blockEl && isEmptyParagraph(blockEl)) {
+			for (const node of nodes) blockEl.parentNode.insertBefore(node, blockEl);
+			blockEl.remove();
+			placeCaretAfter(nodes[nodes.length - 1]);
+			return;
+		}
+
+		const topBlock = blockEl ? (nearestTopBlock(blockEl, surface) || blockEl) : null;
+		if (!topBlock) {
+			const fragment = doc.createDocumentFragment();
+			for (const node of nodes) fragment.appendChild(node);
+			range.insertNode(fragment);
+			placeCaretAfter(nodes[nodes.length - 1]);
+			return;
+		}
+
+		if (saved.focus.offset <= 0) {
+			for (const node of nodes) topBlock.parentNode.insertBefore(node, topBlock);
+			placeCaretAfter(nodes[nodes.length - 1]);
+			return;
+		}
+
+		if (saved.focus.offset >= blockTextLength(blockEl)) {
+			let anchor = topBlock;
+			for (const node of nodes) {
+				anchor.parentNode.insertBefore(node, anchor.nextSibling);
+				anchor = node;
+			}
+			placeCaretAfter(anchor);
+			return;
+		}
+
+		const tail = splitBlockTail(blockEl, range);
+		let anchor = topBlock;
+		for (const node of nodes) {
+			anchor.parentNode.insertBefore(node, anchor.nextSibling);
+			anchor = node;
+		}
+		if (tail) anchor.parentNode.insertBefore(tail, anchor.nextSibling);
+		placeCaretAfter(anchor);
+	}
+
+	function onPaste(event) {
+		// The table component consumes spreadsheet/TSV paste first; re-inserting the
+		// same payload through the Markdown pipeline would double it.
+		if (event.defaultPrevented) return;
+		if (sourceMode) return;
+		event.preventDefault();
+		flushInput();
+		const current = history[historyIndex];
+		if (current) current.saved = saveSelection(surface);
+
+		const data = event.clipboardData;
+		const html = (data && data.getData('text/html')) || '';
+		const plain = ((data && data.getData('text/plain')) || '').replace(/\r\n?/g, '\n');
+
+		const selection = view.getSelection();
+		if (!selection || selection.rangeCount === 0) return;
+		const range = selection.getRangeAt(0);
+		if (!surface.contains(range.commonAncestorContainer)) return;
+
+		const pre = preAtCaret(range.startContainer);
+		if (pre) {
+			if (pasteIntoPre(pre, plain)) {
+				ensureTrailingSpace();
+				pushHistory();
+				emitChange('input');
+			}
+			return;
+		}
+
+		let markdown = '';
+		if (html.trim()) {
+			const body = new view.DOMParser().parseFromString(html, 'text/html').body;
+			markdown = sanitizePastedHtmlToMarkdown(body);
+			if (!markdown.trim() && plain.trim()) markdown = plain;
+		} else {
+			markdown = plain;
+		}
+		if (!markdown.trim()) return;
+
+		if (!range.collapsed) {
+			range.deleteContents();
+			pruneDeletedShells();
+		}
+
+		const temp = doc.createElement('div');
+		temp.innerHTML = markdownToHtml(markdown, { frontmatter: 'strip' });
+		toEditableBlocks(temp);
+		const scope = nearestScope(range.startContainer, surface);
+		constrainPaste(temp, scope);
+		if (!temp.firstChild) return;
+
+		insertPastedBlocks(temp, range);
+		enhanceTables();
+		ensureTrailingSpace();
+		pushHistory();
+		emitChange('input');
+	}
+
+	function onCut() {
+		flushInput();
+		const current = history[historyIndex];
+		if (current) current.saved = saveSelection(surface);
+	}
+
+	// Code must not carry red spellcheck squiggles. `spellcheck` is a residue
+	// attribute in nui-doc-layout.js, so stamping it never reaches the serializer.
+	function stampCodeSpellcheck() {
+		for (const node of surface.querySelectorAll('pre, code')) {
+			if (node.getAttribute('spellcheck') !== 'false') node.setAttribute('spellcheck', 'false');
+		}
+	}
+
+	// A media figure, a var definition and a divider are non-text blocks inside a
+	// contenteditable surface: a plain caret click near them makes the browser park
+	// the caret in a neighbouring paragraph, snapping selection away from the block.
+	function selectSpecialBlock(event) {
+		if (sourceMode || destroyed) return;
+		const target = event.target;
+		if (!target || !target.closest) return;
+		const special = target.closest('figure.nui-blocks-media, dl.nui-blocks-var, hr');
+		if (!special || !surface.contains(special)) return;
+		if (target.closest('figcaption')) return;
+		event.preventDefault();
+		selectNode({ element: special });
+	}
+
+	// ── canvas events ───────────────────────────────────────────────────────
+
+	function syncCaretSelection() {
+		const saved = saveSelection(surface);
+		if (!saved) return;
+		const block = getEditableBlocks(surface)[saved.focus.block];
+		if (!block) return;
+		const top = nearestTopBlock(block, surface) || block;
+		if (selectedTarget && selectedTarget.element === top) return;
+		selectedTarget = { element: top };
+		clearHoverTarget();
+		paintSelection();
+		refreshTree();
+		refreshBreadcrumbs();
+		syncInspector();
+		scheduleGutterRefresh();
+	}
+
+	function onSelectionChange() {
+		if (sourceMode || destroyed) return;
+		// The surface must own focus: a `selectionchange` fired from the Outline, the
+		// top bar or the inspector must never be read as a canvas caret.
+		if (doc.activeElement !== surface && !surface.contains(doc.activeElement)) {
+			hideInlineBar();
+			return;
+		}
+		if (suppressNextSelectionSync) {
+			suppressNextSelectionSync = false;
+			// Only swallow a bounce from the same explicit selection; a stale flag
+			// (no `selectionchange` arrived at all) must not eat a real caret move.
+			if (Date.now() - lastExplicitSelectAt < 250) return;
+		}
+		const selection = view.getSelection();
+		if (!selection || selection.rangeCount === 0 || !selection.anchorNode) {
+			hideInlineBar();
+			return;
+		}
+		if (!surface.contains(selection.anchorNode)) {
+			hideInlineBar();
+			return;
+		}
+		const saved = saveSelection(surface);
+		if (!saved) {
+			hideInlineBar();
+			return;
+		}
+		if (saved.collapsed) {
+			hideInlineBar();
+			syncCaretSelection();
+		} else {
+			showInlineBar(saved);
+		}
+	}
+
+	function onInput() {
+		for (const paragraph of surface.querySelectorAll('p[data-nde-insertion]')) {
+			if (!isEmptyParagraph(paragraph)) paragraph.removeAttribute('data-nde-insertion');
+		}
+		ensureTrailingSpace();
+		pendingInput = true;
+		if (inputTimer) clearTimeout(inputTimer);
+		inputTimer = setTimeout(flushInput, INPUT_FLUSH_DELAY);
+		checkSlashTrigger();
+		scheduleGutterRefresh();
+	}
+
+	function onTableUpdate(event) {
+		const table = event.target;
+		if (!table || table.tagName !== 'TABLE' || !surface.contains(table)) return;
+		event.stopPropagation();
+		const type = event.detail && event.detail.type;
+		if (type === 'content') {
+			// Cell typing already arrived as the surface's input event; the table's
+			// debounce is the flush trigger, not a second change.
+			flushInput();
+			return;
+		}
+		if (inputTimer) {
+			clearTimeout(inputTimer);
+			inputTimer = null;
+		}
+		pendingInput = false;
+		ensureTrailingSpace();
+		pushHistory();
+		refreshTree();
+		inspectorRevision += 1;
+		syncInspector();
+		emitChange(type || 'table');
+	}
+
+	function onTableSelection(event) {
+		if (!event.target || event.target.tagName !== 'TABLE' || !surface.contains(event.target)) return;
+		event.stopPropagation();
+	}
+
+	function onKeyDown(event) {
+		if (sourceMode) return;
+		const target = event.target;
+		if (target === surface || (target && surface.contains && surface.contains(target))) hideGapLine();
+		if (target && target.closest) {
+			// Native editing inside a control the studio does not own must survive:
+			// the inspector's fields, the link field and any text input keep their own
+			// undo stack and their own shortcuts.
+			if (target.closest('.nds-inspector-body, .nds-insert-menu, .nds-link-bar')) return;
+		}
+		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+
+		if (menuState) {
+			const count = menuState.items.length;
+			if (event.key === 'ArrowDown') {
+				event.preventDefault();
+				menuState.activeIndex = count ? (menuState.activeIndex + 1) % count : 0;
+				updateActiveMenuItem();
+				return;
+			}
+			if (event.key === 'ArrowUp') {
+				event.preventDefault();
+				menuState.activeIndex = count ? (menuState.activeIndex - 1 + count) % count : 0;
+				updateActiveMenuItem();
+				return;
+			}
+			if (event.key === 'Enter' || event.key === 'Tab') {
+				event.preventDefault();
+				const item = menuState.items[menuState.activeIndex];
+				if (item) commitSlashCommand(item.id);
+				return;
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				closeSlashMenu();
+				return;
+			}
+		}
+
+		const mod = event.ctrlKey || event.metaKey;
+		const key = (event.key || '').toLowerCase();
+
+		if (mod && !event.shiftKey && !event.altKey && key === 'z') {
+			event.preventDefault();
+			undo();
+			return;
+		}
+		if ((mod && event.shiftKey && key === 'z') || (mod && !event.shiftKey && !event.altKey && key === 'y')) {
+			event.preventDefault();
+			redo();
+			return;
+		}
+
+		const insideSurface = target === surface || (target && surface.contains(target));
+		if (!insideSurface) return;
+
+		if (event.key === 'Tab' && !mod && !event.altKey) {
+			const block = currentBlock();
+			if (block && block.tagName === 'LI') {
+				event.preventDefault();
+				flushInput();
+				const saved = saveSelection(surface);
+				const offset = saved && saved.collapsed ? saved.focus.offset : 0;
+				const current = history[historyIndex];
+				if (current) current.saved = saved;
+				const result = event.shiftKey ? outdentListItem(block, doc) : indentListItem(block, doc);
+				if (result.changed) {
+					ensureTrailingSpace();
+					placeCaret(result.focusEl, offset);
+					pushHistory();
+					emitChange('input');
+				}
+				return;
+			}
+		}
+
+		if (mod && !event.shiftKey && !event.altKey && key === 'b') {
+			event.preventDefault();
+			applyInlineFormat('strong');
+			return;
+		}
+		if (mod && !event.shiftKey && !event.altKey && key === 'i') {
+			event.preventDefault();
+			applyInlineFormat('em');
+			return;
+		}
+		if (mod && !event.shiftKey && !event.altKey && key === 'e') {
+			event.preventDefault();
+			applyInlineFormat('code');
+			return;
+		}
+		if (mod && !event.shiftKey && !event.altKey && key === 'k') {
+			event.preventDefault();
+			openLinkBar();
+			return;
+		}
+		if (event.key === 'Escape') {
+			if (linkBar.style.display !== 'none') {
+				closeLinkBar(true);
+				return;
+			}
+			hideInlineBar();
+		}
+	}
+
+	function onDocumentPointerDown(event) {
+		if (insertState && !insertMenu.contains(event.target) && !gapLine.contains(event.target)) closeInsertMenu();
+		if (menuState && !slashMenu.contains(event.target)) closeSlashMenu();
+		if (linkBar.style.display !== 'none' && !toolbar.contains(event.target)) closeLinkBar(false);
+	}
+
+	function onViewportChange() {
+		if (toolbar.open) positionInlineBar();
+		if (menuState) positionSlashMenu(menuState.blockEl);
+		for (const api of tableEditors) api.position();
+		scheduleGutterRefresh();
+	}
+
+	// ── source mode ─────────────────────────────────────────────────────────
+
+	function sourceEditorValue() {
+		return sourceEditor.value.replace(/\r\n|\r|\n/g, sourceEol);
+	}
+
+	function setSourceMode(active) {
+		const next = Boolean(active);
+		if (next === sourceMode) return;
+		if (next) {
+			flushInput();
+			closeSlashMenu();
+			closeInsertMenu();
+			closeLinkBar(false);
+			hideInlineBar();
+			clearHoverTarget();
+			hideGapLine();
+			sourceBeforeEdit = serialize();
+			sourceEol = sourceBeforeEdit.includes('\r\n') ? '\r\n' : (sourceBeforeEdit.includes('\r') ? '\r' : '\n');
+			sourceEditor.value = sourceBeforeEdit;
+			sourceMode = true;
+			sourceEditor.hidden = false;
+			host.dataset.ndsSource = 'true';
+			sourceToggle.button.setAttribute('aria-pressed', 'true');
+			sourceToggle.button.setAttribute('aria-label', 'Return to visual editor');
+			sourceToggle.button.setAttribute('title', 'Return to visual editor');
+			sourceEditor.focus({ preventScroll: true });
+			scheduleGutterRefresh();
+			return;
+		}
+		const nextSource = sourceEditorValue();
+		const changed = nextSource !== sourceBeforeEdit;
+		sourceMode = false;
+		sourceEditor.hidden = true;
+		delete host.dataset.ndsSource;
+		sourceToggle.button.setAttribute('aria-pressed', 'false');
+		sourceToggle.button.setAttribute('aria-label', 'Edit Markdown source');
+		sourceToggle.button.setAttribute('title', 'Edit Markdown source');
+		if (changed) {
+			load(nextSource);
+			emitChange('source');
+		} else {
+			surface.focus({ preventScroll: true });
+			for (const api of tableEditors) api.position();
+			scheduleGutterRefresh();
+		}
+	}
+
+	function isSourceMode() {
+		return sourceMode;
+	}
+
+	// ── serialization & load ────────────────────────────────────────────────
+
+	function serializeDetailed() {
+		if (sourceMode) return { markdown: sourceEditorValue(), edited: true, losses: [] };
+		flushInput();
+		return serializeStudioDocument(surface, sourceContext, frontmatterState);
+	}
+
+	function serialize() {
+		const result = serializeDetailed();
+		if (result.losses.length) {
+			const signature = JSON.stringify(result.losses);
+			if (signature !== lastLossSignature) {
+				lastLossSignature = signature;
+				host.dispatchEvent(new CustomEvent('nui-doc-losses', {
+					bubbles: true,
+					detail: { losses: result.losses }
+				}));
+			}
+			showNotice(`Saved with ${result.losses.length} unsupported node${result.losses.length === 1 ? '' : 's'} kept as source text.`);
+		}
+		return result.markdown;
+	}
+
+	function load(markdown) {
+		if (typeof markdown !== 'string') throw new TypeError('load needs a Markdown string');
+		if (inputTimer) {
+			clearTimeout(inputTimer);
+			inputTimer = null;
+		}
+		pendingInput = false;
+		sourceMode = false;
+		sourceEditor.hidden = true;
+		delete host.dataset.ndsSource;
+		sourceToggle.button.setAttribute('aria-pressed', 'false');
+		closeSlashMenu();
+		closeInsertMenu();
+		closeLinkBar(false);
+		hideInlineBar();
+		hideGapLine();
+		destroyTableEditors();
+		lastSelection = null;
+		pendingDrop = null;
+		draggedItem = null;
+
+		surface.innerHTML = markdownToHtml(markdown, { frontmatter: 'strip', sourceMap: true });
+		toEditableBlocks(surface);
+		ensureTrailingSpace();
+		sourceContext = createSourceContext(markdown, { surface });
+		frontmatterState = parseStudioFrontmatter(sourceContext);
+		sourceEditor.value = markdown;
+		sourceBeforeEdit = markdown;
+		enhanceTables();
+		stampCodeSpellcheck();
+		lastLossSignature = '';
+
+		history = [{
+			html: snapshotHtml(),
+			stateSignature: frontmatterSignature(),
+			saved: null,
+			frontmatterState: structuredClone(frontmatterState)
+		}];
+		historyIndex = 0;
+		syncUndoButtons();
+
+		selectedTarget = null;
+		inspectorRevision += 1;
+		inspectorKey = '';
+		clearHoverTarget();
+		paintSelection();
+		refreshTree();
+		const firstSection = surface.querySelector('.nui-blocks-section');
+		if (firstSection) selectedTarget = { element: firstSection };
+		else if (frontmatterState.exists) selectedTarget = { kind: 'frontmatter' };
+		else {
+			const firstNode = [...surface.children].find(child => classifyStudioNode(child));
+			if (firstNode) selectedTarget = { element: firstNode };
+		}
+		paintSelection();
+		refreshBreadcrumbs();
+		if (selectedTarget && selectedTarget.element) {
+			expandAncestors(selectedTarget.element);
+			refreshTree();
+		}
+		syncInspector(true);
+		scheduleGutterRefresh();
+	}
+
+	// ── wiring ──────────────────────────────────────────────────────────────
+
+	on(surface, 'input', onInput);
+	on(surface, 'paste', onPaste);
+	on(surface, 'cut', onCut);
+	on(surface, 'mousedown', selectSpecialBlock);
+	on(surface, 'click', selectSpecialBlock);
+	on(surface, 'nui-change', onTableUpdate);
+	on(surface, 'nui-selection-change', onTableSelection);
+	on(host, 'keydown', onKeyDown);
+
+	on(canvasWrap, 'pointermove', onCanvasPointerMove, { passive: true });
+	on(canvasWrap, 'mousemove', onCanvasPointerMove, { passive: true });
+	on(canvasWrap, 'mouseleave', () => {
+		if (!insertState || !insertState.fromGap) hideGapLine();
+	});
+	on(canvasWrap, 'scroll', () => hideGapLine(), { passive: true });
+
+	for (const [splitter, which] of [[railSplitter, 'rail'], [inspectorSplitter, 'inspector']]) {
+		on(splitter, 'pointerdown', event => beginResize(event, which));
+		on(splitter, 'pointermove', moveResize);
+		on(splitter, 'pointerup', endResize);
+		on(splitter, 'pointercancel', endResize);
+		on(splitter, 'lostpointercapture', endResize);
+		on(splitter, 'dblclick', event => { event.preventDefault(); resetPaneWidth(which); });
+		on(splitter, 'keydown', event => nudgePane(which, event));
+	}
+
+	on(gapLine, 'mousedown', event => event.preventDefault());
+	on(gapLine, 'click', event => {
+		event.preventDefault();
+		openGapInsert(event);
+	});
+
+	on(sourceEditor, 'input', () => emitChange('source'));
+
+	on(toolbar, 'pointerdown', captureToolbarSelection);
+	on(toolbar, 'mousedown', onToolbarMouseDown);
+	on(toolbar, 'click', onToolbarClick);
+	on(linkInput, 'keydown', event => {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			commitLink();
+			return;
+		}
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			closeLinkBar(true);
+		}
+	});
+	on(linkInput, 'input', () => linkInput.setCustomValidity(''));
+
+	on(slashMenu, 'mousedown', event => event.preventDefault());
+	on(slashMenu, 'mousemove', onSlashMenuMove);
+	on(slashMenu, 'click', onSlashMenuClick);
+
+	on(insertMenu, 'keydown', onInsertMenuKeyDown);
+	on(insertMenu, 'mousemove', onInsertMenuMove);
+	on(insertMenu, 'click', onInsertMenuClick);
+
+	on(doc, 'selectionchange', onSelectionChange);
+	on(doc, 'pointerdown', onDocumentPointerDown);
+	on(view, 'resize', onViewportChange);
+	on(view, 'scroll', onViewportChange, { capture: true, passive: true });
+
+	const resizeObserver = typeof view.ResizeObserver === 'function'
+		? new view.ResizeObserver(onViewportChange)
+		: null;
+	if (resizeObserver) {
+		resizeObserver.observe(host);
+		resizeObserver.observe(canvasWrap);
+	}
+
+	// ── public surface ──────────────────────────────────────────────────────
+
+	function destroy() {
+		if (destroyed) return;
+		destroyed = true;
+		cancelGapFrame();
+		cancelGutterFrame();
+		if (gutterDrag) finishGutterDrag();
+		clearGutterBars();
+		if (resizeState) {
+			resizeState.splitter.classList.remove('is-resizing');
+			host.classList.remove('is-resizing');
+			resizeState = null;
+		}
+		hideGapLine();
+		if (inputTimer) {
+			clearTimeout(inputTimer);
+			inputTimer = null;
+		}
+		if (noticeTimer) {
+			clearTimeout(noticeTimer);
+			noticeTimer = null;
+		}
+		for (const [target, type, handler, options] of listeners) target.removeEventListener(type, handler, options);
+		listeners.length = 0;
+		if (resizeObserver) resizeObserver.disconnect();
+		destroyTableEditors();
+		closeSlashMenu();
+		closeInsertMenu();
+		clearHoverTarget();
+		menuState = null;
+		insertState = null;
+		draggedItem = null;
+		pendingDrop = null;
+		history = [];
+		historyIndex = -1;
+		host.textContent = '';
+	}
+
+	load('');
+
+	return {
+		load,
+		serialize,
+		serializeDetailed,
+		setProfile,
+		getProfile: () => profile,
+		setSourceMode,
+		isSourceMode,
+		setRailOpen,
+		isRailOpen,
+		setInspectorOpen,
+		isInspectorOpen,
+		selectNode,
+		undo,
+		redo,
+		getElement: () => surface,
+		destroy
+	};
+}
+
+class NuiDocStudio extends HTMLElement {
+	constructor() {
+		super();
+		this._studio = null;
+		this._initialMarkdown = null;
+	}
+
+	connectedCallback() {
+		if (this._studio) return;
+		if (this._initialMarkdown === null) {
+			const source = this.querySelector('script[type="text/markdown"]');
+			this._initialMarkdown = source ? source.textContent : '';
+		}
+		this._studio = setupStudio(this);
+		if (this._initialMarkdown) this._studio.load(this._initialMarkdown);
+	}
+
+	disconnectedCallback() {
+		if (this._studio) {
+			this._studio.destroy();
+			this._studio = null;
+		}
+	}
+
+	load(markdown) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.load(markdown);
+	}
+
+	serialize() {
+		return this._studio ? this._studio.serialize() : '';
+	}
+
+	serializeDetailed() {
+		return this._studio ? this._studio.serializeDetailed() : { markdown: '', edited: false, losses: [] };
+	}
+
+	setProfile(profile) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.setProfile(profile);
+	}
+
+	getProfile() {
+		return this._studio ? this._studio.getProfile() : 'web';
+	}
+
+	setSourceMode(active) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.setSourceMode(active);
+	}
+
+	isSourceMode() {
+		return this._studio ? this._studio.isSourceMode() : false;
+	}
+
+	setRailOpen(open) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.setRailOpen(open);
+	}
+
+	isRailOpen() {
+		return this._studio ? this._studio.isRailOpen() : false;
+	}
+
+	setInspectorOpen(open) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.setInspectorOpen(open);
+	}
+
+	isInspectorOpen() {
+		return this._studio ? this._studio.isInspectorOpen() : false;
+	}
+
+	selectNode(target) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.selectNode(target);
+	}
+
+	undo() {
+		return this._studio ? this._studio.undo() : false;
+	}
+
+	redo() {
+		return this._studio ? this._studio.redo() : false;
+	}
+
+	destroy() {
+		if (this._studio) {
+			this._studio.destroy();
+			this._studio = null;
+		}
+	}
+}
+
+if (!customElements.get('nui-doc-studio')) {
+	customElements.define('nui-doc-studio', NuiDocStudio);
+}
+
+export { NuiDocStudio };
+export default NuiDocStudio;
