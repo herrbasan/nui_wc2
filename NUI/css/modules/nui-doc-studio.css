@@ -1309,6 +1309,29 @@ nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section::afte
 	font-variant-numeric: tabular-nums;
 }
 
+/* ── Fixed-width document mode (settings dialog) ────────────────────────── */
+
+/* Dropping the `doc` container registration disables the theme's responsive
+   @container rules (column stacking, gallery reflow): the document keeps its
+   authored layout at the exact measure and the desk scrolls horizontally
+   instead. The overlay host grows with the sheet so gutter, gap lines and
+   drop markers stay glued to the content while it scrolls. */
+nui-doc-studio[data-nds-fixed-width="true"] .nds-canvas-wrap {
+	overflow-x: auto;
+}
+
+nui-doc-studio[data-nds-fixed-width="true"] .nds-overlay-host {
+	align-self: flex-start;
+	width: fit-content;
+	min-width: 100%;
+}
+
+nui-doc-studio[data-nds-fixed-width="true"] .nds-surface {
+	container: none;
+	width: var(--nds-doc-width, 54rem);
+	max-width: none;
+}
+
 /* ── Source mode ─────────────────────────────────────────────────────────── */
 
 nui-doc-studio[data-nds-source="true"] .nds-surface,
@@ -1482,6 +1505,77 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 		opacity: 0;
 		transform: translateY(0.5rem);
 	}
+}
+
+/* ── Settings dialog ─────────────────────────────────────────────────────── */
+
+/* The settings dialog is an nui-dialog in page mode: the component builds the
+   header, scrollable main and footer, and the theme paints their chrome. The
+   page shell defaults to 90vw/90vh — a settings form only needs a thin
+   surface, so the dialog is narrowed and content-sized. */
+nui-doc-studio .nds-settings dialog {
+	width: 24rem;
+	max-width: 90vw;
+	/* fit-content, not auto: the native dialog's UA `inset: 0` stretches an
+	   auto-height fixed element to the viewport, clamped by max-height. */
+	height: fit-content;
+	max-height: 80vh;
+}
+
+.nds-settings-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-half);
+}
+
+.nds-settings-row {
+	display: flex;
+	align-items: center;
+	min-height: var(--nds-control-h);
+}
+
+.nds-settings-note {
+	margin: 0 0 var(--nui-space-half);
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+	line-height: 1.5;
+}
+
+.nds-settings-field {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+	padding-top: var(--nui-space-half);
+}
+
+.nds-settings-label {
+	flex: 1;
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+}
+
+.nds-settings-field nui-input {
+	width: 5.5rem;
+}
+
+.nds-settings-unit {
+	color: var(--color-text-subtle);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+}
+
+.nds-settings .is-disabled {
+	opacity: 0.45;
+}
+
+.nds-settings-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--nui-space-half);
+	padding: var(--nui-space-half) var(--nui-space);
+	border-top: var(--border-thickness) solid var(--border-shade1);
 }
 
 /* ── Scrollbars: thin, quiet, only where panels scroll ──────────────────── */

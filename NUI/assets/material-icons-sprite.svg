@@ -359,6 +359,9 @@
   <symbol id="task_alt" viewBox="0 0 24 24">
 <ns0:path xmlns:ns0="http://www.w3.org/2000/svg" d="M22,5.18L10.59,16.6l-4.24-4.24l1.41-1.41l2.83,2.83l10-10L22,5.18z M19.79,10.22C19.92,10.79,20,11.39,20,12 c0,4.42-3.58,8-8,8s-8-3.58-8-8c0-4.42,3.58-8,8-8c1.58,0,3.04,0.46,4.28,1.25l1.44-1.44C16.1,2.67,14.13,2,12,2C6.48,2,2,6.48,2,12 c0,5.52,4.48,10,10,10s10-4.48,10-10c0-1.19-0.22-2.33-0.6-3.39L19.79,10.22z" fill="currentColor" />
   </symbol>
+  <symbol id="tune" viewBox="0 0 24 24">
+<ns0:path xmlns:ns0="http://www.w3.org/2000/svg" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z" fill="currentColor" />
+  </symbol>
   <symbol id="undo" viewBox="0 0 24 24">
 <ns0:path xmlns:ns0="http://www.w3.org/2000/svg" d="M280-200v-80h284q63 0 109.5-40T720-420q0-60-46.5-100T564-560H312l104 104-56 56-200-200 200-200 56 56-104 104h252q97 0 166.5 63T800-420q0 94-69.5 157T564-200H280Z" transform="translate(-0.0,24.0) scale(0.025,0.025)" fill="currentColor" />
   </symbol>

@@ -173,6 +173,8 @@ function setupStudio(host) {
 	let lastLossSignature = '';
 	let destroyed = false;
 	let resizeState = null;
+	let settings = { fixedWidth: false, docWidth: 54 };
+	let settingsSeq = 0;
 	let activeGap = null;
 	let gapFrame = 0;
 	let gapPointerEvent = null;
@@ -202,6 +204,7 @@ function setupStudio(host) {
 	host.dataset.ndsRail = 'closed';
 	host.dataset.ndsInspector = 'open';
 	host.dataset.ndsProfile = profile;
+	host.dataset.ndsFixedWidth = 'false';
 
 	const topbar = make(doc, 'div', 'nds-topbar');
 	const topbarLeft = make(doc, 'div', 'nds-topbar-group');
@@ -265,15 +268,21 @@ function setupStudio(host) {
 	const sourceToggle = iconButton('code', 'Edit Markdown source', () => setSourceMode(!sourceMode));
 	sourceToggle.button.setAttribute('aria-pressed', 'false');
 
-	const inspectorToggle = iconButton('settings', 'Toggle inspector', () => {
+	const topbarDivider2 = make(doc, 'span', 'nds-topbar-divider');
+	topbarDivider2.setAttribute('aria-hidden', 'true');
+
+	const topbarDivider3 = make(doc, 'span', 'nds-topbar-divider');
+	topbarDivider3.setAttribute('aria-hidden', 'true');
+
+	// The gear belongs to the settings dialog; the inspector wears `tune`
+	// (sliders = adjusting object properties), matching its pane header.
+	const settingsButton = iconButton('settings', 'Studio settings', () => openSettingsDialog());
+	const inspectorToggle = iconButton('tune', 'Toggle inspector', () => {
 		setInspectorOpen(host.dataset.ndsInspector !== 'open');
 	});
 	inspectorToggle.button.setAttribute('aria-pressed', 'true');
 
-	const topbarDivider2 = make(doc, 'span', 'nds-topbar-divider');
-	topbarDivider2.setAttribute('aria-hidden', 'true');
-
-	topbarRight.append(profileGroup, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap);
+	topbarRight.append(profileGroup, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap, topbarDivider3, settingsButton.wrap);
 
 	const workspace = make(doc, 'div', 'nds-workspace');
 
@@ -300,7 +309,7 @@ function setupStudio(host) {
 	const inspector = make(doc, 'div', 'nds-inspector');
 	const inspectorHeader = make(doc, 'div', 'nds-pane-header nds-inspector-header');
 	const inspectorTitle = make(doc, 'span', 'nds-pane-title');
-	const inspectorTitleIcon = icon(doc, 'settings');
+	const inspectorTitleIcon = icon(doc, 'tune');
 	const inspectorTitleLabel = make(doc, 'span');
 	inspectorTitleLabel.textContent = 'Properties';
 	inspectorTitle.append(inspectorTitleIcon, inspectorTitleLabel);
@@ -366,6 +375,119 @@ function setupStudio(host) {
 	sourceEditor.setAttribute('aria-label', 'Markdown source');
 	sourceEditor.hidden = true;
 	canvasWrap.appendChild(sourceEditor);
+
+	// ── settings dialog ─────────────────────────────────────────────────────
+	// An nui-dialog in page mode: the component builds the header (title +
+	// close), the scrollable main and the footer buttons from `data-buttons`,
+	// and supplies showModal/close. Reset lives in the body because footer
+	// buttons close the dialog, and applying defaults should not.
+
+	const settingsDialogEl = doc.createElement('nui-dialog');
+	settingsDialogEl.setAttribute('mode', 'page');
+	settingsDialogEl.setAttribute('title', 'Studio settings');
+	settingsDialogEl.className = 'nds-settings';
+	settingsDialogEl.setAttribute('data-buttons', JSON.stringify([
+		{ id: 'done', label: 'Done', type: 'primary', value: 'done' }
+	]));
+
+	const settingsBody = make(doc, 'div', 'nds-settings-body');
+
+	const fixedRow = make(doc, 'div', 'nds-settings-row');
+	const fixedSwitch = doc.createElement('nui-checkbox');
+	fixedSwitch.setAttribute('variant', 'switch');
+	const fixedInput = doc.createElement('input');
+	fixedInput.type = 'checkbox';
+	fixedInput.id = `nds-fixed-width-${++settingsSeq}`;
+	const fixedLabel = doc.createElement('label');
+	fixedLabel.setAttribute('for', fixedInput.id);
+	fixedLabel.textContent = 'Fixed document width';
+	fixedSwitch.append(fixedInput, fixedLabel);
+	fixedRow.appendChild(fixedSwitch);
+
+	const fixedNote = make(doc, 'p', 'nds-settings-note');
+	fixedNote.textContent = 'Keep the authored layout at an exact measure. Content wider than the desk scrolls horizontally instead of stacking columns.';
+
+	const widthRow = make(doc, 'div', 'nds-settings-field');
+	const widthLabel = make(doc, 'label', 'nds-settings-label');
+	widthLabel.textContent = 'Document width';
+	const widthWrap = doc.createElement('nui-input');
+	widthWrap.setAttribute('size', 'small');
+	const widthInput = doc.createElement('input');
+	widthInput.type = 'number';
+	widthInput.min = '24';
+	widthInput.max = '160';
+	widthInput.step = '1';
+	widthInput.setAttribute('aria-label', 'Document width in rem');
+	widthWrap.appendChild(widthInput);
+	const widthUnit = make(doc, 'span', 'nds-settings-unit');
+	widthUnit.textContent = 'rem';
+	widthRow.append(widthLabel, widthWrap, widthUnit);
+
+	const resetRow = make(doc, 'div', 'nds-settings-row');
+	const resetButton = doc.createElement('nui-button');
+	resetButton.setAttribute('size', 'small');
+	resetButton.setAttribute('variant', 'ghost');
+	const resetInner = doc.createElement('button');
+	resetInner.type = 'button';
+	resetInner.textContent = 'Reset to defaults';
+	resetButton.appendChild(resetInner);
+	resetRow.appendChild(resetButton);
+
+	settingsBody.append(fixedRow, fixedNote, widthRow, resetRow);
+	settingsDialogEl.appendChild(settingsBody);
+	host.appendChild(settingsDialogEl);
+
+	// The dialog's inner NUI components (checkbox, input) dispatch their own
+	// bubbling `nui-change` events. Left alone they reach the host, where the
+	// embedding page reads them as document edits. The library's own tag input
+	// stops this exact leak at the component boundary (nui.js #3639).
+	on(settingsDialogEl, 'nui-change', event => event.stopPropagation());
+	on(settingsDialogEl, 'change', event => event.stopPropagation());
+	on(settingsDialogEl, 'input', event => event.stopPropagation());
+
+	function syncSettingsControls() {
+		fixedInput.checked = settings.fixedWidth;
+		widthInput.value = String(settings.docWidth);
+		widthWrap.classList.toggle('is-disabled', !settings.fixedWidth);
+		widthInput.disabled = !settings.fixedWidth;
+		widthLabel.classList.toggle('is-disabled', !settings.fixedWidth);
+	}
+
+	function applySettings() {
+		host.dataset.ndsFixedWidth = String(settings.fixedWidth);
+		if (settings.fixedWidth) host.style.setProperty('--nds-doc-width', `${settings.docWidth}rem`);
+		else host.style.removeProperty('--nds-doc-width');
+		scheduleGutterRefresh();
+		host.dispatchEvent(new CustomEvent('nui-doc-settings', { detail: { ...settings }, bubbles: true }));
+	}
+
+	function openSettingsDialog() {
+		syncSettingsControls();
+		settingsDialogEl.showModal();
+	}
+
+	on(fixedInput, 'change', () => {
+		settings.fixedWidth = fixedInput.checked;
+		applySettings();
+		syncSettingsControls();
+	});
+
+	on(widthInput, 'change', () => {
+		const parsed = Number.parseFloat(widthInput.value);
+		if (Number.isNaN(parsed)) {
+			widthInput.value = String(settings.docWidth);
+			return;
+		}
+		settings.docWidth = Math.min(160, Math.max(24, parsed));
+		widthInput.value = String(settings.docWidth);
+		applySettings();
+	});
+
+	on(resetInner, 'click', () => {
+		settings = { fixedWidth: false, docWidth: 54 };
+		applySettings();
+		syncSettingsControls();
+	});
 
 	function makeSplitter(which, label) {
 		const el = make(doc, 'div', 'nds-splitter');
@@ -1180,7 +1302,7 @@ function setupStudio(host) {
 
 	function updateInspectorHeader() {
 		if (!selectedTarget) {
-			inspectorTitleIcon.setAttribute('name', 'settings');
+			inspectorTitleIcon.setAttribute('name', 'tune');
 			inspectorTitleLabel.textContent = 'Properties';
 			return;
 		}
@@ -1197,7 +1319,7 @@ function setupStudio(host) {
 				info = { label: described.shortLabel || described.label, icon: described.icon };
 			}
 		}
-		inspectorTitleIcon.setAttribute('name', info.icon || 'settings');
+		inspectorTitleIcon.setAttribute('name', info.icon || 'tune');
 		inspectorTitleLabel.textContent = info.label || 'Properties';
 	}
 
@@ -3467,6 +3589,17 @@ function setupStudio(host) {
 		setInspectorOpen,
 		isInspectorOpen,
 		selectNode,
+		getSettings: () => ({ ...settings }),
+		setSettings(next) {
+			if (!next || typeof next !== 'object') throw new TypeError('setSettings needs an object');
+			if (next.fixedWidth !== undefined) settings.fixedWidth = Boolean(next.fixedWidth);
+			if (next.docWidth !== undefined) {
+				const parsed = Number(next.docWidth);
+				if (Number.isNaN(parsed)) throw new TypeError('docWidth must be a number (rem)');
+				settings.docWidth = Math.min(160, Math.max(24, parsed));
+			}
+			applySettings();
+		},
 		undo,
 		redo,
 		getElement: () => surface,
@@ -3545,6 +3678,15 @@ class NuiDocStudio extends HTMLElement {
 
 	isInspectorOpen() {
 		return this._studio ? this._studio.isInspectorOpen() : false;
+	}
+
+	getSettings() {
+		return this._studio ? this._studio.getSettings() : { fixedWidth: false, docWidth: 54 };
+	}
+
+	setSettings(next) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.setSettings(next);
 	}
 
 	selectNode(target) {
