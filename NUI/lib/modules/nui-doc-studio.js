@@ -270,7 +270,10 @@ function setupStudio(host) {
 	});
 	inspectorToggle.button.setAttribute('aria-pressed', 'true');
 
-	topbarRight.append(profileGroup, sourceToggle.wrap, inspectorToggle.wrap);
+	const topbarDivider2 = make(doc, 'span', 'nds-topbar-divider');
+	topbarDivider2.setAttribute('aria-hidden', 'true');
+
+	topbarRight.append(profileGroup, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap);
 
 	const workspace = make(doc, 'div', 'nds-workspace');
 
@@ -1030,7 +1033,7 @@ function setupStudio(host) {
 		path.forEach((node, index) => {
 			if (index) {
 				const separator = make(doc, 'span', 'nds-crumb-sep');
-				separator.textContent = '›';
+				separator.appendChild(icon(doc, 'chevron_right'));
 				breadcrumbs.appendChild(separator);
 			}
 			const crumb = makeCrumb(node, index === path.length - 1);

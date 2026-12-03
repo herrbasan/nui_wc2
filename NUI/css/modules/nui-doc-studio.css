@@ -7,6 +7,15 @@
    ============================================================================= */
 
 nui-doc-studio {
+	/* One spacing rhythm for the whole frame: every chrome control is 2rem
+	   tall, every list row 2.25rem, every pane header 2.5rem, the bar 3rem.
+	   Chrome that mixes micro-heights reads as dense even when it isn't. */
+	--nds-bar-h: 3rem;
+	--nds-pane-h: 2.5rem;
+	--nds-control-h: 2rem;
+	--nds-row-h: 2.25rem;
+	--nds-indent: 1rem;
+
 	display: flex;
 	flex-direction: column;
 	border: var(--border-thickness) solid var(--border-shade2);
@@ -29,10 +38,10 @@ nui-doc-studio {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--nui-space-half);
-	min-height: 2.75rem;
-	padding: var(--nui-space-eighth) var(--nui-space-half) var(--nui-space-eighth) var(--nui-space-quarter);
+	min-height: var(--nds-bar-h);
+	padding: 0 var(--nui-space-half);
 	background: var(--color-base);
-	border-bottom: var(--border-thickness) solid var(--border-shade2);
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
 	box-sizing: border-box;
 	flex: 0 0 auto;
 }
@@ -47,9 +56,9 @@ nui-doc-studio {
 .nds-topbar-divider {
 	flex: 0 0 auto;
 	width: var(--border-thickness);
-	height: 1.1rem;
+	height: 1.25rem;
 	background: var(--border-shade2);
-	margin: 0 var(--nui-space-eighth);
+	margin: 0 var(--nui-space-quarter);
 }
 
 .nds-breadcrumbs {
@@ -70,7 +79,7 @@ nui-doc-studio {
 	align-items: center;
 	gap: var(--nui-space-eighth);
 	flex: 0 0 auto;
-	min-height: 1.5rem;
+	min-height: var(--nds-control-h);
 	padding: 0 var(--nui-space-half);
 	border: none;
 	border-radius: var(--border-radius2);
@@ -78,7 +87,7 @@ nui-doc-studio {
 	color: var(--color-text-dim);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
-	line-height: 1.6;
+	line-height: 1;
 	cursor: pointer;
 	white-space: nowrap;
 	transition: background-color 120ms ease, color 120ms ease;
@@ -97,20 +106,26 @@ nui-doc-studio {
 /* The current object reads as a quiet chip, not as bold text floating in the
    bar: a filled step tells the eye where the path ends without shouting. */
 .nds-crumb[aria-current="true"] {
-	background: color-mix(in srgb, var(--color-highlight) 12%, transparent);
+	background: var(--color-shade2);
 	color: var(--color-text);
 	font-weight: 600;
 }
 
 .nds-crumb[aria-current="true"]:hover {
-	background: color-mix(in srgb, var(--color-highlight) 18%, transparent);
+	background: var(--color-shade3);
 }
 
 .nds-crumb-sep {
 	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
 	color: var(--color-text-subtle);
-	font-size: var(--font-size-xsmall);
 	user-select: none;
+}
+
+.nds-crumb-sep nui-icon {
+	width: 0.9rem;
+	height: 0.9rem;
 }
 
 /* Quiet ghost chrome: the toolbar never competes with the canvas. The compound
@@ -120,10 +135,10 @@ nui-doc-studio nui-button .nds-icon-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 1.75rem;
-	height: 1.75rem;
-	min-width: 1.75rem;
-	min-height: 1.75rem;
+	width: var(--nds-control-h);
+	height: var(--nds-control-h);
+	min-width: var(--nds-control-h);
+	min-height: var(--nds-control-h);
 	background: transparent;
 	border: none;
 	border-radius: var(--border-radius2);
@@ -157,15 +172,15 @@ nui-doc-studio nui-button .nds-icon-btn:disabled:hover {
 	color: inherit;
 }
 
-/* Active toggles read as a soft tint, never as a filled accent block: the point
-   is to mark state, not to shout. */
+/* Active toggles read as a solid shade step with an accent glyph: state is
+   marked by surface, not by a translucent accent wash. */
 .nds-icon-btn[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--color-highlight) 14%, transparent);
+	background: var(--color-shade2);
 	color: var(--color-highlight);
 }
 
 .nds-icon-btn[aria-pressed="true"]:hover {
-	background: color-mix(in srgb, var(--color-highlight) 22%, transparent);
+	background: var(--color-shade3);
 	color: var(--color-highlight);
 }
 
@@ -182,7 +197,7 @@ nui-doc-studio nui-button .nds-icon-btn:disabled:hover {
 	padding: 2px;
 	border: none;
 	border-radius: var(--border-radius3);
-	background: color-mix(in srgb, var(--color-shade3) 60%, transparent);
+	background: var(--color-shade2);
 	/* The track sits slightly below the bar: an inset shadow sells the groove
 	   without a single extra element. */
 	box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shadow-color) 20%, transparent);
@@ -192,8 +207,9 @@ nui-doc-studio nui-button .nds-icon-btn:disabled:hover {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.3rem;
+	gap: 0.35rem;
 	min-width: 0;
+	min-height: var(--nds-control-h);
 	padding: 0 var(--nui-space-half);
 	border: none;
 	border-radius: calc(var(--border-radius3) - 2px);
@@ -201,7 +217,7 @@ nui-doc-studio nui-button .nds-icon-btn:disabled:hover {
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
-	line-height: 1.7;
+	line-height: 1;
 	cursor: pointer;
 	transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
@@ -243,13 +259,22 @@ nui-doc-studio nui-button .nds-icon-btn:disabled:hover {
 
 /* ── Side rail (left: Outline, full height) ──────────────────────────────── */
 
+/* The chrome panels sit one shade off the desk and cast a directional shadow
+   onto it. They stack above the canvas (a later sibling whose opaque
+   background would otherwise bury the shadow), and the shadow points at the
+   desk — an ambient 0-0 blur is invisible in light mode. */
 .nds-rail {
 	display: flex;
 	flex-direction: column;
-	flex: 0 0 var(--nds-rail-width, 15.5rem);
-	width: var(--nds-rail-width, 15.5rem);
-	background: var(--color-base);
+	flex: 0 0 var(--nds-rail-width, 16.5rem);
+	width: var(--nds-rail-width, 16.5rem);
+	background: var(--color-shade1);
 	min-height: 0;
+	position: relative;
+	z-index: 5;
+	box-shadow:
+		6px 0 12px -4px var(--shadow-color),
+		16px 0 32px -12px var(--shadow-color);
 }
 
 nui-doc-studio[data-nds-rail="closed"] .nds-rail {
@@ -323,15 +348,15 @@ nui-doc-studio.is-resizing {
 	justify-content: space-between;
 	gap: var(--nui-space-quarter);
 	flex: 0 0 auto;
-	min-height: 2.25rem;
-	padding: var(--nui-space-quarter) var(--nui-space);
-	background: var(--color-base);
-	border-bottom: var(--border-thickness) solid var(--border-shade1);
+	min-height: var(--nds-pane-h);
+	padding: var(--nui-space-quarter) var(--nui-space-half) var(--nui-space-quarter) var(--nui-space);
+	background: transparent;
+	border-bottom: var(--border-thickness) solid var(--border-shade2);
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
-	font-size: var(--font-size-xsmall);
+	font-size: 0.72rem;
 	font-weight: 600;
-	letter-spacing: 0.06em;
+	letter-spacing: 0.09em;
 	text-transform: uppercase;
 }
 
@@ -356,20 +381,23 @@ nui-doc-studio.is-resizing {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
-	padding: var(--nui-space-quarter) var(--nui-space-eighth);
+	padding: var(--nui-space-half) var(--nui-space-quarter);
 }
 
 /* ── Outline rows ────────────────────────────────────────────────────────── */
 
+/* List rows highlight the way file explorers do: full-width, square, one solid
+   shade deeper per state — hover shade2, selected shade3 on the shade1 panel.
+   No accent bar, no rounded card: the row is the highlight. */
 .nds-tree-row {
 	display: flex;
 	align-items: center;
-	gap: 0.35rem;
+	gap: 0.45rem;
 	position: relative;
-	padding: 0.25rem var(--nui-space-half) 0.25rem calc(var(--nui-space-quarter) + var(--nds-depth, 0) * 0.9rem);
-	min-height: 2rem;
+	padding: 0.25rem var(--nui-space-half) 0.25rem calc(var(--nui-space-quarter) + var(--nds-depth, 0) * var(--nds-indent));
+	min-height: var(--nds-row-h);
 	border: none;
-	border-radius: var(--border-radius2);
+	border-radius: 0;
 	background: transparent;
 	color: var(--color-text-dim);
 	font-family: var(--system-ui);
@@ -378,7 +406,7 @@ nui-doc-studio.is-resizing {
 	cursor: pointer;
 	width: 100%;
 	box-sizing: border-box;
-	transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+	transition: background-color 120ms ease, color 120ms ease;
 }
 
 /* One hairline per nesting level, aligned with the parent's chevron centre:
@@ -386,9 +414,9 @@ nui-doc-studio.is-resizing {
 .nds-tree-row::before {
 	content: '';
 	position: absolute;
-	top: 2px;
-	bottom: 2px;
-	left: calc(var(--nui-space-quarter) + (var(--nds-depth, 0) - 1) * 0.9rem + 0.5rem);
+	top: 3px;
+	bottom: 3px;
+	left: calc(var(--nui-space-quarter) + (var(--nds-depth, 0) - 1) * var(--nds-indent) + 0.55rem);
 	width: var(--border-thickness);
 	background: var(--border-shade2);
 	opacity: 0;
@@ -408,7 +436,7 @@ nui-doc-studio.is-resizing {
 .nds-tree-row[data-depth="6"] { --nds-depth: 6; }
 
 .nds-tree-row:hover {
-	background: var(--color-shade1);
+	background: var(--color-shade2);
 	color: var(--color-text);
 }
 
@@ -419,13 +447,8 @@ nui-doc-studio.is-resizing {
 
 .nds-tree-row.is-selected,
 .nds-tree-row[aria-selected="true"] {
-	background: color-mix(in srgb, var(--color-highlight) 12%, transparent);
+	background: var(--color-shade3);
 	color: var(--color-text);
-	box-shadow: inset 2px 0 0 0 var(--color-highlight);
-}
-
-.nds-tree-row.is-selected:hover {
-	background: color-mix(in srgb, var(--color-highlight) 16%, transparent);
 }
 
 /* Structure reads stronger than lines of text: containers and structural nodes
@@ -449,8 +472,8 @@ nui-doc-studio.is-resizing {
 }
 
 .nds-tree-row.is-leaf nui-icon {
-	width: 0.85rem;
-	height: 0.85rem;
+	width: 0.9rem;
+	height: 0.9rem;
 	opacity: 0.55;
 }
 
@@ -468,12 +491,12 @@ nui-doc-studio.is-resizing {
 
 .nds-tree-row.is-drop-inside {
 	outline: 1.5px solid var(--color-highlight);
-	background: color-mix(in srgb, var(--color-highlight) 10%, transparent);
+	background: var(--color-shade3);
 }
 
 .nds-tree-row nui-icon {
-	width: 0.95rem;
-	height: 0.95rem;
+	width: 1rem;
+	height: 1rem;
 	flex: 0 0 auto;
 }
 
@@ -483,8 +506,8 @@ nui-doc-studio.is-resizing {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 1rem;
-	height: 1rem;
+	width: 1.1rem;
+	height: 1.1rem;
 	padding: 0;
 	border: none;
 	border-radius: var(--border-radius1);
@@ -499,8 +522,8 @@ nui-doc-studio.is-resizing {
 }
 
 .nds-tree-chevron nui-icon {
-	width: 0.95rem;
-	height: 0.95rem;
+	width: 1rem;
+	height: 1rem;
 	transition: transform 120ms ease;
 	transform: rotate(90deg);
 }
@@ -578,10 +601,15 @@ nui-doc-studio.is-resizing {
 .nds-inspector-rail {
 	display: flex;
 	flex-direction: column;
-	flex: 0 0 var(--nds-inspector-width, 16.5rem);
-	width: var(--nds-inspector-width, 16.5rem);
+	flex: 0 0 var(--nds-inspector-width, 18rem);
+	width: var(--nds-inspector-width, 18rem);
 	min-height: 0;
-	background: var(--color-base);
+	background: var(--color-shade1);
+	position: relative;
+	z-index: 5;
+	box-shadow:
+		-6px 0 12px -4px var(--shadow-color),
+		-16px 0 32px -12px var(--shadow-color);
 }
 
 nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
@@ -594,17 +622,16 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow: hidden;
-	background: var(--color-base);
 }
 
 .nds-inspector-body {
 	display: flex;
 	flex-direction: column;
-	gap: var(--nui-space);
+	gap: var(--nui-space-double);
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
-	padding: var(--nui-space);
+	padding: var(--nui-space) var(--nui-space) var(--nui-space-half);
 }
 
 .nds-inspector-header {
@@ -619,12 +646,13 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 .nds-insp-group {
 	display: flex;
 	flex-direction: column;
-	gap: 0.5rem;
+	gap: 0.65rem;
 }
 
-/* Groups are separated by a hairline, not by loud headings — calm sectioning. */
+/* Groups are separated by air and a hairline, not by loud headings — calm
+   sectioning. */
 .nds-insp-group + .nds-insp-group {
-	border-top: var(--border-thickness) solid var(--border-shade1);
+	border-top: var(--border-thickness) solid var(--border-shade2);
 	padding-top: var(--nui-space);
 }
 
@@ -645,7 +673,7 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 	content: '';
 	flex: 1;
 	height: var(--border-thickness);
-	background: var(--border-shade1);
+	background: var(--border-shade2);
 }
 
 .nds-insp-row {
@@ -664,11 +692,12 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 }
 
 /* Labelled property fields: a caption column and a fluid control column, so
-   every inspector row lines up on the same pair of vertical rails. */
+   every inspector row lines up on the same pair of vertical rails. The caption
+   column gives two-word labels room instead of truncating them. */
 
 .nds-insp-field {
 	display: grid;
-	grid-template-columns: 3.75rem minmax(0, 1fr);
+	grid-template-columns: 4.5rem minmax(0, 1fr);
 	align-items: center;
 	gap: var(--nui-space-half);
 }
@@ -684,9 +713,8 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	line-height: 1.3;
+	padding-right: var(--nui-space-quarter);
 }
 
 .nds-insp-field-ctrl {
@@ -721,7 +749,7 @@ nui-doc-studio .nds-insp-group > nui-select,
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
-	line-height: 1.45;
+	line-height: 1.5;
 }
 
 .nds-insp-error {
@@ -741,13 +769,13 @@ nui-doc-studio .nds-insp-group > nui-select,
 .nds-insp-fm-list {
 	display: flex;
 	flex-direction: column;
-	gap: var(--nui-space-quarter);
+	gap: var(--nui-space-half);
 }
 
 .nds-insp-fm-row {
 	display: flex;
 	align-items: center;
-	gap: var(--nui-space-quarter);
+	gap: var(--nui-space-half);
 	min-width: 0;
 }
 
@@ -757,7 +785,7 @@ nui-doc-studio .nds-insp-group > nui-select,
 }
 
 .nds-insp-fm-row > nui-input:first-child {
-	flex: 0 1 35%;
+	flex: 0 1 38%;
 }
 
 .nds-insp-fm-row > nui-button {
@@ -800,7 +828,7 @@ nui-doc-studio .nds-insp-group > nui-select,
 .nds-insp-chips {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: var(--nui-space-quarter);
+	gap: var(--nui-space-half);
 }
 
 .nds-insp-chips nui-button {
@@ -810,9 +838,10 @@ nui-doc-studio .nds-insp-group > nui-select,
 
 .nds-insp-chips nui-button button {
 	width: 100%;
+	min-height: var(--nds-control-h);
 	justify-content: flex-start;
 	min-width: 0;
-	padding: 0.3rem var(--nui-space-half);
+	padding: 0.35rem var(--nui-space-half);
 	background: transparent;
 	border: 1px dashed var(--border-shade3);
 	border-radius: var(--border-radius2);
@@ -823,7 +852,7 @@ nui-doc-studio .nds-insp-group > nui-select,
 }
 
 .nds-insp-chips nui-button button:hover {
-	background: color-mix(in srgb, var(--color-highlight) 8%, transparent);
+	background: var(--color-shade2);
 	border-color: var(--color-highlight);
 	border-style: solid;
 	color: var(--color-highlight);
@@ -847,9 +876,9 @@ nui-doc-studio .nds-insp-group > nui-select,
 	display: flex;
 	align-items: center;
 	justify-content: flex-start;
-	gap: var(--nui-space-quarter);
+	gap: var(--nui-space-half);
 	padding-top: var(--nui-space-half);
-	border-top: var(--border-thickness) solid var(--border-shade1);
+	border-top: var(--border-thickness) solid var(--border-shade2);
 }
 
 .nds-insp-actions nui-button {
@@ -897,11 +926,11 @@ nui-doc-studio .nds-insp-group > nui-select,
 
 .nds-insp-empty {
 	margin: 0;
-	padding: var(--nui-space) 0;
+	padding: var(--nui-space-double) var(--nui-space-quarter) var(--nui-space);
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-small);
-	line-height: 1.5;
+	line-height: 1.6;
 }
 
 /* The studio's own buttons are compact and sentence-cased; the theme's default
@@ -929,7 +958,12 @@ nui-doc-studio nui-button[size="small"] button {
 	flex-direction: column;
 	overflow-y: auto;
 	overflow-x: hidden;
-	background: var(--color-shade1);
+	/* The desk sits one shade off the chrome panels (which take --color-shade1)
+	   in light mode. In dark mode the relationship flips — desk darkest
+   (--color-base), sheet and panels lighter — because dark themes read as
+   glowing content on a near-black backdrop, and content controls
+   (--color-base fills) only pop against a lighter sheet. */
+	background: light-dark(var(--color-shade2), var(--color-base));
 	/* The extra left padding is the gutter's dedicated lane: bars never overlap
 	   the document, and the surface keeps its own untouched margins. */
 	padding: var(--nui-space-double) var(--nui-space-triple) var(--nui-space-double) calc(var(--nui-space-triple) + 3.75rem);
@@ -950,16 +984,17 @@ nui-doc-studio nui-button[size="small"] button {
 }
 
 /* Web view: the document is a sheet of paper on a desk, same as Print and
-   Slides. The desk takes --color-shade1, the sheet takes --color-base — in
-   both colour schemes the sheet separates from the desk by surface + shadow,
-   never by an invented colour. The sheet keeps a reading measure: a host may
-   raise --space-page-maxwidth for its own wide pages, but a document sheet
-   wider than ~56rem produces unreadable line lengths. */
+   Slides. Light: white sheet on a shade2 desk. Dark: the sheet lifts to
+   --color-shade1 on a --color-base desk — dark themes read as content
+   glowing on a near-black backdrop, and --color-base-filled controls only
+   separate from a lighter sheet. The sheet keeps a reading measure and real
+   margins: a host may raise --space-page-maxwidth for its own wide pages,
+   but a document sheet wider than ~54rem produces unreadable line lengths. */
 nui-doc-studio[data-nds-profile="web"] .nds-surface {
 	box-sizing: border-box;
-	max-width: min(var(--nui-md-content-maxwidth, var(--space-page-maxwidth)), 56rem);
-	padding: var(--nui-space-double);
-	background: var(--color-base);
+	max-width: min(var(--nui-md-content-maxwidth, var(--space-page-maxwidth)), 54rem);
+	padding: var(--nui-space-double) var(--nui-space-triple) var(--nui-space-triple);
+	background: light-dark(var(--color-base), var(--color-shade1));
 	border: var(--border-thickness) solid var(--border-shade1);
 	border-radius: var(--border-radius3);
 	box-shadow:
@@ -994,7 +1029,7 @@ nui-doc-studio[data-nds-profile="web"] .nds-surface {
 
 .nds-gap-line:hover,
 .nds-gap-line.is-open {
-	background: color-mix(in srgb, var(--color-highlight) 8%, transparent);
+	background: var(--color-shade1);
 }
 
 .nds-gap-line[hidden] {
@@ -1202,9 +1237,7 @@ nui-doc-studio .nds-surface [data-nde-dragging] {
 	outline: 1.5px solid color-mix(in srgb, var(--color-highlight) 80%, transparent);
 	outline-offset: 4px;
 	border-radius: var(--border-radius2);
-	/* A single soft halo lifts the selection off the paper; paint only. */
-	box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-highlight) 7%, transparent);
-	transition: outline-color 120ms ease, box-shadow 120ms ease;
+	transition: outline-color 120ms ease;
 }
 
 .nds-surface [data-nde-hover-target] {
@@ -1217,7 +1250,7 @@ nui-doc-studio .nds-surface [data-nde-dragging] {
 /* ── View profiles (geometry only) ───────────────────────────────────────── */
 
 nui-doc-studio[data-nds-profile="print"] .nds-canvas-wrap {
-	background: var(--color-shade2);
+	background: light-dark(var(--color-shade2), var(--color-base));
 }
 
 nui-doc-studio[data-nds-profile="print"] .nds-surface {
@@ -1234,7 +1267,7 @@ nui-doc-studio[data-nds-profile="print"] .nds-surface .nui-blocks-section + .nui
 }
 
 nui-doc-studio[data-nds-profile="slides"] .nds-canvas-wrap {
-	background: var(--color-shade2);
+	background: light-dark(var(--color-shade2), var(--color-base));
 }
 
 nui-doc-studio[data-nds-profile="slides"] .nds-surface {
@@ -1267,9 +1300,13 @@ nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section::afte
 	position: absolute;
 	right: var(--nui-space);
 	bottom: var(--nui-space-quarter);
-	color: var(--color-text-subtle);
+	padding: 0.15rem var(--nui-space-half);
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-shade2) 75%, transparent);
+	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
+	font-variant-numeric: tabular-nums;
 }
 
 /* ── Source mode ─────────────────────────────────────────────────────────── */
@@ -1327,14 +1364,16 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 .nds-insert-menu {
 	position: absolute;
 	z-index: 400;
-	min-width: 11rem;
-	max-height: 18rem;
+	min-width: 13rem;
+	max-height: 20rem;
 	overflow-y: auto;
-	padding: var(--nui-space-quarter);
+	padding: var(--nui-space-half);
 	background: var(--color-base);
-	border: var(--border-thickness) solid var(--border-shade3);
-	border-radius: var(--border-radius2);
-	box-shadow: 0 4px var(--shadow-radius1) var(--shadow-color);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius3);
+	box-shadow:
+		0 1px 2px var(--shadow-color),
+		0 12px 32px color-mix(in srgb, var(--shadow-color) 50%, transparent);
 }
 
 .nds-menu-group {
@@ -1343,29 +1382,30 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 }
 
 .nds-menu-group + .nds-menu-group {
-	margin-top: var(--nui-space-quarter);
-	padding-top: var(--nui-space-quarter);
+	margin-top: var(--nui-space-half);
+	padding-top: var(--nui-space-half);
 	border-top: var(--border-thickness) solid var(--border-shade1);
 }
 
 .nds-menu-label {
-	padding: var(--nui-space-eighth) var(--nui-space-quarter);
-	color: var(--color-text-muted);
+	padding: var(--nui-space-eighth) var(--nui-space-half) var(--nui-space-quarter);
+	color: var(--color-text-subtle);
 	font-family: var(--system-ui);
-	font-size: var(--font-size-xsmall);
+	font-size: 0.7rem;
 	font-weight: 600;
-	letter-spacing: 0.06em;
+	letter-spacing: 0.08em;
 	text-transform: uppercase;
 }
 
 .nds-menu-item {
 	display: flex;
 	align-items: center;
-	gap: var(--nui-space-quarter);
+	gap: var(--nui-space-half);
+	min-height: 2.1rem;
 	width: 100%;
-	padding: var(--nui-space-eighth) var(--nui-space-quarter);
+	padding: var(--nui-space-quarter) var(--nui-space-half);
 	border: none;
-	border-radius: var(--border-radius1);
+	border-radius: var(--border-radius2);
 	background: transparent;
 	color: var(--color-text);
 	font-family: var(--system-ui);
@@ -1373,6 +1413,7 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 	line-height: 1.4;
 	text-align: left;
 	cursor: pointer;
+	transition: background-color 100ms ease;
 }
 
 .nds-menu-item:hover {
@@ -1380,7 +1421,7 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 }
 
 .nds-menu-item[aria-selected="true"] {
-	background: color-mix(in srgb, var(--color-highlight) 14%, transparent);
+	background: var(--color-shade2);
 	font-weight: 600;
 }
 
@@ -1421,18 +1462,18 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 	right: var(--nui-space-double);
 	bottom: var(--nui-space-double);
 	z-index: 350;
-	max-width: 24rem;
-	padding: var(--nui-space-quarter) var(--nui-space);
-	border: var(--border-thickness) solid var(--border-shade3);
+	max-width: 26rem;
+	padding: var(--nui-space-half) var(--nui-space);
+	border: var(--border-thickness) solid var(--border-shade2);
 	border-radius: var(--border-radius3);
 	background: var(--color-base);
 	color: var(--color-text);
 	box-shadow:
 		0 1px 2px var(--shadow-color),
-		0 8px 24px color-mix(in srgb, var(--shadow-color) 45%, transparent);
+		0 12px 32px color-mix(in srgb, var(--shadow-color) 50%, transparent);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-small);
-	line-height: 1.45;
+	line-height: 1.5;
 	animation: nds-notice-in 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
