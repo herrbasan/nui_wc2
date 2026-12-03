@@ -250,7 +250,6 @@ function setupStudio(host) {
 		button.type = 'button';
 		button.className = 'nds-seg-btn';
 		button.dataset.profile = spec.id;
-		button.style.cssText = 'display:inline-flex;align-items:center;gap:0.25rem;';
 		button.setAttribute('aria-label', `${spec.label} view`);
 		button.setAttribute('title', `${spec.label} view`);
 		button.setAttribute('aria-pressed', spec.id === profile ? 'true' : 'false');
@@ -801,13 +800,9 @@ function setupStudio(host) {
 		const button = doc.createElement('button');
 		button.type = 'button';
 		button.className = 'nds-tree-chevron';
-		button.style.cssText = 'flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:1rem;height:1rem;padding:0;border:none;background:transparent;color:inherit;cursor:pointer;';
 		button.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
 		button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-		const glyph = icon(doc, 'chevron_right');
-		glyph.style.cssText = 'width:.95rem;height:.95rem;transition:transform 120ms;';
-		if (expanded) glyph.style.transform = 'rotate(90deg)';
-		button.appendChild(glyph);
+		button.appendChild(icon(doc, 'chevron_right'));
 		button.addEventListener('click', event => {
 			event.stopPropagation();
 			toggleCollapsed(item);
@@ -837,9 +832,7 @@ function setupStudio(host) {
 			row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
 			row.appendChild(makeChevron(item, expanded));
 		} else {
-			const spacer = make(doc, 'span', 'nds-tree-spacer');
-			spacer.style.cssText = 'flex:0 0 auto;width:1rem;';
-			row.appendChild(spacer);
+			row.appendChild(make(doc, 'span', 'nds-tree-spacer'));
 		}
 
 		row.appendChild(icon(doc, item.icon));

@@ -1201,6 +1201,81 @@ background: var(--color-shade2);
 }
 
 /* ==========================================================================
+   Page: Doc Studio (experiments/doc-studio)
+   Page chrome only — the studio component styles live in
+   NUI/css/modules/nui-doc-studio.css.
+   ========================================================================== */
+
+.page-doc-studio .ds-toolbar {
+	margin-bottom: var(--nui-space);
+}
+
+.page-doc-studio .ds-toolbar nui-form-row {
+	align-items: center;
+}
+
+/* The status badge carries the theme's status dot; text picks up the same
+   colour so state reads from across the room. */
+.page-doc-studio #ds-status[status="online"] {
+	color: var(--palette-activate);
+	border-color: color-mix(in srgb, var(--palette-activate) 35%, transparent);
+}
+
+.page-doc-studio #ds-status[status="away"] {
+	color: var(--palette-mark-hi);
+	border-color: color-mix(in srgb, var(--palette-mark) 40%, transparent);
+}
+
+.page-doc-studio #ds-status[status="offline"] {
+	color: var(--palette-alert);
+	border-color: color-mix(in srgb, var(--palette-alert) 40%, transparent);
+}
+
+/* Serialized markdown disclosure: a quiet code drawer, not a bordered box. */
+.page-doc-studio .ds-source {
+	margin-bottom: var(--nui-space);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	background: var(--color-shade1);
+}
+
+.page-doc-studio .ds-source summary {
+	padding: var(--nui-space-half) var(--nui-space);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-small);
+	font-weight: 600;
+	cursor: pointer;
+	user-select: none;
+}
+
+.page-doc-studio .ds-source summary:hover {
+	color: var(--color-text);
+}
+
+.page-doc-studio .ds-source[open] summary {
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+}
+
+.page-doc-studio .ds-source pre {
+	margin: 0;
+	max-height: 18rem;
+	overflow: auto;
+	padding: var(--nui-space);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: var(--font-size-xsmall);
+	line-height: 1.55;
+	white-space: pre;
+}
+
+.page-doc-studio .ds-log {
+	margin: 0 0 var(--nui-space-double);
+	padding-left: var(--nui-space-half);
+	border-left: 2px solid var(--border-shade3);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-xsmall);
+}
+
+/* ==========================================================================
    Page: Visual Cheatsheet
    ========================================================================== */
 

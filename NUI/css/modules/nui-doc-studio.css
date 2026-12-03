@@ -10,11 +10,16 @@ nui-doc-studio {
 	display: flex;
 	flex-direction: column;
 	border: var(--border-thickness) solid var(--border-shade2);
-	border-radius: var(--border-radius2);
+	border-radius: var(--border-radius3);
 	background: var(--color-base);
 	overflow: hidden;
 	min-height: 36rem;
 	height: 78vh;
+	/* An app window, not a flat panel: one crisp contact shadow plus a wide,
+	   faint ambient lift, so the frame separates from the page it sits on. */
+	box-shadow:
+		0 1px 2px var(--shadow-color),
+		0 12px 32px color-mix(in srgb, var(--shadow-color) 45%, transparent);
 }
 
 /* ── Top bar ─────────────────────────────────────────────────────────────── */
@@ -24,11 +29,12 @@ nui-doc-studio {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--nui-space-half);
-	min-height: 2.5rem;
-	padding: var(--nui-space-eighth) var(--nui-space);
-	background: var(--color-shade1);
+	min-height: 2.75rem;
+	padding: var(--nui-space-eighth) var(--nui-space-half) var(--nui-space-eighth) var(--nui-space-quarter);
+	background: var(--color-base);
 	border-bottom: var(--border-thickness) solid var(--border-shade2);
 	box-sizing: border-box;
+	flex: 0 0 auto;
 }
 
 .nds-topbar-group {
@@ -64,9 +70,10 @@ nui-doc-studio {
 	align-items: center;
 	gap: var(--nui-space-eighth);
 	flex: 0 0 auto;
-	padding: 0 var(--nui-space-quarter);
+	min-height: 1.5rem;
+	padding: 0 var(--nui-space-half);
 	border: none;
-	border-radius: var(--border-radius1);
+	border-radius: var(--border-radius2);
 	background: transparent;
 	color: var(--color-text-dim);
 	font-family: var(--system-ui);
@@ -74,6 +81,7 @@ nui-doc-studio {
 	line-height: 1.6;
 	cursor: pointer;
 	white-space: nowrap;
+	transition: background-color 120ms ease, color 120ms ease;
 }
 
 .nds-crumb:hover {
@@ -81,9 +89,21 @@ nui-doc-studio {
 	color: var(--color-text);
 }
 
+.nds-crumb:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
+}
+
+/* The current object reads as a quiet chip, not as bold text floating in the
+   bar: a filled step tells the eye where the path ends without shouting. */
 .nds-crumb[aria-current="true"] {
+	background: color-mix(in srgb, var(--color-highlight) 12%, transparent);
 	color: var(--color-text);
 	font-weight: 600;
+}
+
+.nds-crumb[aria-current="true"]:hover {
+	background: color-mix(in srgb, var(--color-highlight) 18%, transparent);
 }
 
 .nds-crumb-sep {
@@ -93,26 +113,43 @@ nui-doc-studio {
 	user-select: none;
 }
 
-/* Quiet ghost chrome: the toolbar never competes with the canvas. */
-.nds-icon-btn {
+/* Quiet ghost chrome: the toolbar never competes with the canvas. The compound
+   selector ties the theme's `nui-button[variant="icon"] button` on specificity
+   and wins on order, so hit-area and motion are ours to set. */
+nui-doc-studio nui-button .nds-icon-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	min-width: 1.75rem;
+	min-height: 1.75rem;
 	background: transparent;
 	border: none;
-	border-radius: var(--border-radius1);
+	border-radius: var(--border-radius2);
 	color: var(--color-text-dim);
 	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
 }
 
-.nds-icon-btn:hover {
+nui-doc-studio nui-button .nds-icon-btn:hover {
 	background: var(--color-shade2);
 	color: var(--color-text);
 }
 
-.nds-icon-btn:disabled {
-	opacity: 0.4;
+nui-doc-studio nui-button .nds-icon-btn:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
+}
+
+nui-doc-studio nui-button .nds-icon-btn:disabled {
+	opacity: 0.35;
 	cursor: default;
+	background: transparent;
+	color: var(--color-text-dim);
+}
+
+nui-doc-studio nui-button .nds-icon-btn:disabled:hover {
 	background: transparent;
 }
 
@@ -124,6 +161,11 @@ nui-doc-studio {
    is to mark state, not to shout. */
 .nds-icon-btn[aria-pressed="true"] {
 	background: color-mix(in srgb, var(--color-highlight) 14%, transparent);
+	color: var(--color-highlight);
+}
+
+.nds-icon-btn[aria-pressed="true"]:hover {
+	background: color-mix(in srgb, var(--color-highlight) 22%, transparent);
 	color: var(--color-highlight);
 }
 
@@ -139,37 +181,54 @@ nui-doc-studio {
 	gap: 2px;
 	padding: 2px;
 	border: none;
-	border-radius: var(--border-radius2);
-	background: var(--color-shade2);
+	border-radius: var(--border-radius3);
+	background: color-mix(in srgb, var(--color-shade3) 60%, transparent);
+	/* The track sits slightly below the bar: an inset shadow sells the groove
+	   without a single extra element. */
+	box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shadow-color) 20%, transparent);
 }
 
 .nds-seg button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.3rem;
 	min-width: 0;
 	padding: 0 var(--nui-space-half);
 	border: none;
-	border-radius: var(--border-radius1);
+	border-radius: calc(var(--border-radius3) - 2px);
 	background: transparent;
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
-	line-height: 1.6;
+	line-height: 1.7;
 	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.nds-seg button nui-icon {
+	color: inherit;
 }
 
 .nds-seg button:hover {
 	color: var(--color-text);
 }
 
+.nds-seg button:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
+}
+
 /* The active segment is an elevated pill on the track — legible in light and
-   dark because it reuses the surface + text pair rather than an accent fill. */
+   dark because it reuses the surface + text pair rather than an accent fill.
+   The ring uses a 1px spread: `--border-thickness` holds the `thin` keyword,
+   which is a border-width value, not a length, and would void the shadow. */
 .nds-seg button[aria-pressed="true"] {
 	background: var(--color-base);
 	color: var(--color-text);
-	box-shadow: 0 1px 2px var(--shadow-color);
-}
-
-.nds-seg button[aria-pressed="true"] nui-icon {
-	color: var(--color-text);
+	box-shadow:
+		0 0 0 1px var(--border-shade2),
+		0 1px 2px var(--shadow-color);
 }
 
 /* ── Workspace ───────────────────────────────────────────────────────────── */
@@ -189,7 +248,7 @@ nui-doc-studio {
 	flex-direction: column;
 	flex: 0 0 var(--nds-rail-width, 15.5rem);
 	width: var(--nds-rail-width, 15.5rem);
-	background: var(--color-shade1);
+	background: var(--color-base);
 	min-height: 0;
 }
 
@@ -264,9 +323,10 @@ nui-doc-studio.is-resizing {
 	justify-content: space-between;
 	gap: var(--nui-space-quarter);
 	flex: 0 0 auto;
+	min-height: 2.25rem;
 	padding: var(--nui-space-quarter) var(--nui-space);
-	background: var(--color-shade1);
-	border-bottom: var(--border-thickness) solid var(--border-shade2);
+	background: var(--color-base);
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
 	color: var(--color-text-muted);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-xsmall);
@@ -289,23 +349,27 @@ nui-doc-studio.is-resizing {
 	width: var(--icon-size);
 	height: var(--icon-size);
 	flex: 0 0 auto;
+	color: var(--color-text-subtle);
 }
 
 .nds-tree-list {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
-	padding: var(--nui-space-eighth) var(--nui-space-eighth);
+	padding: var(--nui-space-quarter) var(--nui-space-eighth);
 }
+
+/* ── Outline rows ────────────────────────────────────────────────────────── */
 
 .nds-tree-row {
 	display: flex;
 	align-items: center;
 	gap: 0.35rem;
-	padding: 0.2rem var(--nui-space-half) 0.2rem calc(var(--nui-space-quarter) + var(--nds-depth, 0) * 0.9rem);
-	min-height: 1.85rem;
+	position: relative;
+	padding: 0.25rem var(--nui-space-half) 0.25rem calc(var(--nui-space-quarter) + var(--nds-depth, 0) * 0.9rem);
+	min-height: 2rem;
 	border: none;
-	border-radius: var(--border-radius1);
+	border-radius: var(--border-radius2);
 	background: transparent;
 	color: var(--color-text-dim);
 	font-family: var(--system-ui);
@@ -314,11 +378,43 @@ nui-doc-studio.is-resizing {
 	cursor: pointer;
 	width: 100%;
 	box-sizing: border-box;
+	transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
+/* One hairline per nesting level, aligned with the parent's chevron centre:
+   the tree's skeleton becomes visible without a single extra DOM node. */
+.nds-tree-row::before {
+	content: '';
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: calc(var(--nui-space-quarter) + (var(--nds-depth, 0) - 1) * 0.9rem + 0.5rem);
+	width: var(--border-thickness);
+	background: var(--border-shade2);
+	opacity: 0;
+	pointer-events: none;
+}
+
+.nds-tree-row[data-depth]:not([data-depth="0"])::before {
+	opacity: 1;
+}
+
+.nds-tree-row[data-depth="0"] { --nds-depth: 0; }
+.nds-tree-row[data-depth="1"] { --nds-depth: 1; }
+.nds-tree-row[data-depth="2"] { --nds-depth: 2; }
+.nds-tree-row[data-depth="3"] { --nds-depth: 3; }
+.nds-tree-row[data-depth="4"] { --nds-depth: 4; }
+.nds-tree-row[data-depth="5"] { --nds-depth: 5; }
+.nds-tree-row[data-depth="6"] { --nds-depth: 6; }
+
 .nds-tree-row:hover {
-	background: var(--color-shade2);
+	background: var(--color-shade1);
 	color: var(--color-text);
+}
+
+.nds-tree-row:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: -2px;
 }
 
 .nds-tree-row.is-selected,
@@ -326,6 +422,10 @@ nui-doc-studio.is-resizing {
 	background: color-mix(in srgb, var(--color-highlight) 12%, transparent);
 	color: var(--color-text);
 	box-shadow: inset 2px 0 0 0 var(--color-highlight);
+}
+
+.nds-tree-row.is-selected:hover {
+	background: color-mix(in srgb, var(--color-highlight) 16%, transparent);
 }
 
 /* Structure reads stronger than lines of text: containers and structural nodes
@@ -338,6 +438,10 @@ nui-doc-studio.is-resizing {
 .nds-tree-row.is-structure[data-kind="section"],
 .nds-tree-row.is-structure[data-kind="frontmatter"] {
 	font-weight: 500;
+}
+
+.nds-tree-row.is-structure nui-icon {
+	color: var(--color-text-subtle);
 }
 
 .nds-tree-row.is-leaf:not(.is-selected) {
@@ -371,6 +475,43 @@ nui-doc-studio.is-resizing {
 	width: 0.95rem;
 	height: 0.95rem;
 	flex: 0 0 auto;
+}
+
+/* Collapse control: the glyph rotates; layout lives here, not in inline styles. */
+.nds-tree-chevron {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1rem;
+	height: 1rem;
+	padding: 0;
+	border: none;
+	border-radius: var(--border-radius1);
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+
+.nds-tree-chevron:hover {
+	background: color-mix(in srgb, var(--color-highlight) 18%, transparent);
+	color: var(--color-highlight);
+}
+
+.nds-tree-chevron nui-icon {
+	width: 0.95rem;
+	height: 0.95rem;
+	transition: transform 120ms ease;
+	transform: rotate(90deg);
+}
+
+.nds-tree-chevron[aria-expanded="false"] nui-icon {
+	transform: rotate(0deg);
+}
+
+.nds-tree-spacer {
+	flex: 0 0 auto;
+	width: 1rem;
 }
 
 .nds-tree-label {
@@ -414,6 +555,7 @@ nui-doc-studio.is-resizing {
 	color: var(--color-text-muted);
 	cursor: pointer;
 	opacity: 0;
+	transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
 .nds-tree-row:hover .nds-tree-add,
@@ -431,16 +573,6 @@ nui-doc-studio.is-resizing {
 	height: 0.95rem;
 }
 
-/* Depth is expressed through data attributes, so the tree markup carries no
-   inline styles. */
-.nds-tree-row[data-depth="0"] { --nds-depth: 0; }
-.nds-tree-row[data-depth="1"] { --nds-depth: 1; }
-.nds-tree-row[data-depth="2"] { --nds-depth: 2; }
-.nds-tree-row[data-depth="3"] { --nds-depth: 3; }
-.nds-tree-row[data-depth="4"] { --nds-depth: 4; }
-.nds-tree-row[data-depth="5"] { --nds-depth: 5; }
-.nds-tree-row[data-depth="6"] { --nds-depth: 6; }
-
 /* ── Inspector rail (right: properties, full height) ────────────────────── */
 
 .nds-inspector-rail {
@@ -449,7 +581,7 @@ nui-doc-studio.is-resizing {
 	flex: 0 0 var(--nds-inspector-width, 16.5rem);
 	width: var(--nds-inspector-width, 16.5rem);
 	min-height: 0;
-	background: var(--color-shade1);
+	background: var(--color-base);
 }
 
 nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
@@ -462,7 +594,7 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow: hidden;
-	background: var(--color-shade1);
+	background: var(--color-base);
 }
 
 .nds-inspector-body {
@@ -476,7 +608,7 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 }
 
 .nds-inspector-header {
-	background: var(--color-shade1);
+	background: var(--color-base);
 	color: var(--color-text);
 	font-size: var(--font-size-xsmall);
 	font-weight: 600;
@@ -493,17 +625,27 @@ nui-doc-studio[data-nds-inspector="closed"] .nds-inspector-rail {
 /* Groups are separated by a hairline, not by loud headings — calm sectioning. */
 .nds-insp-group + .nds-insp-group {
 	border-top: var(--border-thickness) solid var(--border-shade1);
-	padding-top: var(--nui-space-half);
+	padding-top: var(--nui-space);
 }
 
 .nds-insp-label {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
 	margin-bottom: 0.25rem;
 	color: var(--color-text-subtle);
 	font-family: var(--system-ui);
 	font-size: 0.7rem;
 	font-weight: 600;
-	letter-spacing: 0.06em;
+	letter-spacing: 0.08em;
 	text-transform: uppercase;
+}
+
+.nds-insp-label::after {
+	content: '';
+	flex: 1;
+	height: var(--border-thickness);
+	background: var(--border-shade1);
 }
 
 .nds-insp-row {
@@ -651,6 +793,10 @@ nui-doc-studio .nds-insp-group > nui-select,
 	color: var(--color-white);
 }
 
+/* Quick insert reads as an invitation, not a form control: dashed ghost tiles
+   that solidify under the cursor. The theme's own `nui-select[size="small"]` /
+   `nui-button` base rules tie on specificity; this file loads later, so these
+   rules win. */
 .nds-insp-chips {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -666,13 +812,32 @@ nui-doc-studio .nds-insp-group > nui-select,
 	width: 100%;
 	justify-content: flex-start;
 	min-width: 0;
-	padding: 0 var(--nui-space-half);
+	padding: 0.3rem var(--nui-space-half);
+	background: transparent;
+	border: 1px dashed var(--border-shade3);
+	border-radius: var(--border-radius2);
+	color: var(--color-text-dim);
+	font-size: var(--font-size-xsmall);
 	text-transform: none;
+	transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.nds-insp-chips nui-button button:hover {
+	background: color-mix(in srgb, var(--color-highlight) 8%, transparent);
+	border-color: var(--color-highlight);
+	border-style: solid;
+	color: var(--color-highlight);
+}
+
+.nds-insp-chips nui-button button:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
 }
 
 .nds-insp-chips nui-button button[aria-pressed="true"] {
 	background: var(--color-highlight);
 	border-color: var(--color-highlight);
+	border-style: solid;
 	color: var(--color-base);
 }
 
@@ -689,6 +854,15 @@ nui-doc-studio .nds-insp-group > nui-select,
 
 .nds-insp-actions nui-button {
 	flex: 0 0 auto;
+}
+
+.nds-insp-actions nui-button button {
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+/* The destructive action is separated from the safe ones. */
+.nds-insp-actions nui-button:last-child {
+	margin-left: auto;
 }
 
 /* The destructive action is separated from the safe ones. */
@@ -736,6 +910,7 @@ nui-doc-studio .nds-insp-group > nui-select,
 nui-doc-studio nui-button button {
 	min-width: 0;
 	text-transform: none;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 nui-doc-studio nui-button[size="small"] button {
@@ -750,9 +925,11 @@ nui-doc-studio nui-button[size="small"] button {
 	flex: 1;
 	min-width: 0;
 	position: relative;
+	display: flex;
+	flex-direction: column;
 	overflow-y: auto;
 	overflow-x: hidden;
-	background: var(--color-base);
+	background: var(--color-shade1);
 	/* The extra left padding is the gutter's dedicated lane: bars never overlap
 	   the document, and the surface keeps its own untouched margins. */
 	padding: var(--nui-space-double) var(--nui-space-triple) var(--nui-space-double) calc(var(--nui-space-triple) + 3.75rem);
@@ -764,10 +941,40 @@ nui-doc-studio nui-button[size="small"] button {
 	min-height: 100%;
 	outline: none;
 	position: relative;
+	/* The theme's `@container doc` rules (column stacking, gallery reflow) are
+	   written against `nui-markdown.nui-md-document`. The surface is the same
+	   kind of render scope, so it declares the same container — without this,
+	   a studio document at desk width keeps multi-column grids the theme would
+	   have stacked. */
+	container: doc / inline-size;
+}
+
+/* Web view: the document is a sheet of paper on a desk, same as Print and
+   Slides. The desk takes --color-shade1, the sheet takes --color-base — in
+   both colour schemes the sheet separates from the desk by surface + shadow,
+   never by an invented colour. The sheet keeps a reading measure: a host may
+   raise --space-page-maxwidth for its own wide pages, but a document sheet
+   wider than ~56rem produces unreadable line lengths. */
+nui-doc-studio[data-nds-profile="web"] .nds-surface {
+	box-sizing: border-box;
+	max-width: min(var(--nui-md-content-maxwidth, var(--space-page-maxwidth)), 56rem);
+	padding: var(--nui-space-double);
+	background: var(--color-base);
+	border: var(--border-thickness) solid var(--border-shade1);
+	border-radius: var(--border-radius3);
+	box-shadow:
+		0 1px 2px var(--shadow-color),
+		0 8px 24px color-mix(in srgb, var(--shadow-color) 40%, transparent);
 }
 
 .nds-overlay-host {
 	position: relative;
+	/* The sheet fills the visible desk even on a short document — a paper card
+	   that ends mid-canvas reads as a rendering glitch, not a page. Column flex
+	   gives the host a definite height, so the surface's own min-height: 100%
+	   can actually resolve against it. */
+	flex: 1 0 auto;
+	min-height: 100%;
 }
 
 /* ── Canvas gap insert line ─────────────────────────────────────────────── */
@@ -931,9 +1138,9 @@ nui-doc-studio nui-button[size="small"] button {
 	align-items: center;
 	gap: 0.4rem;
 	padding: 0.25rem 0.5rem;
-	border: var(--border-thickness) solid var(--border-shade2);
+	border: var(--border-thickness) solid var(--border-shade3);
 	border-radius: var(--border-radius1);
-	background: var(--color-shade3);
+	background: var(--color-base);
 	color: var(--color-text);
 	box-shadow: 0 2px var(--shadow-radius1) var(--shadow-color);
 	font-family: var(--system-ui);
@@ -992,15 +1199,19 @@ nui-doc-studio .nds-surface [data-nde-dragging] {
    document does not move when a block is selected or hovered. */
 
 .nds-surface [data-nde-object-selected] {
-	outline: 1.5px solid color-mix(in srgb, var(--color-highlight) 75%, transparent);
+	outline: 1.5px solid color-mix(in srgb, var(--color-highlight) 80%, transparent);
 	outline-offset: 4px;
 	border-radius: var(--border-radius2);
+	/* A single soft halo lifts the selection off the paper; paint only. */
+	box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-highlight) 7%, transparent);
+	transition: outline-color 120ms ease, box-shadow 120ms ease;
 }
 
 .nds-surface [data-nde-hover-target] {
-	outline: 1px dashed color-mix(in srgb, var(--color-highlight) 55%, transparent);
+	outline: 1px dashed color-mix(in srgb, var(--color-highlight) 45%, transparent);
 	outline-offset: 4px;
 	border-radius: var(--border-radius2);
+	transition: outline-color 120ms ease;
 }
 
 /* ── View profiles (geometry only) ───────────────────────────────────────── */
@@ -1011,7 +1222,7 @@ nui-doc-studio[data-nds-profile="print"] .nds-canvas-wrap {
 
 nui-doc-studio[data-nds-profile="print"] .nds-surface {
 	--nui-md-content-maxwidth: 44rem;
-	background: var(--color-base);
+	background: var(--color-shade1);
 	padding: var(--nui-space-double);
 	border: var(--border-thickness) solid var(--border-shade2);
 	border-radius: var(--border-radius1);
@@ -1043,7 +1254,7 @@ nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section {
 	flex-direction: column;
 	justify-content: center;
 	position: relative;
-	background: var(--color-base);
+	background: var(--color-shade1);
 	border: var(--border-thickness) solid var(--border-shade2);
 	border-radius: var(--border-radius2);
 	padding: var(--nui-space-double);
@@ -1072,19 +1283,20 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 }
 
 .nds-source-editor {
+	flex: 1 1 auto;
 	width: 100%;
-	height: 100%;
 	min-height: 30rem;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: var(--font-size-small);
-	line-height: 1.55;
-	padding: var(--nui-space);
-	background: var(--color-base);
+	line-height: 1.6;
+	padding: var(--nui-space-double) var(--nui-space-triple);
+	background: var(--color-shade1);
 	color: var(--color-text);
 	border: none;
 	resize: none;
 	outline: none;
 	box-sizing: border-box;
+	tab-size: 2;
 }
 
 /* ── Floating popovers ───────────────────────────────────────────────────── */
@@ -1172,6 +1384,11 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 	font-weight: 600;
 }
 
+.nds-menu-item:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: -2px;
+}
+
 .nds-menu-item nui-icon {
 	width: var(--icon-size);
 	height: var(--icon-size);
@@ -1210,15 +1427,86 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 	border-radius: var(--border-radius3);
 	background: var(--color-base);
 	color: var(--color-text);
-	box-shadow: 0 4px var(--shadow-radius1) var(--shadow-color);
+	box-shadow:
+		0 1px 2px var(--shadow-color),
+		0 8px 24px color-mix(in srgb, var(--shadow-color) 45%, transparent);
 	font-family: var(--system-ui);
 	font-size: var(--font-size-small);
 	line-height: 1.45;
+	animation: nds-notice-in 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes nds-notice-in {
+	from {
+		opacity: 0;
+		transform: translateY(0.5rem);
+	}
+}
+
+/* ── Scrollbars: thin, quiet, only where panels scroll ──────────────────── */
+
+.nds-tree-list,
+.nds-inspector-body,
+.nds-canvas-wrap {
+	scrollbar-width: thin;
+	scrollbar-color: var(--border-shade3) transparent;
+}
+
+.nds-tree-list::-webkit-scrollbar,
+.nds-inspector-body::-webkit-scrollbar,
+.nds-canvas-wrap::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+.nds-tree-list::-webkit-scrollbar-thumb,
+.nds-inspector-body::-webkit-scrollbar-thumb,
+.nds-canvas-wrap::-webkit-scrollbar-thumb {
+	border-radius: 999px;
+	background: var(--border-shade2);
+}
+
+.nds-tree-list::-webkit-scrollbar-thumb:hover,
+.nds-inspector-body::-webkit-scrollbar-thumb:hover,
+.nds-canvas-wrap::-webkit-scrollbar-thumb:hover {
+	background: var(--border-shade3);
+}
+
+.nds-tree-list::-webkit-scrollbar-track,
+.nds-inspector-body::-webkit-scrollbar-track,
+.nds-canvas-wrap::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+/* ── Reduced motion: chrome stops moving, nothing else changes ──────────── */
+
+@media (prefers-reduced-motion: reduce) {
+	.nds-crumb,
+	nui-doc-studio nui-button .nds-icon-btn,
+	.nds-seg button,
+	.nds-tree-row,
+	.nds-tree-chevron nui-icon,
+	.nds-tree-add,
+	.nds-insp-chips nui-button button,
+	.nds-insp-actions nui-button button,
+	nui-doc-studio nui-button button,
+	.nds-surface [data-nde-object-selected],
+	.nds-surface [data-nde-hover-target],
+	.nds-notice {
+		transition: none;
+		animation: none;
+	}
 }
 
 /* ── Responsive: the rail becomes a drawer ───────────────────────────────── */
 
-@media (max-width: 980px) {
+/* The studio is an embedded panel, so its own width — not the viewport —
+   decides when two full-height rails stop fitting beside the canvas. */
+nui-doc-studio {
+	container: nds / inline-size;
+}
+
+@container nds (max-width: 62rem) {
 	.nds-splitter {
 		display: none;
 	}
@@ -1247,5 +1535,9 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 	.nds-canvas-wrap {
 		padding: var(--nui-space);
 		padding-left: calc(var(--nui-space) + 3.25rem);
+	}
+
+	nui-doc-studio[data-nds-profile="web"] .nds-surface {
+		padding: var(--nui-space);
 	}
 }

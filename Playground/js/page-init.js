@@ -4176,7 +4176,11 @@ nui.registerPage('experiments/doc-studio', {
 			const detail = studio.serializeDetailed();
 			if (mdCode) mdCode.textContent = detail.markdown;
 			const losses = detail.losses || [];
-			if (status) status.textContent = losses.length ? 'Losses (' + losses.length + ')' : (detail.edited ? 'Edited' : 'Pristine');
+			if (status) {
+				status.textContent = losses.length ? 'Losses (' + losses.length + ')' : (detail.edited ? 'Edited' : 'Pristine');
+				// The theme's status dot: green = untouched, gold = edited, red = losses.
+				status.setAttribute('status', losses.length ? 'offline' : (detail.edited ? 'away' : 'online'));
+			}
 			if (log && reason) log.textContent = reason;
 			return detail;
 		}
