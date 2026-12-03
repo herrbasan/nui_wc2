@@ -1579,6 +1579,11 @@ function setupStudio(host) {
 
 	const LANE_PITCH = 12;
 	const GUTTER_EDGE_GAP = 14;
+	// The chain's fixed left origin, inside the canvas-wrap padding lane. The
+	// gutter may render anywhere in that lane (down to -104 of the 108px
+	// inset), so even with zero desk gap a deep chain compresses into it and
+	// never reaches the paper.
+	const LANE_START = -52;
 	const GUTTER_CONTAINER_SELECTOR = '.nui-blocks-col, .nui-blocks-block:not(.nui-blocks-media), .nui-blocks-section, .nui-blocks-chrome-header, .nui-blocks-chrome-footer';
 	const ELEMENT_TIERS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'hr']);
 
@@ -1669,10 +1674,15 @@ function setupStudio(host) {
 		gutterBars = [];
 	}
 
-	// Lane index is fixed by depth, and the left column is anchored to the deepest
-	// lane of the active chain: between depth 1 and 4 lane 0 never moves sideways.
+	// Lanes are LEFT-ANCHORED: the chain starts in the reserved padding lane at
+	// the canvas edge and grows rightward, so deeper selections spend the empty
+	// reservoir instead of marching toward the document. The deepest lane keeps
+	// a full pitch of clearance to the paper; when the desk gap is too small
+	// (or the chain too deep) for that, the whole chain compresses left into
+	// the padding lane rather than touching the paper.
 	function gutterBaseLeft(rightEdge, depth) {
-		return Math.max(-56, rightEdge - Math.max(4, depth) * LANE_PITCH);
+		const deepestLane = rightEdge - LANE_PITCH;
+		return Math.max(-104, Math.min(LANE_START, deepestLane - (depth - 1) * LANE_PITCH));
 	}
 
 	function refreshGutter() {
