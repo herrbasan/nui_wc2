@@ -53,6 +53,7 @@ import {
 } from './nui-doc-studio-tree.js';
 import { renderInspector } from './nui-doc-studio-inspector.js';
 import { STUDIO_LIBRARY, createBlockPicker } from './nui-doc-studio-picker.js';
+import { diagnoseDocument } from '../../md-blocks-diagnostics.js';
 import { setupTableEditor } from './nui-table-editor.js';
 import { makeContextButton, makeContextSeparator } from './nui-context-toolbar.js';
 
@@ -251,6 +252,9 @@ function setupStudio(host) {
 		profileGroup.appendChild(button);
 	}
 
+	const diagButton = iconButton('check_circle', 'Projection diagnostics', () => openDiagnosticsDialog());
+	diagButton.button.classList.add('nds-diag-btn');
+
 	const sourceToggle = iconButton('code', 'Edit Markdown source', () => setSourceMode(!sourceMode));
 	sourceToggle.button.setAttribute('aria-pressed', 'false');
 
@@ -268,7 +272,7 @@ function setupStudio(host) {
 	});
 	inspectorToggle.button.setAttribute('aria-pressed', 'true');
 
-	topbarRight.append(profileGroup, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap, topbarDivider3, settingsButton.wrap);
+	topbarRight.append(profileGroup, diagButton.wrap, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap, topbarDivider3, settingsButton.wrap);
 
 	const workspace = make(doc, 'div', 'nds-workspace');
 
@@ -519,6 +523,73 @@ function setupStudio(host) {
 		settingsDialogEl.showModal();
 	}
 
+	const diagDialogEl = doc.createElement('nui-dialog');
+	diagDialogEl.setAttribute('mode', 'page');
+	diagDialogEl.setAttribute('title', 'Projection diagnostics');
+	diagDialogEl.className = 'nds-diag-dialog';
+	diagDialogEl.setAttribute('data-buttons', JSON.stringify([
+		{ id: 'close', label: 'Close', type: 'primary' }
+	]));
+	const diagBody = make(doc, 'div', 'nds-diag-body');
+	diagDialogEl.appendChild(diagBody);
+	host.appendChild(diagDialogEl);
+
+	function diagnose(targetProfile = profile) {
+		return diagnoseDocument(serialize(), { profile: targetProfile });
+	}
+
+	function refreshDiagnosticsBadge() {
+		const report = diagnose(profile);
+		const issues = report.summary.errors + report.summary.warnings;
+		const glyph = diagButton.button.querySelector('nui-icon');
+		if (glyph) glyph.setAttribute('name', issues > 0 ? 'warning' : 'check_circle');
+		const label = issues > 0
+			? `Projection diagnostics (${issues} ${issues === 1 ? 'issue' : 'issues'} on ${profile})`
+			: `Projection diagnostics (clean on ${profile})`;
+		diagButton.button.setAttribute('aria-label', label);
+		diagButton.button.setAttribute('title', label);
+		diagButton.button.dataset.ndsDiagCount = String(issues);
+		diagButton.button.classList.toggle('is-warn', issues > 0);
+	}
+
+	function openDiagnosticsDialog() {
+		const report = diagnose(profile);
+		diagBody.textContent = '';
+		const summary = make(doc, 'p', 'nds-diag-summary');
+		summary.textContent = `${profile.toUpperCase()} projection — ${report.summary.errors} errors, ${report.summary.warnings} warnings, ${report.summary.info} notes.`;
+		diagBody.appendChild(summary);
+		if (!report.items.length) {
+			const ok = make(doc, 'p', 'nds-diag-empty');
+			ok.textContent = 'No issues found for this projection target.';
+			diagBody.appendChild(ok);
+		} else {
+			const list = make(doc, 'ul', 'nds-diag-list');
+			for (const item of report.items) {
+				const li = make(doc, 'li', `nds-diag-item is-${item.severity}`);
+				const btn = make(doc, 'button', 'nds-diag-row');
+				btn.type = 'button';
+				const badge = make(doc, 'span', 'nds-diag-badge');
+				badge.textContent = item.code;
+				const msg = make(doc, 'span', 'nds-diag-msg');
+				msg.textContent = item.message;
+				btn.append(badge, msg);
+				btn.addEventListener('click', () => {
+					const target = (item.id && surface.querySelector(`[id="${CSS.escape(item.id)}"]`))
+						|| (item.path && surface.querySelector(`[data-mb-path="${CSS.escape(item.path)}"]`));
+					if (target) {
+						diagDialogEl.close();
+						selectNode({ element: target });
+						target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+					}
+				});
+				li.appendChild(btn);
+				list.appendChild(li);
+			}
+			diagBody.appendChild(list);
+		}
+		diagDialogEl.showModal();
+	}
+
 	on(fixedInput, 'change', () => {
 		settings.fixedWidth = fixedInput.checked;
 		applySettings();
@@ -699,6 +770,7 @@ function setupStudio(host) {
 		for (const api of tableEditors) api.position();
 		host.dispatchEvent(new CustomEvent('nui-profile-change', { bubbles: true, detail: { profile: next } }));
 		syncInspector(true);
+		refreshDiagnosticsBadge();
 		scheduleGutterRefresh();
 	}
 
@@ -3219,8 +3291,10 @@ function setupStudio(host) {
 		}
 
 		let markdown = '';
+		let lossyPaste = false;
 		if (html.trim()) {
 			const body = new view.DOMParser().parseFromString(html, 'text/html').body;
+			lossyPaste = Boolean(body.querySelector('style, script, iframe, object, embed, form, input, button, svg, canvas, [style]'));
 			markdown = sanitizePastedHtmlToMarkdown(body);
 			if (!markdown.trim() && plain.trim()) markdown = plain;
 		} else {
@@ -3245,6 +3319,9 @@ function setupStudio(host) {
 		ensureTrailingSpace();
 		pushHistory();
 		emitChange('input');
+		if (lossyPaste) {
+			showNotice('Pasted HTML simplified to Markdown — unsupported styling or elements were dropped.');
+		}
 	}
 
 	function onCut() {
@@ -3598,6 +3675,7 @@ function setupStudio(host) {
 			refreshTree();
 		}
 		syncInspector(true);
+		refreshDiagnosticsBadge();
 		scheduleGutterRefresh();
 	}
 
@@ -3740,6 +3818,7 @@ function setupStudio(host) {
 	return {
 		load,		serialize,
 		serializeDetailed,
+		diagnose,
 		setProfile,
 		getProfile: () => profile,
 		setSourceMode,
@@ -3806,6 +3885,11 @@ class NuiDocStudio extends HTMLElement {
 
 	serializeDetailed() {
 		return this._studio ? this._studio.serializeDetailed() : { markdown: '', edited: false, losses: [] };
+	}
+
+	diagnose(profile) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		return this._studio.diagnose(profile);
 	}
 
 	setProfile(profile) {

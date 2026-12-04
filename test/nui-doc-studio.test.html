@@ -1434,6 +1434,27 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	check('studio.diagnose() reports projection diagnostics and topbar badge reflects issue count', () => {
+		const docWithIssues = [
+			'<!-- mb:block id=vid kind=video preset=player -->',
+			'[![Poster](poster.jpg)](clip.mp4)',
+			'<!-- mb:/block -->',
+			'',
+			'See [Missing](#nope).',
+			''
+		].join('\n');
+		const host = mount(docWithIssues);
+		const webReport = host.diagnose('web');
+		if (!webReport.items.some(i => i.code === 'broken-anchor')) return 'broken-anchor not reported by studio.diagnose("web")';
+		const printReport = host.diagnose('print');
+		if (!printReport.items.some(i => i.code === 'projection-fallback')) return 'projection-fallback not reported by studio.diagnose("print")';
+		host.setProfile('print');
+		const diagBtn = host.querySelector('.nds-diag-btn');
+		if (!diagBtn) return 'diagnostics topbar button missing';
+		if (Number(diagBtn.dataset.ndsDiagCount) < 2) return `expected >= 2 issues on print badge, got ${diagBtn.dataset.ndsDiagCount}`;
+		return null;
+	});
+
 	for (const pending of pendingChecks) {
 		try {
 			const problem = await pending.fn();
