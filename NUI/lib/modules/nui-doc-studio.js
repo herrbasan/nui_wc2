@@ -26,7 +26,6 @@ import {
 } from './nui-doc-inline.js';
 import {
 	executeDocCommand,
-	filterDocCommands,
 	indentListItem,
 	outdentListItem,
 	parseSlashTrigger,
@@ -53,6 +52,7 @@ import {
 	updateVarNode
 } from './nui-doc-studio-tree.js';
 import { renderInspector } from './nui-doc-studio-inspector.js';
+import { STUDIO_LIBRARY, createBlockPicker } from './nui-doc-studio-picker.js';
 import { setupTableEditor } from './nui-table-editor.js';
 import { makeContextButton, makeContextSeparator } from './nui-context-toolbar.js';
 
@@ -81,28 +81,11 @@ const INLINE_TOOLS = [
 
 const TOGGLE_COMMANDS = ['strong', 'em', 'del', 'code'];
 
-// Insert catalogue shared by the outline's `+` and every tree row's inline `+`.
-// The command ids are the catalogue's own, so the same id means the same node
-// everywhere a document can be inserted into.
-const SECTION_COMMANDS = new Set(['section', 'chromeHeader', 'chromeFooter']);
-
-const INSERT_ITEMS = [
-	{ command: 'section', label: 'Section', icon: 'layers' },
-	{ command: 'chromeHeader', label: 'Header Chrome', icon: 'article' },
-	{ command: 'chromeFooter', label: 'Footer Chrome', icon: 'article' },
-	{ command: 'p', label: 'Text', icon: 'article' },
-	{ command: 'h2', label: 'Heading', icon: 'format_size' },
-	{ command: 'ul', label: 'List', icon: 'format_list_bulleted' },
-	{ command: 'code', label: 'Code', icon: 'code' },
-	{ command: 'table', label: 'Table', icon: 'table_view' },
-	{ command: 'image', label: 'Media', icon: 'image' },
-	{ command: 'card', label: 'Card', icon: 'sticky_note' },
-	{ command: 'block', label: 'Block', icon: 'sticky_note' },
-	{ command: 'columns', label: 'Columns', icon: 'view_column' },
-	{ command: 'col', label: 'Column', icon: 'view_column' },
-	{ command: 'var', label: 'Var', icon: 'label' },
-	{ command: 'hr', label: 'Divider', icon: 'drag_handle' }
-];
+// Insert catalogue shared by the rail's Blocks tab, the outline's `+` and every
+// tree row's inline `+`. The command ids are the catalogue's own, so the same id
+// means the same node everywhere a document can be inserted into. The picker
+// module owns the list; this is the studio's name for it.
+const INSERT_ITEMS = STUDIO_LIBRARY;
 
 const elementKeys = new WeakMap();
 let elementKeySeq = 0;
@@ -159,8 +142,11 @@ function setupStudio(host) {
 	let sourceEol = '\n';
 	let lastSelection = null;
 	let linkMode = false;
-	let menuState = null;
-	let insertState = null;
+	let railTab = 'outline';
+	// One context for both picker hosts: the modal behind `+` (insert mode) and
+	// the modal behind `/` (slash mode). `null` means no picker is open.
+	let pickerContext = null;
+	let libraryDrag = null;
 	let draggedItem = null;
 	let pendingDrop = null;
 	let history = [];
@@ -289,21 +275,61 @@ function setupStudio(host) {
 	const rail = make(doc, 'aside', 'nds-rail');
 	rail.setAttribute('aria-label', 'Document structure');
 
-	const outline = make(doc, 'div', 'nds-outline');
-	const outlineHeader = make(doc, 'div', 'nds-pane-header');
-	const outlineTitle = make(doc, 'span', 'nds-pane-title');
-	outlineTitle.append(icon(doc, 'layers'), make(doc, 'span'));
-	outlineTitle.lastChild.textContent = 'Outline';
-	const outlineAdd = iconButton('add', 'Insert into document', () => {
-		openInsertMenu({ kind: 'root', element: surface, isContainer: true }, outlineAdd.button);
-	});
-	outlineHeader.append(outlineTitle, outlineAdd.wrap);
+	const railTabs = make(doc, 'div', 'nds-rail-tabs');
+	railTabs.setAttribute('role', 'tablist');
+	railTabs.setAttribute('aria-label', 'Rail views');
+	const railTabButtons = new Map();
+	for (const spec of [
+		{ id: 'outline', label: 'Outline', icon: 'layers' },
+		{ id: 'blocks', label: 'Blocks', icon: 'extension' }
+	]) {
+		const tab = doc.createElement('button');
+		tab.type = 'button';
+		tab.className = 'nds-rail-tab';
+		tab.dataset.ndsTab = spec.id;
+		tab.setAttribute('role', 'tab');
+		tab.setAttribute('aria-selected', spec.id === railTab ? 'true' : 'false');
+		tab.tabIndex = spec.id === railTab ? 0 : -1;
+		tab.append(icon(doc, spec.icon), make(doc, 'span'));
+		tab.lastChild.textContent = spec.label;
+		railTabs.appendChild(tab);
+		railTabButtons.set(spec.id, tab);
+	}
+	const railAdd = doc.createElement('button');
+	railAdd.type = 'button';
+	railAdd.className = 'nds-rail-add';
+	railAdd.setAttribute('aria-label', 'Insert block');
+	railAdd.setAttribute('title', 'Insert block');
+	railAdd.appendChild(icon(doc, 'add'));
+	railTabs.appendChild(railAdd);
+
+	const outline = make(doc, 'section', 'nds-outline nds-tab-panel');
+	outline.setAttribute('role', 'tabpanel');
+	outline.dataset.ndsPanel = 'outline';
+	outline.hidden = railTab !== 'outline';
 
 	const treeList = make(doc, 'div', 'nds-tree-list');
 	treeList.setAttribute('role', 'tree');
 	treeList.setAttribute('aria-label', 'Document outline');
 
-	outline.append(outlineHeader, treeList);
+	outline.appendChild(treeList);
+
+	const library = make(doc, 'section', 'nds-library nds-tab-panel');
+	library.setAttribute('role', 'tabpanel');
+	library.dataset.ndsPanel = 'blocks';
+	library.hidden = railTab !== 'blocks';
+
+	const railPicker = createBlockPicker({
+		doc,
+		items: STUDIO_LIBRARY,
+		draggable: true,
+		placeholder: 'Search blocks',
+		label: 'Block library',
+		onPick: command => insertFromLibrary(command),
+		onDragStart: (command, event) => beginLibraryDrag(command, event),
+		onDragEnd: () => endLibraryDrag()
+	});
+	library.appendChild(railPicker.element);
 
 	const inspectorRail = make(doc, 'div', 'nds-inspector-rail');
 	const inspector = make(doc, 'div', 'nds-inspector');
@@ -318,7 +344,7 @@ function setupStudio(host) {
 
 	inspector.append(inspectorHeader, inspectorBody);
 	inspectorRail.append(inspector);
-	rail.append(outline);
+	rail.append(railTabs, outline, library);
 
 	const canvasWrap = make(doc, 'div', 'nds-canvas-wrap');
 	const overlayHost = make(doc, 'div', 'nds-overlay-host');
@@ -342,7 +368,7 @@ function setupStudio(host) {
 	gapButton.className = 'nds-gap-btn';
 	gapButton.setAttribute('aria-label', 'Insert block here');
 	gapButton.setAttribute('title', 'Insert block');
-	gapButton.appendChild(icon(doc, 'add'));
+	gapButton.appendChild(icon(doc, 'add_circle'));
 	gapLine.insertBefore(gapButton, gapLine.lastChild);
 	overlayHost.appendChild(gapLine);
 
@@ -445,6 +471,33 @@ function setupStudio(host) {
 	on(settingsDialogEl, 'change', event => event.stopPropagation());
 	on(settingsDialogEl, 'input', event => event.stopPropagation());
 
+	// ── block picker dialog ─────────────────────────────────────────────────
+	// The same picker the rail docks, wrapped in a modal: `+` (outline, tree row,
+	// canvas gap) and `/` both land here. `content-scroll="false"` hands scrolling
+	// to the picker body, which owns its own search field and grid.
+
+	const pickerDialog = doc.createElement('nui-dialog');
+	pickerDialog.setAttribute('mode', 'page');
+	pickerDialog.setAttribute('content-scroll', 'false');
+	pickerDialog.setAttribute('title', 'Insert block');
+	pickerDialog.className = 'nds-picker-dialog';
+
+	const modalPicker = createBlockPicker({
+		doc,
+		items: [],
+		draggable: false,
+		placeholder: 'Search blocks',
+		label: 'Insert block',
+		onPick: command => commitPicker(command)
+	});
+	pickerDialog.appendChild(modalPicker.element);
+	host.appendChild(pickerDialog);
+
+	on(pickerDialog, 'nui-change', event => event.stopPropagation());
+	on(pickerDialog, 'change', event => event.stopPropagation());
+	on(pickerDialog, 'input', event => event.stopPropagation());
+	on(pickerDialog, 'nui-dialog-close', () => closePicker({ restoreCaret: true }));
+
 	function syncSettingsControls() {
 		fixedInput.checked = settings.fixedWidth;
 		widthInput.value = String(settings.docWidth);
@@ -544,19 +597,6 @@ function setupStudio(host) {
 	toolbar.appendChild(linkBar);
 	canvasWrap.appendChild(toolbar);
 
-	const slashMenu = make(doc, 'div', 'nds-slash-menu');
-	slashMenu.setAttribute('role', 'listbox');
-	slashMenu.setAttribute('aria-label', 'Block commands');
-	slashMenu.hidden = true;
-	canvasWrap.appendChild(slashMenu);
-
-	const insertMenu = make(doc, 'div', 'nds-insert-menu');
-	insertMenu.setAttribute('role', 'listbox');
-	insertMenu.setAttribute('aria-label', 'Insert node');
-	insertMenu.tabIndex = -1;
-	insertMenu.hidden = true;
-	workspace.appendChild(insertMenu);
-
 	// ── small helpers ───────────────────────────────────────────────────────
 
 	function clearHoverTarget() {
@@ -572,6 +612,10 @@ function setupStudio(host) {
 		hoverElement = element;
 	}
 
+	// Selection is paint-only and grey: an outline, no shade, no marker over the
+	// text. A tinted wash was the more intrusive of the two, and a name chip is the
+	// marker the first attempt was abandoned for — the gutter, the Object Path and
+	// the inspector already name the object.
 	function paintSelection() {
 		for (const node of surface.querySelectorAll('[data-nde-object-selected]')) {
 			node.removeAttribute('data-nde-object-selected');
@@ -654,6 +698,7 @@ function setupStudio(host) {
 		for (const [id, button] of profileButtons) button.setAttribute('aria-pressed', id === next ? 'true' : 'false');
 		for (const api of tableEditors) api.position();
 		host.dispatchEvent(new CustomEvent('nui-profile-change', { bubbles: true, detail: { profile: next } }));
+		syncInspector(true);
 		scheduleGutterRefresh();
 	}
 
@@ -669,6 +714,28 @@ function setupStudio(host) {
 
 	function isRailOpen() {
 		return host.dataset.ndsRail === 'open';
+	}
+
+	function setRailTab(value) {
+		const next = String(value == null ? '' : value).toLowerCase();
+		if (!railTabButtons.has(next)) {
+			throw new RangeError(`Unknown rail tab "${value}"; expected outline or blocks`);
+		}
+		railTab = next;
+		host.dataset.ndsRailTab = next;
+		for (const [id, tab] of railTabButtons) {
+			const active = id === next;
+			tab.setAttribute('aria-selected', active ? 'true' : 'false');
+			tab.tabIndex = active ? 0 : -1;
+		}
+		outline.hidden = next !== 'outline';
+		library.hidden = next !== 'blocks';
+		hideGapLine();
+		scheduleGutterRefresh();
+	}
+
+	function getRailTab() {
+		return railTab;
 	}
 
 	function setInspectorOpen(value) {
@@ -979,7 +1046,7 @@ function setupStudio(host) {
 			add.appendChild(icon(doc, 'add'));
 			add.addEventListener('click', event => {
 				event.stopPropagation();
-				openInsertMenu(item, add);
+				openInsertMenu(item);
 			});
 			row.appendChild(add);
 		}
@@ -1195,7 +1262,7 @@ function setupStudio(host) {
 			}
 			if (doc.activeElement === surface) surface.blur();
 			hideInlineBar();
-			closeSlashMenu();
+			closePicker();
 			clearForeignTableSelections(target);
 		}
 		if (target.element) {
@@ -1216,14 +1283,143 @@ function setupStudio(host) {
 	}
 
 	function readMediaInfo(element) {
-		const img = element.querySelector('img');
 		const caption = element.querySelector('figcaption');
+		const captionText = caption ? String(caption.textContent || '').trim() : '';
+		const preset = element.getAttribute('data-nde-preset') || '';
+		const mediaType = element.classList.contains('nui-blocks-video') ? 'video'
+			: element.classList.contains('nui-blocks-audio') ? 'audio'
+			: element.classList.contains('nui-blocks-file') ? 'file'
+			: 'image';
+
+		const playlistTracks = [...element.querySelectorAll('.nui-blocks-playlist .nui-blocks-track')];
+		if (playlistTracks.length > 0) {
+			const items = playlistTracks.map((btn) => ({
+				src: String(btn.getAttribute('data-src') || ''),
+				label: String(btn.textContent || '').trim(),
+				poster: String(btn.getAttribute('data-poster') || ''),
+				type: mediaType
+			}));
+			return {
+				mediaType,
+				shape: 'collection',
+				items,
+				src: items[0].src,
+				alt: items[0].label,
+				poster: items[0].poster,
+				caption: captionText,
+				preset
+			};
+		}
+
+		const playerEl = element.querySelector('nui-media-player > video, nui-media-player > audio');
+		if (playerEl) {
+			const src = String(playerEl.getAttribute('src') || '');
+			const alt = String(playerEl.getAttribute('aria-label') || '');
+			const poster = playerEl.tagName === 'VIDEO' ? String(playerEl.getAttribute('poster') || '') : '';
+			return {
+				mediaType: playerEl.tagName === 'VIDEO' ? 'video' : 'audio',
+				shape: 'single',
+				items: [{ src, label: alt, poster, type: playerEl.tagName === 'VIDEO' ? 'video' : 'audio' }],
+				src,
+				alt,
+				poster,
+				caption: captionText,
+				preset
+			};
+		}
+
+		const listEl = element.querySelector(':scope > ul, :scope > ol');
+		if (listEl) {
+			const items = [...listEl.querySelectorAll(':scope > li')].map((li) => {
+				const img = li.querySelector('img');
+				const link = li.querySelector('a[href]');
+				if (img) {
+					return {
+						src: String(img.getAttribute('src') || ''),
+						label: String(img.getAttribute('alt') || ''),
+						poster: '',
+						type: 'image'
+					};
+				}
+				return {
+					src: link ? String(link.getAttribute('href') || '') : '',
+					label: link ? String(link.textContent || '').trim() : String(li.textContent || '').trim(),
+					poster: '',
+					type: mediaType
+				};
+			});
+			return {
+				mediaType,
+				shape: 'collection',
+				items,
+				src: items[0] ? items[0].src : '',
+				alt: items[0] ? items[0].label : '',
+				poster: '',
+				caption: captionText,
+				preset
+			};
+		}
+
+		const img = element.querySelector('img');
+		if (img) {
+			const src = String(img.getAttribute('src') || '');
+			const alt = String(img.getAttribute('alt') || '');
+			return {
+				mediaType: 'image',
+				shape: 'single',
+				items: [{ src, label: alt, poster: '', type: 'image' }],
+				src,
+				alt,
+				poster: '',
+				caption: captionText,
+				preset
+			};
+		}
+
+		const link = element.querySelector(':scope > p > a[href]');
+		const src = link ? String(link.getAttribute('href') || '') : '';
+		const alt = link ? String(link.textContent || '').trim() : '';
 		return {
-			src: img ? String(img.getAttribute('src') || '') : '',
-			alt: img ? String(img.getAttribute('alt') || '') : '',
-			caption: caption ? String(caption.textContent || '').trim() : '',
-			preset: element.getAttribute('data-nde-preset') || ''
+			mediaType,
+			shape: 'single',
+			isLink: Boolean(link),
+			items: link ? [{ src, label: alt, poster: '', type: mediaType }] : [],
+			src,
+			alt,
+			poster: '',
+			caption: captionText,
+			preset
 		};
+	}
+
+	function readLinksInfo(element) {
+		const anchors = [...element.querySelectorAll('a[href]')];
+		if (!anchors.length) return [];
+		return anchors.map((a) => {
+			const href = String(a.getAttribute('href') || '').trim();
+			const label = String(a.textContent || '').trim() || href;
+			let scope = 'external';
+			let diagnostic = null;
+			if (!href) {
+				scope = 'empty';
+				diagnostic = 'Empty href';
+			} else if (href.startsWith('#')) {
+				scope = 'internal';
+				const targetId = href.slice(1);
+				if (targetId && !surface.querySelector(`[id="${CSS.escape(targetId)}"]`)) {
+					diagnostic = `Anchor "${href}" not found in document`;
+				}
+			} else if (/^https?:\/\//i.test(href) || /^mailto:/i.test(href)) {
+				scope = 'external';
+			} else if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+				scope = 'unsafe';
+				diagnostic = 'Unsupported link scheme';
+			} else {
+				scope = 'workspace';
+				if (profile === 'print') diagnostic = 'Relative workspace link — verify target in exported PDF';
+			}
+			return { href, label, scope, diagnostic };
+		});
 	}
 
 	function readTableInfo(table) {
@@ -1280,6 +1476,7 @@ function setupStudio(host) {
 		if (kind === 'main') return null;
 		const selection = {
 			kind,
+			profile,
 			attrs: readEffectiveAttrs(element, sourceContext),
 			meta: readNodeMeta(element),
 			canMoveUp: Boolean(movableSibling(element, -1)),
@@ -1291,6 +1488,10 @@ function setupStudio(host) {
 		if (kind === 'table') selection.tableInfo = readTableInfo(element);
 		if (kind === 'var') selection.varInfo = readVarInfo(element);
 		if (kind === 'pre') selection.codeLang = readCodeLang(element);
+		if (kind !== 'section' && kind !== 'columns' && kind !== 'var' && kind !== 'pre') {
+			const links = readLinksInfo(element);
+			if (links.length) selection.links = links;
+		}
 		return selection;
 	}
 
@@ -1315,8 +1516,17 @@ function setupStudio(host) {
 			const item = id ? treeItems.get(id) : null;
 			if (item) info = { label: item.shortLabel || item.label, icon: item.icon };
 			else {
-				const described = describeStudioNode(element, sourceContext, 0);
-				info = { label: described.shortLabel || described.label, icon: described.icon };
+				// A caret can rest in a node the tree does not model — a caption, a
+				// table cell. Name the nearest node it belongs to instead of asking
+				// the describer for a node it cannot classify.
+				let node = element;
+				while (node && node !== surface && !classifyStudioNode(node)) node = node.parentElement;
+				if (node && node !== surface) {
+					const described = describeStudioNode(node, sourceContext, 0);
+					info = { label: described.shortLabel || described.label, icon: described.icon };
+				} else {
+					info = { label: 'Properties', icon: 'tune' };
+				}
 			}
 		}
 		inspectorTitleIcon.setAttribute('name', info.icon || 'tune');
@@ -1418,7 +1628,6 @@ function setupStudio(host) {
 
 	function repositionFloating() {
 		if (toolbar.open) positionInlineBar();
-		if (menuState) positionSlashMenu(menuState.blockEl);
 		for (const api of tableEditors) api.position();
 		hideGapLine();
 		scheduleGutterRefresh();
@@ -1498,30 +1707,10 @@ function setupStudio(host) {
 	}
 
 	function isGapBlocked() {
-		return sourceMode || isResizing() || Boolean(insertState) || Boolean(menuState) || Boolean(toolbar.open);
+		return sourceMode || isResizing() || Boolean(pickerContext) || Boolean(libraryDrag) || Boolean(toolbar.open);
 	}
 
 	const GAP_CONTAINER_SELECTOR = '.nui-blocks-col, .nui-blocks-block:not(.nui-blocks-media), .nui-blocks-section, .nui-blocks-main';
-
-	// The DOM node under the pointer decides the container: the innermost gap
-	// owner (a column, a block, a section) wins, main owns the gaps between
-	// sections, and an unstructured document falls back to the surface.
-	function flowContainerAt(target, x, y) {
-		const start = target && target.nodeType === 1 ? target : (target && target.parentElement);
-		if (start && start !== surface && surface.contains(start)) {
-			const match = start.closest(GAP_CONTAINER_SELECTOR);
-			if (match && surface.contains(match)) return match;
-			return surface;
-		}
-		const stack = typeof doc.elementsFromPoint === 'function'
-			? doc.elementsFromPoint(x, y)
-			: [doc.elementFromPoint(x, y)];
-		for (const el of stack) {
-			if (!el || el === surface || !el.nodeType || !surface.contains(el)) continue;
-			if (el.matches(GAP_CONTAINER_SELECTOR)) return el;
-		}
-		return surface;
-	}
 
 	function flowChildren(containerEl) {
 		return [...containerEl.children].filter(el => {
@@ -1547,101 +1736,58 @@ function setupStudio(host) {
 		};
 	}
 
-	// Unified section-edge slot: hovering the gap between two sections (or the
-	// bottom/top edge of a section) yields ONE line and ONE popup. Picking a
-	// block appends it to the section; picking Section inserts into <main> at
-	// that exact section boundary.
-	function findSectionEdgeSlot(x, y) {
-		const mains = [...surface.querySelectorAll(':scope > .nui-blocks-main')];
-		for (const main of mains) {
-			const mr = main.getBoundingClientRect();
-			if (x < mr.left || x > mr.right) continue;
-			const sections = [...main.children].filter(el => el.classList.contains('nui-blocks-section'));
-			if (!sections.length) continue;
-			const geometry = gapGeometry(main);
-			const makeEdge = (sectionEl, beforeEl, beforeSection, gapY) => ({
-				containerEl: sectionEl,
-				beforeEl,
-				sectionTarget: { mainEl: main, beforeSection },
-				y: gapY - geometry.originTop,
-				left: geometry.left,
-				width: geometry.width
-			});
-
-			const first = sections[0];
-			const firstR = first.getBoundingClientRect();
-			if (y >= firstR.top - 16 && y <= firstR.top + 4) {
-				const firstChildren = flowChildren(first);
-				return makeEdge(first, firstChildren[0] || null, first, firstR.top);
-			}
-
-			for (let i = 0; i < sections.length - 1; i += 1) {
-				const a = sections[i];
-				const b = sections[i + 1];
-				const ar = a.getBoundingClientRect();
-				const br = b.getBoundingClientRect();
-				const aKids = flowChildren(a);
-				const aContentBottom = aKids.length ? aKids[aKids.length - 1].getBoundingClientRect().bottom : ar.bottom;
-				const bKids = flowChildren(b);
-				const bContentTop = bKids.length ? bKids[0].getBoundingClientRect().top : br.top;
-				const topEdge = Math.min(aContentBottom, ar.bottom) - 4;
-				const bottomEdge = Math.max(bContentTop, br.top) + 4;
-				if (y >= topEdge && y <= bottomEdge) {
-					const mid = (ar.bottom + br.top) / 2;
-					return makeEdge(a, null, b, mid);
-				}
-			}
-
-			const last = sections[sections.length - 1];
-			const lastR = last.getBoundingClientRect();
-			const lastKids = flowChildren(last);
-			const lastContentBottom = lastKids.length ? lastKids[lastKids.length - 1].getBoundingClientRect().bottom : lastR.bottom;
-			if (y >= Math.min(lastContentBottom, lastR.bottom) - 4 && y <= lastR.bottom + 20) {
-				return makeEdge(last, null, null, lastR.bottom);
-			}
+	function containerDepth(el) {
+		let depth = 0;
+		let node = el;
+		while (node && node !== surface) {
+			depth += 1;
+			node = node.parentElement;
 		}
-		return null;
+		return depth;
 	}
 
-	// A gap slot is the natural space between two flow siblings. Vertical bands
-	// stay inside the margin, never inside a text line: `a.bottom - 5` is above
-	// the next line box, `b.top + 5` is below the previous one.
+	// One affordance per block, at its bottom edge: the pointer just below a block
+	// offers to insert after it. There is no top-of-block band and no midpoint
+	// band — the affordance is either there or it is not, and it never changes
+	// shape with proximity. The deepest container that owns the point wins, so a
+	// table that ends its column still answers below its own edge.
 	function findGapSlot(target, x, y) {
 		const bounds = surface.getBoundingClientRect();
 		if (x < bounds.left || x > bounds.right) return null;
 		if (y < bounds.top - 40) return null;
-		const containerEl = flowContainerAt(target, x, y);
-		if (!containerEl) return null;
 
-		// At section boundaries (or directly on <main>), unify block-append and
-		// section-insert into one single slot so edges never fight.
-		if (containerEl.classList.contains('nui-blocks-main') || containerEl.classList.contains('nui-blocks-section')) {
-			const edgeSlot = findSectionEdgeSlot(x, y);
-			if (edgeSlot) return edgeSlot;
-			if (containerEl.classList.contains('nui-blocks-main')) return null;
+		let best = null;
+		for (const container of [surface, ...surface.querySelectorAll(GAP_CONTAINER_SELECTOR)]) {
+			const rect = container.getBoundingClientRect();
+			if (x < rect.left || x > rect.right) continue;
+			if (y < rect.top) continue;
+			const children = flowChildren(container);
+			for (let i = 0; i < children.length; i += 1) {
+				const child = children[i];
+				const childRect = child.getBoundingClientRect();
+				// The line sits in the middle of the block's own bottom margin, which
+				// the normalized rhythm guarantees — so the affordance uses the space
+				// the document already reserves instead of overlapping the block.
+				const gap = parseFloat(view.getComputedStyle(child).marginBlockEnd) || 0;
+				if (y < childRect.bottom - 4 || y > childRect.bottom + Math.max(18, gap)) continue;
+				// Depth in the tree, not rect.top: a column that starts where its
+				// section starts must still win over the section.
+				const depth = containerDepth(container);
+				if (!best || depth > best.depth) {
+					best = { container, beforeEl: children[i + 1] || null, depth, y: childRect.bottom + gap / 2 };
+				}
+				break;
+			}
 		}
-
-		const children = flowChildren(containerEl).map(el => ({ el, rect: el.getBoundingClientRect() }));
-		if (!children.length) return null;
-		const geometry = gapGeometry(containerEl);
-		const slots = [];
-		const push = (beforeEl, gapY) => slots.push({ containerEl, beforeEl, sectionTarget: null, y: gapY - geometry.originTop, left: geometry.left, width: geometry.width });
-
-		const first = children[0];
-		if (y >= first.rect.top - 12 && y <= first.rect.top + 4) push(first.el, first.rect.top);
-		for (let i = 0; i < children.length - 1; i += 1) {
-			const a = children[i];
-			const b = children[i + 1];
-			const mid = (a.rect.bottom + b.rect.top) / 2;
-			const bandTop = Math.min(a.rect.bottom, mid) - 5;
-			const bandBottom = Math.max(b.rect.top, mid) + 5;
-			if (y >= bandTop && y <= bandBottom) push(b.el, mid);
-		}
-		const last = children[children.length - 1];
-		if (y >= last.rect.bottom - 4 && y <= last.rect.bottom + 18) push(null, last.rect.bottom);
-		if (!slots.length) return null;
-		slots.sort((a, b) => Math.abs(y - (a.y + geometry.originTop)) - Math.abs(y - (b.y + geometry.originTop)));
-		return slots[0];
+		if (!best) return null;
+		const geometry = gapGeometry(best.container);
+		return {
+			containerEl: best.container,
+			beforeEl: best.beforeEl,
+			y: best.y - geometry.originTop,
+			left: geometry.left,
+			width: geometry.width
+		};
 	}
 
 	function updateGapLine(event) {
@@ -1662,8 +1808,7 @@ function setupStudio(host) {
 		}
 		activeGap = {
 			containerEl: slot.containerEl,
-			beforeEl: slot.beforeEl,
-			sectionTarget: slot.sectionTarget || null
+			beforeEl: slot.beforeEl
 		};
 		gapLine.style.top = `${Math.round(slot.y)}px`;
 		gapLine.style.left = `${Math.round(slot.left)}px`;
@@ -1888,7 +2033,7 @@ function setupStudio(host) {
 			: [doc.elementFromPoint(x, y)];
 		for (const el of stack) {
 			if (!el || el.nodeType !== 1 || !surface.contains(el)) continue;
-			if (el === draggedEl || draggedEl.contains(el)) continue;
+			if (draggedEl && (el === draggedEl || draggedEl.contains(el))) continue;
 			if (isGutterContainer(el)) return el;
 		}
 		return surface;
@@ -2123,29 +2268,22 @@ function setupStudio(host) {
 		return classifyStudioNode(containerEl) || 'root';
 	}
 
-	function openGapInsert(event) {
+	function openGapInsert() {
 		if (!activeGap) return;
-		if (insertState && insertState.fromGap) {
-			closeInsertMenu();
+		if (pickerContext) {
+			closePicker();
 			return;
 		}
 		const containerEl = activeGap.containerEl;
 		const beforeEl = activeGap.beforeEl;
-		const sectionTarget = activeGap.sectionTarget || null;
 		const item = {
 			kind: containerKindOf(containerEl),
 			element: containerEl,
 			isContainer: true,
-			isSectionEdge: Boolean(sectionTarget),
+			isSectionEdge: false,
 			label: 'Canvas gap'
 		};
-		const lineRect = gapLine.getBoundingClientRect();
-		const btnRect = gapButton.getBoundingClientRect();
-		const usePointerX = Boolean(event && event.detail > 0 && typeof event.clientX === 'number' && event.clientX > 0);
-		const anchorRect = usePointerX
-			? { left: event.clientX, right: event.clientX, width: 0, top: lineRect.top, bottom: lineRect.bottom }
-			: btnRect;
-		openInsertMenu(item, gapButton, { beforeEl, sectionTarget, fromGap: true, anchorRect });
+		openInsertMenu(item, { beforeEl, fromGap: true });
 	}
 
 	function applyTableAction(action) {
@@ -2512,108 +2650,85 @@ function setupStudio(host) {
 		if (command) applyInlineFormat(command);
 	}
 
-	// ── slash menu ──────────────────────────────────────────────────────────
+	// ── block picker (modal) ────────────────────────────────────────────────
+	//
+	// One dialog serves `+` and `/`; the rail's Blocks tab is the same picker,
+	// docked. `pickerContext` records what a pick must do: an insert target
+	// (outline `+`, tree row `+`, canvas gap) or a slash command at a saved caret.
 
-	function renderSlashMenu() {
-		slashMenu.textContent = '';
-		if (!menuState) return;
-		let lastGroup = null;
-		let groupEl = null;
-		const buttons = [];
-		for (const item of menuState.items) {
-			if (item.group !== lastGroup) {
-				groupEl = make(doc, 'div', 'nds-menu-group');
-				const label = make(doc, 'div', 'nds-menu-label');
-				label.textContent = item.group || 'Commands';
-				groupEl.appendChild(label);
-				slashMenu.appendChild(groupEl);
-				lastGroup = item.group;
-			}
-			const button = make(doc, 'button', 'nds-menu-item');
-			button.type = 'button';
-			button.setAttribute('role', 'option');
-			button.dataset.cmdId = item.id;
-			if (item.icon) button.appendChild(icon(doc, item.icon));
-			const label = make(doc, 'span', 'nds-menu-label-text');
-			label.textContent = item.label;
-			button.appendChild(label);
-			groupEl.appendChild(button);
-			buttons.push(button);
+	const SLASH_COMMANDS = new Set([
+		'p', 'h1', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'code', 'table', 'hr',
+		'section', 'columns', 'card', 'image'
+	]);
+
+	function openPicker(context) {
+		pickerContext = context;
+		modalPicker.setItems(context.entries);
+		modalPicker.setQuery(context.query || '');
+		pickerDialog.showModal();
+		modalPicker.focusSearch();
+	}
+
+	function closePicker(options = {}) {
+		const context = pickerContext;
+		if (!context) return;
+		pickerContext = null;
+		if (typeof pickerDialog.isOpen === 'function' && pickerDialog.isOpen()) pickerDialog.close('cancel');
+		gapLine.classList.remove('is-open');
+		if (context.fromGap) hideGapLine();
+		if (options.restoreCaret && context.saved) {
+			surface.focus({ preventScroll: true });
+			restoreSelection(surface, context.saved);
 		}
-		menuState.buttons = buttons;
 	}
 
-	function updateActiveMenuItem() {
-		if (!menuState) return;
-		menuState.buttons.forEach((button, index) => {
-			const active = index === menuState.activeIndex;
-			button.classList.toggle('is-active', active);
-			button.setAttribute('aria-selected', active ? 'true' : 'false');
-			if (active) button.scrollIntoView({ block: 'nearest' });
-		});
+	function commitPicker(command) {
+		const context = pickerContext;
+		if (!context) return;
+		closePicker();
+		if (context.mode === 'slash') commitSlashCommand(command, context);
+		else pickInsert(command, context);
 	}
 
-	function positionSlashMenu(blockEl) {
-		const rect = selectionRect() || blockEl.getBoundingClientRect();
-		slashMenu.hidden = false;
-		const height = slashMenu.offsetHeight || 240;
-		const wrapRect = canvasWrap.getBoundingClientRect();
-		let top = rect.bottom + 4;
-		if (rect.bottom + 4 + height > wrapRect.bottom) top = rect.top - height - 4;
-		placeInCanvas(slashMenu, rect.left, top);
-	}
-
-	function openSlashMenu(state) {
-		menuState = state;
-		renderSlashMenu();
-		positionSlashMenu(state.blockEl);
-		updateActiveMenuItem();
-	}
-
-	function closeSlashMenu() {
-		menuState = null;
-		slashMenu.hidden = true;
-		slashMenu.textContent = '';
+	function slashEntries(blockEl) {
+		const scope = nearestScope(blockEl, surface);
+		const container = scope.element && surface.contains(scope.element) ? scope.element : surface;
+		return STUDIO_LIBRARY.filter(entry => (SLASH_COMMANDS.has(entry.command)
+			? commandAllowed(scope.kind, entry.command)
+			: containerAccepts(container, entry.command)));
 	}
 
 	function checkSlashTrigger() {
-		if (sourceMode) return;
+		if (sourceMode || pickerContext) return;
 		const saved = saveSelection(surface);
-		if (!saved || !saved.collapsed) {
-			if (menuState) closeSlashMenu();
-			return;
-		}
+		if (!saved || !saved.collapsed) return;
 		const blockEl = getEditableBlocks(surface)[saved.focus.block];
-		if (!blockEl || blockEl.tagName === 'PRE' || blockEl.closest('code') || blockEl.closest('table')) {
-			if (menuState) closeSlashMenu();
-			return;
-		}
+		if (!blockEl || blockEl.tagName === 'PRE' || blockEl.closest('code') || blockEl.closest('table')) return;
 		const textBeforeCaret = (blockEl.textContent || '').slice(0, saved.anchor.offset);
 		const hit = parseSlashTrigger(textBeforeCaret);
-		if (!hit) {
-			if (menuState) closeSlashMenu();
-			return;
-		}
-		const scope = nearestScope(blockEl, surface);
-		const items = filterDocCommands(hit.query).filter(command => commandAllowed(scope.kind, command.id));
-		if (!items.length) {
-			if (menuState) closeSlashMenu();
-			return;
-		}
-		openSlashMenu({
+		if (!hit) return;
+		const entries = slashEntries(blockEl);
+		if (!entries.length) return;
+		openPicker({
+			mode: 'slash',
+			entries,
+			query: hit.query,
+			saved,
 			blockEl,
-			slashRange: { start: hit.start, end: hit.end },
-			items,
-			activeIndex: 0,
-			buttons: []
+			slashRange: { start: hit.start, end: hit.end }
 		});
 	}
 
-	function commitSlashCommand(commandId) {
-		const context = menuState;
-		if (!context) return;
-		closeSlashMenu();
+	function commitSlashCommand(commandId, context) {
+		// Commands the caret executor does not own (block, var, col, chrome) still
+		// belong in the palette — they insert structurally after the selection.
+		if (!SLASH_COMMANDS.has(commandId)) {
+			insertFromLibrary(commandId);
+			return;
+		}
 		flushInput();
+		surface.focus({ preventScroll: true });
+		if (context.saved) restoreSelection(surface, context.saved);
 		const result = executeDocCommand(surface, commandId, {
 			blockEl: context.blockEl,
 			slashRange: context.slashRange,
@@ -2629,131 +2744,33 @@ function setupStudio(host) {
 		const target = result.focusEl ? (nearestTopBlock(result.focusEl, surface) || result.focusEl) : null;
 		if (target) selectNode({ element: target });
 		if (result.focusEl) placeCaret(result.focusEl, result.caretOffset || 0);
-		emitChange('command');	}
-
-	function onSlashMenuClick(event) {
-		const button = event.target.closest && event.target.closest('.nds-menu-item');
-		if (!button) return;
-		const id = button.dataset.cmdId;
-		if (id) commitSlashCommand(id);
+		emitChange('command');
 	}
 
-	function onSlashMenuMove(event) {
-		if (!menuState) return;
-		const button = event.target.closest && event.target.closest('.nds-menu-item');
-		if (!button) return;
-		const index = menuState.buttons.indexOf(button);
-		if (index === -1 || index === menuState.activeIndex) return;
-		menuState.activeIndex = index;
-		updateActiveMenuItem();
-	}
+	// ── insert (`+`) ────────────────────────────────────────────────────────
 
-	// ── insert menu ─────────────────────────────────────────────────────────
-
-	function openInsertMenu(item, anchor, options = {}) {
+	function openInsertMenu(item, options = {}) {
 		const entries = insertItemsFor(item);
 		if (!entries.length) return;
 		const fromGap = Boolean(options.fromGap);
-		const anchorRect = options.anchorRect || anchor.getBoundingClientRect();
-		closeInsertMenu();
 		if (!fromGap) hideGapLine();
 		else gapLine.classList.add('is-open');
-		insertState = {
-			item,
+		openPicker({
+			mode: 'insert',
 			entries,
-			activeIndex: 0,
-			buttons: [],
+			query: '',
+			item,
 			beforeEl: options.beforeEl || null,
-			sectionTarget: options.sectionTarget || null,
 			fromGap
-		};
-		insertMenu.textContent = '';
-		const sectionEntries = entries.filter(entry => SECTION_COMMANDS.has(entry.command));
-		const otherEntries = entries.filter(entry => !SECTION_COMMANDS.has(entry.command));
-		const groups = sectionEntries.length && otherEntries.length
-			? [
-				{ title: 'Section', items: sectionEntries },
-				{ title: 'Blocks', items: otherEntries }
-			]
-			: [{ title: item.kind === 'columns' ? 'Column slots' : (sectionEntries.length ? 'Section' : 'Insert'), items: entries }];
-
-		for (const def of groups) {
-			const group = make(doc, 'div', 'nds-menu-group');
-			const label = make(doc, 'div', 'nds-menu-label');
-			label.textContent = def.title;
-			group.appendChild(label);
-			for (const entry of def.items) {
-				const button = make(doc, 'button', 'nds-menu-item');
-				button.type = 'button';
-				button.setAttribute('role', 'option');
-				button.dataset.command = entry.command;
-				button.appendChild(icon(doc, entry.icon));
-				const text = make(doc, 'span', 'nds-menu-label-text');
-				text.textContent = entry.label;
-				button.appendChild(text);
-				group.appendChild(button);
-				insertState.buttons.push(button);
-			}
-			insertMenu.appendChild(group);
-		}
-		insertMenu.hidden = false;
-		positionInsertMenu(anchorRect, { center: fromGap });
-		updateInsertActive();
-		insertMenu.focus({ preventScroll: true });
-	}
-
-	function updateInsertActive() {
-		if (!insertState) return;
-		insertState.buttons.forEach((button, index) => {
-			const active = index === insertState.activeIndex;
-			button.classList.toggle('is-active', active);
-			button.setAttribute('aria-selected', active ? 'true' : 'false');
-			if (active) button.scrollIntoView({ block: 'nearest' });
 		});
 	}
 
-	function positionInsertMenu(anchorRect, options = {}) {
-		const workspaceRect = workspace.getBoundingClientRect();
-		const width = insertMenu.offsetWidth || 200;
-		const height = insertMenu.offsetHeight || 200;
-		let left = options.center
-			? anchorRect.left + anchorRect.width / 2 - width / 2 - workspaceRect.left
-			: anchorRect.left - workspaceRect.left;
-		let top = anchorRect.bottom - workspaceRect.top + 6;
-		if (top + height > workspaceRect.height - 8) {
-			top = anchorRect.top - workspaceRect.top - height - 6;
-		}
-		left = clamp(left, 8, Math.max(8, workspaceRect.width - width - 8));
-		top = clamp(top, 8, Math.max(8, workspaceRect.height - height - 8));
-		insertMenu.style.left = `${Math.round(left)}px`;
-		insertMenu.style.top = `${Math.round(top)}px`;
-	}
-
 	function closeInsertMenu() {
-		const wasGap = Boolean(insertState && insertState.fromGap);
-		insertState = null;
-		insertMenu.hidden = true;
-		insertMenu.textContent = '';
-		gapLine.classList.remove('is-open');
-		if (wasGap) hideGapLine();
+		if (pickerContext && pickerContext.mode === 'insert') closePicker();
 	}
 
-	function pickInsert(commandId) {
-		const context = insertState;
-		if (!context) return;
-		closeInsertMenu();
+	function pickInsert(commandId, context) {
 		hideGapLine();
-		if (commandId === 'section' && context.sectionTarget) {
-			insertNode('section', context.sectionTarget.mainEl, {
-				beforeEl: context.sectionTarget.beforeSection,
-				changeType: 'structure'
-			});
-			return;
-		}
-		if ((commandId === 'chromeHeader' || commandId === 'chromeFooter') && context.sectionTarget) {
-			insertNode(commandId, context.sectionTarget.mainEl, { changeType: 'structure' });
-			return;
-		}
 		if (context.beforeEl) {
 			insertNode(commandId, context.item.element, { beforeEl: context.beforeEl, changeType: 'structure' });
 			return;
@@ -2761,47 +2778,149 @@ function setupStudio(host) {
 		insertNode(commandId, context.item.element);
 	}
 
-	function onInsertMenuKeyDown(event) {
-		if (!insertState) return;
-		const count = insertState.entries.length;
-		if (event.key === 'ArrowDown') {
-			event.preventDefault();
-			insertState.activeIndex = count ? (insertState.activeIndex + 1) % count : 0;
-			updateInsertActive();
-			return;
-		}
-		if (event.key === 'ArrowUp') {
-			event.preventDefault();
-			insertState.activeIndex = count ? (insertState.activeIndex - 1 + count) % count : 0;
-			updateInsertActive();
-			return;
-		}
-		if (event.key === 'Enter') {
-			event.preventDefault();
-			const entry = insertState.entries[insertState.activeIndex];
-			if (entry) pickInsert(entry.command);
-			return;
-		}
-		if (event.key === 'Escape') {
-			event.preventDefault();
-			closeInsertMenu();
-		}
+	// ── block library (rail Blocks tab) ─────────────────────────────────────
+
+	function commandLabel(command) {
+		const entry = STUDIO_LIBRARY.find(candidate => candidate.command === command);
+		return entry ? entry.label : command;
 	}
 
-	function onInsertMenuClick(event) {
-		const button = event.target.closest && event.target.closest('.nds-menu-item');
-		if (!button) return;
-		if (button.dataset.command) pickInsert(button.dataset.command);
+	function containerAccepts(containerEl, command) {
+		if (!containerEl) return false;
+		const kind = containerKindOf(containerEl);
+		const entries = insertItemsFor({
+			kind,
+			element: containerEl,
+			isContainer: true,
+			isSectionEdge: kind === 'main' || kind === 'root'
+		});
+		return entries.some(entry => entry.command === command);
 	}
 
-	function onInsertMenuMove(event) {
-		if (!insertState) return;
-		const button = event.target.closest && event.target.closest('.nds-menu-item');
-		if (!button) return;
-		const index = insertState.buttons.indexOf(button);
-		if (index === -1 || index === insertState.activeIndex) return;
-		insertState.activeIndex = index;
-		updateInsertActive();
+	// A pick from the library lands right after the selected object, in the
+	// nearest container that accepts it — the same containment rule the tree and
+	// the gutter obey, so a tile can never produce an illegal tree.
+	function resolveLibraryTarget(command) {
+		const anchor = selectedTarget && selectedTarget.element;
+		let container = anchor && anchor.parentElement && surface.contains(anchor.parentElement)
+			? anchor.parentElement
+			: surface;
+		let beforeEl = anchor && anchor.parentElement === container ? anchor.nextElementSibling : null;
+		let guard = 0;
+		while (container && guard < 12) {
+			guard += 1;
+			if (containerAccepts(container, command)) return { containerEl: container, beforeEl };
+			if (container === surface) break;
+			const parent = container.parentElement;
+			if (!parent || !surface.contains(parent)) break;
+			const outer = parent === surface
+				? surface
+				: (parent.closest(GUTTER_CONTAINER_SELECTOR) || (parent.classList.contains('nui-blocks-main') ? parent : surface));
+			if (outer === container) break;
+			let child = container;
+			while (child && child.parentElement !== outer) child = child.parentElement;
+			beforeEl = child && child.parentElement === outer ? child.nextElementSibling : null;
+			container = outer;
+		}
+		return null;
+	}
+
+	function insertFromLibrary(command) {
+		const target = resolveLibraryTarget(command);
+		if (!target) {
+			showNotice(`${commandLabel(command)} cannot be inserted at the current selection.`);
+			return false;
+		}
+		return insertNode(command, target.containerEl, { beforeEl: target.beforeEl, changeType: 'structure' });
+	}
+
+	function beginLibraryDrag(command) {
+		libraryDrag = { command };
+		host.classList.add('is-library-dragging');
+		hideGapLine();
+		hideInlineBar();
+	}
+
+	function endLibraryDrag() {
+		libraryDrag = null;
+		host.classList.remove('is-library-dragging');
+		dropIndicator.hidden = true;
+		hideGutterTip();
+	}
+
+	// The dragover target is the element under the pointer, so it is both cheaper
+	// and more reliable than hit-testing the viewport.
+	function libraryContainerAt(target, x, y) {
+		const start = target && target.nodeType === 1 ? target : (target && target.parentElement);
+		if (start && start !== surface && surface.contains(start)) {
+			const match = start.closest(GUTTER_CONTAINER_SELECTOR) || start.closest('.nui-blocks-main');
+			if (match && surface.contains(match)) return match;
+			return surface;
+		}
+		return gutterContainerAt(x, y, null);
+	}
+
+	function findLibrarySlot(command, x, y, target) {
+		let container = libraryContainerAt(target, x, y);
+		let guard = 0;
+		while (container && guard < 12) {
+			guard += 1;
+			if (containerAccepts(container, command)) {
+				const slot = gutterSlotIn(container, x, y, null);
+				return { containerEl: container, beforeEl: slot.beforeEl, horizontal: slot.horizontal };
+			}
+			if (container === surface) break;
+			const parent = container.parentElement;
+			if (!parent || !surface.contains(parent)) break;
+			const outer = parent === surface
+				? surface
+				: (parent.closest(GUTTER_CONTAINER_SELECTOR) || (parent.classList.contains('nui-blocks-main') ? parent : surface));
+			if (outer === container) break;
+			container = outer;
+		}
+		return null;
+	}
+
+	function onCanvasDragOver(event) {
+		// A tree row dragged onto the canvas must not become text in the document:
+		// the rail owns that gesture, and its `text/plain` payload is only a label.
+		if (draggedItem) {
+			event.preventDefault();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+			return;
+		}
+		if (!libraryDrag) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+		const slot = findLibrarySlot(libraryDrag.command, event.clientX, event.clientY, event.target);
+		if (!slot) {
+			dropIndicator.hidden = true;
+			showGutterTip('container', "Can't insert here", event.clientX, event.clientY, true);
+			return;
+		}
+		renderDropIndicator(slot);
+		showGutterTip('container', `Insert: ${commandLabel(libraryDrag.command)}`, event.clientX, event.clientY);
+	}
+
+	function onCanvasDrop(event) {
+		if (draggedItem) {
+			event.preventDefault();
+			return;
+		}
+		if (!libraryDrag) return;
+		event.preventDefault();
+		const command = libraryDrag.command;
+		const slot = findLibrarySlot(command, event.clientX, event.clientY, event.target);
+		endLibraryDrag();
+		if (!slot) return;
+		insertNode(command, slot.containerEl, { beforeEl: slot.beforeEl, changeType: 'structure' });
+	}
+
+	function onCanvasDragLeave(event) {
+		if (!libraryDrag) return;
+		if (event.relatedTarget && canvasWrap.contains(event.relatedTarget)) return;
+		dropIndicator.hidden = true;
+		hideGutterTip();
 	}
 
 	// ── caret & insertion primitives ────────────────────────────────────────
@@ -3116,7 +3235,11 @@ function setupStudio(host) {
 		if (!saved) return;
 		const block = getEditableBlocks(surface)[saved.focus.block];
 		if (!block) return;
-		const top = nearestTopBlock(block, surface) || block;
+		let top = nearestTopBlock(block, surface) || block;
+		// The caret can rest in a node the tree does not model (a caption, a cell);
+		// the selection belongs to the nearest node that is one.
+		while (top && top !== surface && !classifyStudioNode(top)) top = top.parentElement;
+		if (!top || top === surface) return;
 		if (selectedTarget && selectedTarget.element === top) return;
 		selectedTarget = { element: top };
 		clearHoverTarget();
@@ -3212,36 +3335,10 @@ function setupStudio(host) {
 			// Native editing inside a control the studio does not own must survive:
 			// the inspector's fields, the link field and any text input keep their own
 			// undo stack and their own shortcuts.
-			if (target.closest('.nds-inspector-body, .nds-insert-menu, .nds-link-bar')) return;
+			if (target.closest('.nds-inspector-body, .nds-picker, .nds-link-bar')) return;
 		}
 		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
-
-		if (menuState) {
-			const count = menuState.items.length;
-			if (event.key === 'ArrowDown') {
-				event.preventDefault();
-				menuState.activeIndex = count ? (menuState.activeIndex + 1) % count : 0;
-				updateActiveMenuItem();
-				return;
-			}
-			if (event.key === 'ArrowUp') {
-				event.preventDefault();
-				menuState.activeIndex = count ? (menuState.activeIndex - 1 + count) % count : 0;
-				updateActiveMenuItem();
-				return;
-			}
-			if (event.key === 'Enter' || event.key === 'Tab') {
-				event.preventDefault();
-				const item = menuState.items[menuState.activeIndex];
-				if (item) commitSlashCommand(item.id);
-				return;
-			}
-			if (event.key === 'Escape') {
-				event.preventDefault();
-				closeSlashMenu();
-				return;
-			}
-		}
+		if (pickerContext) return;
 
 		const mod = event.ctrlKey || event.metaKey;
 		const key = (event.key || '').toLowerCase();
@@ -3310,14 +3407,11 @@ function setupStudio(host) {
 	}
 
 	function onDocumentPointerDown(event) {
-		if (insertState && !insertMenu.contains(event.target) && !gapLine.contains(event.target)) closeInsertMenu();
-		if (menuState && !slashMenu.contains(event.target)) closeSlashMenu();
 		if (linkBar.style.display !== 'none' && !toolbar.contains(event.target)) closeLinkBar(false);
 	}
 
 	function onViewportChange() {
 		if (toolbar.open) positionInlineBar();
-		if (menuState) positionSlashMenu(menuState.blockEl);
 		for (const api of tableEditors) api.position();
 		scheduleGutterRefresh();
 	}
@@ -3333,8 +3427,7 @@ function setupStudio(host) {
 		if (next === sourceMode) return;
 		if (next) {
 			flushInput();
-			closeSlashMenu();
-			closeInsertMenu();
+			closePicker();
 			closeLinkBar(false);
 			hideInlineBar();
 			clearHoverTarget();
@@ -3398,7 +3491,7 @@ function setupStudio(host) {
 		return result.markdown;
 	}
 
-	function load(markdown) {
+	function load(markdown, base = null) {
 		if (typeof markdown !== 'string') throw new TypeError('load needs a Markdown string');
 		if (inputTimer) {
 			clearTimeout(inputTimer);
@@ -3409,8 +3502,7 @@ function setupStudio(host) {
 		sourceEditor.hidden = true;
 		delete host.dataset.ndsSource;
 		sourceToggle.button.setAttribute('aria-pressed', 'false');
-		closeSlashMenu();
-		closeInsertMenu();
+		closePicker();
 		closeLinkBar(false);
 		hideInlineBar();
 		hideGapLine();
@@ -3419,7 +3511,7 @@ function setupStudio(host) {
 		pendingDrop = null;
 		draggedItem = null;
 
-		surface.innerHTML = markdownToHtml(markdown, { frontmatter: 'strip', sourceMap: true });
+		surface.innerHTML = markdownToHtml(markdown, { frontmatter: 'strip', sourceMap: true, base });
 		toEditableBlocks(surface);
 		ensureTrailingSpace();
 		sourceContext = createSourceContext(markdown, { surface });
@@ -3476,7 +3568,7 @@ function setupStudio(host) {
 	on(canvasWrap, 'pointermove', onCanvasPointerMove, { passive: true });
 	on(canvasWrap, 'mousemove', onCanvasPointerMove, { passive: true });
 	on(canvasWrap, 'mouseleave', () => {
-		if (!insertState || !insertState.fromGap) hideGapLine();
+		if (!pickerContext || !pickerContext.fromGap) hideGapLine();
 	});
 	on(canvasWrap, 'scroll', () => hideGapLine(), { passive: true });
 
@@ -3493,7 +3585,7 @@ function setupStudio(host) {
 	on(gapLine, 'mousedown', event => event.preventDefault());
 	on(gapLine, 'click', event => {
 		event.preventDefault();
-		openGapInsert(event);
+		openGapInsert();
 	});
 
 	on(sourceEditor, 'input', () => emitChange('source'));
@@ -3514,13 +3606,34 @@ function setupStudio(host) {
 	});
 	on(linkInput, 'input', () => linkInput.setCustomValidity(''));
 
-	on(slashMenu, 'mousedown', event => event.preventDefault());
-	on(slashMenu, 'mousemove', onSlashMenuMove);
-	on(slashMenu, 'click', onSlashMenuClick);
+	on(railTabs, 'click', event => {
+		const tab = event.target.closest && event.target.closest('.nds-rail-tab');
+		if (tab) {
+			setRailTab(tab.dataset.ndsTab);
+			return;
+		}
+		if (event.target.closest && event.target.closest('.nds-rail-add')) {
+			openInsertMenu({ kind: 'root', element: surface, isContainer: true });
+		}
+	});
+	on(railTabs, 'keydown', event => {
+		const ids = [...railTabButtons.keys()];
+		const current = ids.indexOf(railTab);
+		if (current === -1) return;
+		let next = current;
+		if (event.key === 'ArrowRight') next = (current + 1) % ids.length;
+		else if (event.key === 'ArrowLeft') next = (current - 1 + ids.length) % ids.length;
+		else if (event.key === 'Home') next = 0;
+		else if (event.key === 'End') next = ids.length - 1;
+		else return;
+		event.preventDefault();
+		setRailTab(ids[next]);
+		railTabButtons.get(ids[next]).focus({ preventScroll: true });
+	});
 
-	on(insertMenu, 'keydown', onInsertMenuKeyDown);
-	on(insertMenu, 'mousemove', onInsertMenuMove);
-	on(insertMenu, 'click', onInsertMenuClick);
+	on(canvasWrap, 'dragover', onCanvasDragOver);
+	on(canvasWrap, 'drop', onCanvasDrop);
+	on(canvasWrap, 'dragleave', onCanvasDragLeave);
 
 	on(doc, 'selectionchange', onSelectionChange);
 	on(doc, 'pointerdown', onDocumentPointerDown);
@@ -3561,12 +3674,13 @@ function setupStudio(host) {
 		for (const [target, type, handler, options] of listeners) target.removeEventListener(type, handler, options);
 		listeners.length = 0;
 		if (resizeObserver) resizeObserver.disconnect();
+		railPicker.destroy();
+		modalPicker.destroy();
 		destroyTableEditors();
-		closeSlashMenu();
-		closeInsertMenu();
+		closePicker();
 		clearHoverTarget();
-		menuState = null;
-		insertState = null;
+		pickerContext = null;
+		libraryDrag = null;
 		draggedItem = null;
 		pendingDrop = null;
 		history = [];
@@ -3577,8 +3691,7 @@ function setupStudio(host) {
 	load('');
 
 	return {
-		load,
-		serialize,
+		load,		serialize,
 		serializeDetailed,
 		setProfile,
 		getProfile: () => profile,
@@ -3586,6 +3699,8 @@ function setupStudio(host) {
 		isSourceMode,
 		setRailOpen,
 		isRailOpen,
+		setRailTab,
+		getRailTab,
 		setInspectorOpen,
 		isInspectorOpen,
 		selectNode,
@@ -3631,9 +3746,11 @@ class NuiDocStudio extends HTMLElement {
 		}
 	}
 
-	load(markdown) {
+	load(markdown, options = {}) {
 		if (!this._studio) throw new Error('nui-doc-studio is not connected');
-		this._studio.load(markdown);
+		// `base` is the document's URL: relative media destinations resolve against
+		// it, the same rule a document rendered from a URL follows.
+		this._studio.load(markdown, options && options.base);
 	}
 
 	serialize() {
@@ -3669,6 +3786,15 @@ class NuiDocStudio extends HTMLElement {
 
 	isRailOpen() {
 		return this._studio ? this._studio.isRailOpen() : false;
+	}
+
+	setRailTab(tab) {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		this._studio.setRailTab(tab);
+	}
+
+	getRailTab() {
+		return this._studio ? this._studio.getRailTab() : 'outline';
 	}
 
 	setInspectorOpen(open) {

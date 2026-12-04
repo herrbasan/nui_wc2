@@ -11,6 +11,8 @@
 // <option> elements are populated BEFORE the <nui-select> reaches the document,
 // because its connectedCallback reads them exactly once.
 
+import { presetsFor, describePreset } from '../../md-blocks-registry.js';
+
 const KNOWN_KINDS = new Set([
 	'frontmatter', 'section', 'columns', 'col', 'block', 'media', 'pre',
 	'table', 'var', 'chromeHeader', 'chromeFooter',
@@ -19,58 +21,16 @@ const KNOWN_KINDS = new Set([
 
 const LEAF_KINDS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'hr']);
 
-const SECTION_PRESETS = [
-	{ value: '', label: 'Default' },
-	{ value: 'band', label: 'Band' },
-	{ value: 'band:bleed', label: 'Band · Bleed' },
-	{ value: 'band:inverted', label: 'Band · Inverted' },
-	{ value: 'cover', label: 'Cover' },
-	{ value: 'lead', label: 'Lead' },
-	{ value: 'center', label: 'Centered' }
-];
+const SECTION_PRESETS = presetsFor('section');
+const COL_PRESETS = presetsFor('col');
+const BLOCK_PRESETS = presetsFor('block');
+const MEDIA_PRESETS = presetsFor('media');
+const COLUMNS_PRESETS = presetsFor('columns');
 
-const COL_PRESETS = [
-	{ value: '', label: 'Default' },
-	{ value: 'card', label: 'Card' },
-	{ value: 'card:note', label: 'Card · Note' },
-	{ value: 'card:accent', label: 'Card · Accent' },
-	{ value: 'card:warning', label: 'Card · Warning' },
-	{ value: 'card:good', label: 'Card · Good' },
-	{ value: 'card:danger', label: 'Card · Danger' }
-];
-
-const BLOCK_PRESETS = [
-	{ value: '', label: 'Plain Block' },
-	{ value: 'card', label: 'Card' },
-	{ value: 'card:note', label: 'Card · Note' },
-	{ value: 'card:accent', label: 'Card · Accent' },
-	{ value: 'card:warning', label: 'Card · Warning' },
-	{ value: 'card:good', label: 'Card · Good' },
-	{ value: 'card:danger', label: 'Card · Danger' },
-	{ value: 'card:stat', label: 'Card · Stat' },
-	{ value: 'card:quote', label: 'Card · Quote' },
-	{ value: 'card:teaser', label: 'Card · Teaser' },
-	{ value: 'cta', label: 'Call to Action' },
-	{ value: 'lead', label: 'Lead' },
-	{ value: 'narration', label: 'Narration' }
-];
-
-const MEDIA_PRESETS = [
-	{ value: 'image', label: 'Image' },
-	{ value: 'image:hero', label: 'Hero' },
-	{ value: 'image:hero:bleed', label: 'Hero · Bleed' },
-	{ value: 'image:banner', label: 'Banner' },
-	{ value: 'image:square', label: 'Square' },
-	{ value: 'image:icon', label: 'Icon' },
-	{ value: 'gallery', label: 'Gallery' },
-	{ value: 'gallery:mosaic', label: 'Gallery · Mosaic' },
-	{ value: 'player', label: 'Media Player' }
-];
-
-const COLUMNS_PRESETS = [
-	{ value: '', label: 'Default' },
-	{ value: 'card', label: 'Cards' },
-	{ value: 'band', label: 'Band' }
+const ROLE_OPTIONS = [
+	{ value: '', label: 'None' },
+	{ value: 'note', label: 'Note' },
+	{ value: 'warning', label: 'Warning' }
 ];
 
 const REPEAT_PRESETS = [
@@ -272,11 +232,30 @@ function makeSelect(doc, options) {
 	const select = doc.createElement('select');
 	if (options.ariaLabel) select.setAttribute('aria-label', options.ariaLabel);
 	const wanted = options.value ?? '';
-	for (const option of options.options) {
-		const node = doc.createElement('option');
-		node.value = option.value;
-		node.textContent = option.label;
-		select.appendChild(node);
+	const hasGroups = options.options.some(option => option.group);
+	if (hasGroups) {
+		const groups = new Map();
+		for (const option of options.options) {
+			const groupLabel = option.group || 'Other';
+			let optgroup = groups.get(groupLabel);
+			if (!optgroup) {
+				optgroup = doc.createElement('optgroup');
+				optgroup.label = groupLabel;
+				groups.set(groupLabel, optgroup);
+				select.appendChild(optgroup);
+			}
+			const node = doc.createElement('option');
+			node.value = option.value;
+			node.textContent = option.label;
+			optgroup.appendChild(node);
+		}
+	} else {
+		for (const option of options.options) {
+			const node = doc.createElement('option');
+			node.value = option.value;
+			node.textContent = option.label;
+			select.appendChild(node);
+		}
 	}
 	// A value the catalogue does not know is surfaced verbatim rather than
 	// silently reset to "Default" — the document says what it says.
@@ -535,6 +514,31 @@ function renderFrontmatter(doc, selection, callbacks) {
 	return group;
 }
 
+function appendProjectionNote(doc, group, selection) {
+	const preset = currentPreset(selection);
+	const profile = selection.profile || 'web';
+	if (!preset) return;
+	const desc = describePreset(preset);
+	if (!desc || !desc.targets) return;
+	const behavior = desc.targets[profile];
+	if (!behavior || behavior === 'native') return;
+	const label = profile.charAt(0).toUpperCase() + profile.slice(1);
+	group.appendChild(makeNote(doc, `${label} projection: ${behavior}`));
+}
+
+function renderLinks(doc, links) {
+	const group = makeGroup(doc, `Links (${links.length})`);
+	for (const link of links) {
+		const text = link.diagnostic
+			? `[${link.scope}] ${link.label} — ${link.diagnostic}`
+			: `[${link.scope}] ${link.label} → ${link.href}`;
+		const note = makeNote(doc, text);
+		if (link.diagnostic) note.className = 'nds-insp-error';
+		group.appendChild(note);
+	}
+	return group;
+}
+
 function renderSection(doc, selection, callbacks) {
 	const group = makeGroup(doc, 'Section');
 
@@ -544,6 +548,7 @@ function renderSection(doc, selection, callbacks) {
 		ariaLabel: 'Section style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
+	appendProjectionNote(doc, group, selection);
 
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
 		value: attrValue(selection, 'label'),
@@ -665,6 +670,13 @@ function renderCol(doc, selection, callbacks) {
 		onChange: value => callbacks.onPreset(value)
 	})));
 
+	group.appendChild(makeField(doc, 'Role', makeSelect(doc, {
+		value: attrValue(selection, 'role'),
+		options: ROLE_OPTIONS,
+		ariaLabel: 'Column semantic role',
+		onChange: value => callbacks.onAttr('role', value)
+	})));
+
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
 		value: attrValue(selection, 'label'),
 		placeholder: 'Outline name',
@@ -704,6 +716,14 @@ function renderBlock(doc, selection, callbacks) {
 		ariaLabel: 'Block style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
+	appendProjectionNote(doc, group, selection);
+
+	group.appendChild(makeField(doc, 'Role', makeSelect(doc, {
+		value: attrValue(selection, 'role'),
+		options: ROLE_OPTIONS,
+		ariaLabel: 'Block semantic role',
+		onChange: value => callbacks.onAttr('role', value)
+	})));
 
 	group.appendChild(makeField(doc, 'Repeat', makeSelect(doc, {
 		value: attrValue(selection, 'repeat'),
@@ -735,37 +755,60 @@ function renderMedia(doc, selection, callbacks) {
 		fail('selection.mediaInfo must be an object for kind "media"');
 	}
 	const attrs = selection.attrs || {};
-	// The element's own attributes are the ground truth for where the source
-	// lives; mediaInfo is the studio's derived view of the same node.
+	const mediaType = info.mediaType || 'image';
+	const shape = info.shape || 'single';
+	const items = Array.isArray(info.items) ? info.items : [];
+	const isCollection = shape === 'collection';
+
 	const state = {
 		src: typeof attrs.img === 'string' ? attrs.img : (typeof info.src === 'string' ? info.src : ''),
 		alt: typeof attrs.alt === 'string' ? attrs.alt : (typeof info.alt === 'string' ? info.alt : ''),
+		poster: typeof info.poster === 'string' ? info.poster : '',
 		caption: typeof info.caption === 'string' ? info.caption : '',
 		preset: currentPreset(selection)
 	};
-	const emit = () => callbacks.onMedia({ ...state });
+	const emit = (patch) => callbacks.onMedia(patch);
 
-	const group = makeGroup(doc, 'Media');
+	const typeLabel = mediaType.charAt(0).toUpperCase() + mediaType.slice(1);
+	const group = makeGroup(doc, isCollection ? `Media · ${typeLabel} collection (${items.length})` : `Media · ${typeLabel}`);
 
-	group.appendChild(makeField(doc, 'URL', makeInput(doc, {
-		value: state.src,
-		placeholder: 'https://…/image.png',
-		ariaLabel: 'Media source URL',
-		onCommit: value => {
-			state.src = value;
-			emit();
+	if (isCollection) {
+		const preview = items.slice(0, 4).map((item, i) => `${i + 1}. ${item.label || item.src || '(untitled)'}`).join(' · ');
+		const suffix = items.length > 4 ? ` (+${items.length - 4} more)` : '';
+		group.appendChild(makeNote(doc, `${preview}${suffix}`));
+	} else {
+		group.appendChild(makeField(doc, 'Source', makeInput(doc, {
+			value: state.src,
+			placeholder: mediaType === 'image' ? 'https://…/image.png' : `https://…/media.${mediaType === 'audio' ? 'mp3' : 'mp4'}`,
+			ariaLabel: 'Media source URL',
+			onCommit: value => {
+				state.src = value;
+				emit({ src: value });
+			}
+		})));
+
+		group.appendChild(makeField(doc, mediaType === 'image' ? 'Alt' : 'Label', makeInput(doc, {
+			value: state.alt,
+			placeholder: mediaType === 'image' ? 'Alt text' : 'Accessible label',
+			ariaLabel: mediaType === 'image' ? 'Media alt text' : 'Media label',
+			onCommit: value => {
+				state.alt = value;
+				emit({ alt: value });
+			}
+		})));
+
+		if (mediaType === 'video' && !info.isLink) {
+			group.appendChild(makeField(doc, 'Poster', makeInput(doc, {
+				value: state.poster,
+				placeholder: 'Poster image URL',
+				ariaLabel: 'Video poster URL',
+				onCommit: value => {
+					state.poster = value;
+					emit({ poster: value });
+				}
+			})));
 		}
-	})));
-
-	group.appendChild(makeField(doc, 'Alt', makeInput(doc, {
-		value: state.alt,
-		placeholder: 'Alt text',
-		ariaLabel: 'Media alt text',
-		onCommit: value => {
-			state.alt = value;
-			emit();
-		}
-	})));
+	}
 
 	group.appendChild(makeField(doc, 'Caption', makeInput(doc, {
 		value: state.caption,
@@ -773,7 +816,7 @@ function renderMedia(doc, selection, callbacks) {
 		ariaLabel: 'Media caption',
 		onCommit: value => {
 			state.caption = value;
-			emit();
+			emit({ caption: value });
 		}
 	})));
 
@@ -783,9 +826,10 @@ function renderMedia(doc, selection, callbacks) {
 		ariaLabel: 'Media style preset',
 		onChange: value => {
 			state.preset = value;
-			emit();
+			emit({ preset: value });
 		}
 	})));
+	appendProjectionNote(doc, group, selection);
 
 	return group;
 }
@@ -982,6 +1026,10 @@ export function renderInspector(container, selection, callbacks) {
 			}
 			fragment.appendChild(renderLeaf(doc, selection, callbacks));
 			break;
+	}
+
+	if (Array.isArray(selection.links) && selection.links.length > 0) {
+		fragment.appendChild(renderLinks(doc, selection.links));
 	}
 
 	if (selection.kind !== 'frontmatter' && selection.kind !== 'chromeHeader' && selection.kind !== 'chromeFooter') {

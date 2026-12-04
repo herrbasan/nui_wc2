@@ -6494,7 +6494,13 @@ nui-markdown p > img {
    document gets none of these wrappers. */
 .nui-blocks-section,
 .nui-blocks-block {
-	display: block;
+	/* `flow-root`, not `block`: a container must not let its LAST child's bottom
+	   margin collapse out through its own bottom edge. That collapse is what made a
+	   trailing blockquote or table read as having no bottom margin at all — the
+	   space existed, but outside the container, so the element looked flush. A
+	   variant that needs a different display (cover is a grid) still overrides this
+	   by source order. */
+	display: flow-root;
 	margin-bottom: var(--nui-space-double);
 }
 
@@ -6566,11 +6572,6 @@ nui-markdown p > img {
 	margin-inline: var(--nui-md-content-margin, auto);
 	padding-inline: var(--nui-md-content-gutter, 0);
 	box-sizing: border-box;
-}
-.nui-blocks-section:last-child,
-.nui-blocks-block:last-child,
-.nui-blocks-columns:last-child {
-	margin-bottom: 0;
 }
 /* The MD-Blocks section boundary, opt-in (nui_wc2#75): a LABELLED, numbered divider —
    "Slide 3 of 12" — between sections. It is an AUTHORING aid, not reading furniture, so
@@ -6651,11 +6652,6 @@ nui-markdown p > img {
 .nui-blocks-block > :first-child,
 .nui-blocks-section > :first-child {
 	margin-top: 0;
-}
-.nui-blocks-col > :last-child,
-.nui-blocks-block > :last-child,
-.nui-blocks-section > :last-child {
-	margin-bottom: 0;
 }
 @container doc (max-width: 40rem) {
 	.nui-blocks-columns { grid-template-columns: 1fr !important; }
@@ -6860,11 +6856,16 @@ nui-markdown p > img {
 	color: var(--text-color);
 }
 .nui-preset-note,
-.nui-preset-warning {
+.nui-preset-warning,
+.nui-role-note,
+.nui-role-warning {
 	padding: var(--nui-space);
 	border-left: 4px solid var(--color-highlight);
 	background: light-dark(var(--color-shade2), var(--color-shade1));
 	border-radius: var(--border-radius1);
+}
+.nui-role-warning {
+	border-left-color: var(--color-warning);
 }
 /* Delivery text (spec §5.2): spoken, not shown. A READING renderer surfaces it —
    labelled and set apart — because dropping it would make the reading view lossier
@@ -7872,4 +7873,29 @@ nui-virtual-scroll {
 	position: relative;
 	width: 100%;
 	flex-shrink: 0;
+}
+
+/* ── Normalized document rhythm ──────────────────────────────────────────
+   One bottom margin for every flow element — the paragraph's, a little taller —
+   and no top margin at all: a top margin is a second rhythm layered on the first,
+   and until it earns its place it stays off. h1 is the one exception and keeps
+   its own bottom margin.
+
+   The `:last-child` resets that used to zero the bottom margin are gone: a
+   blockquote or a table that ended a container had none at all, which read as a
+   hole in the rhythm rather than as rhythm.
+
+   This block sits at the END of the file on purpose. Its specificity is one
+   class, so it beats the bare element rules (`p`, `table`, `blockquote` carry
+   `var(--nui-space)`) and wins its ties with the single-class block rules
+   (`.nui-blocks-media`, `.nui-blocks-var`, `.nui-md-frontmatter-details`) by
+   source order — while still losing to the more specific variant and media
+   internals (`.nui-blocks-media > :is(p, ul, ol)`, `figcaption`, the cover and
+   bleed variants), which keep their own spacing. */
+:is(nui-markdown, .nui-blocks-main, .nui-blocks-section, .nui-blocks-block, .nui-blocks-col) > * {
+	margin-block-start: 0;
+	margin-block-end: calc(var(--nui-space) * 1.5);
+}
+:is(nui-markdown, .nui-blocks-main, .nui-blocks-section, .nui-blocks-block, .nui-blocks-col) > h1 {
+	margin-block-end: var(--nui-space);
 }

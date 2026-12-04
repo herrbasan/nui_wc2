@@ -4185,7 +4185,22 @@ nui.registerPage('experiments/doc-studio', {
 			return detail;
 		}
 
-		function loadSample(key) {
+		// The full-featured demo is fetched, not embedded: it is the same source the
+		// md-blocks demo page renders, so it cannot drift into a second copy.
+		let fullDemoMarkdown = null;
+
+		async function loadSample(key) {
+			if (key === 'full') {
+				if (fullDemoMarkdown === null) {
+					const response = await fetch('pages/experiments/md-blocks-demo.md');
+					if (!response.ok) throw new Error('Could not load the full-featured demo (' + response.status + ')');
+					fullDemoMarkdown = await response.text();
+				}
+				studio.setProfile('web');
+				studio.load(fullDemoMarkdown, { base: new URL('pages/experiments/md-blocks-demo.md', location.href).href });
+				sync('Loaded full.');
+				return;
+			}
 			const source = SAMPLES[key] || SAMPLES.showcase;
 			studio.setProfile(key === 'deck' ? 'slides' : 'web');
 			studio.load(source);

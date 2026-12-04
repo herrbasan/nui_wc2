@@ -510,7 +510,7 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
-	check('the slash menu opens on a typed trigger and closes on Escape', () => {
+	checkAsync('the slash trigger opens the block picker dialog and closing it restores the caret', async () => {
 		const host = mount(DOC);
 		const surface = surfaceOf(host);
 		const section = surface.querySelector('.nui-blocks-section');
@@ -520,13 +520,16 @@ const DESCRIBE_DOC = [
 		caretAtEnd(paragraph);
 		paragraph.dispatchEvent(new Event('input', { bubbles: true }));
 
-		const menu = host.querySelector('.nds-slash-menu');
-		if (!menu) return 'the studio has no slash menu';
-		if (menu.hidden) return 'the slash menu did not open for a typed trigger';
-		if (!menu.querySelectorAll('.nds-menu-item').length) return 'the slash menu rendered no commands';
+		const dialog = host.querySelector('nui-dialog.nds-picker-dialog');
+		if (!dialog) return 'the studio has no block picker dialog';
+		const inner = dialog.querySelector('dialog');
+		if (!inner || !inner.open) return 'the picker dialog did not open for a typed slash trigger';
+		if (!dialog.querySelector('.nds-tile[data-command="p"]')) return 'the picker dialog rendered no paragraph tile';
 
-		host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-		if (!menu.hidden) return 'Escape did not close the slash menu';
+		dialog.close('cancel');
+		await new Promise(resolve => setTimeout(resolve, 450));
+		if (inner.open) return 'closing the dialog left it open';
+		if (paragraph.textContent !== '/') return 'cancelling the picker rewrote the typed trigger';
 		return null;
 	});
 
@@ -790,7 +793,7 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
-	checkAsync('the canvas gap line appears between two sibling blocks and inserts at that exact position', async () => {
+	checkAsync('the gap line appears below a block and inserts right after it', async () => {
 		const host = mount(DOC);
 		const surface = surfaceOf(host);
 		const section = surface.querySelector('.nui-blocks-section');
@@ -799,49 +802,42 @@ const DESCRIBE_DOC = [
 		const a = flow[0];
 		const b = flow[1];
 		const rectA = a.getBoundingClientRect();
-		const rectB = b.getBoundingClientRect();
-		const midX = (rectA.left + rectA.right) / 2;
-		const midY = (rectA.bottom + rectB.top) / 2;
+		const x = rectA.left + 40;
+		const y = rectA.bottom + 6;
 
 		section.dispatchEvent(new PointerEvent('pointermove', {
-			bubbles: true, cancelable: true, clientX: midX, clientY: midY, pointerId: 1, buttons: 0
+			bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, buttons: 0
 		}));
 		await nextFrame();
 
 		const gapLine = host.querySelector('.nds-gap-line');
 		if (!gapLine) return 'the studio has no gap line overlay';
-		if (gapLine.hidden) return 'the gap line did not appear in the natural gap between two blocks';
+		if (gapLine.hidden) return 'the gap line did not appear below the block';
 		const overlayRect = host.querySelector('.nds-overlay-host').getBoundingClientRect();
 		const lineTop = overlayRect.top + parseFloat(gapLine.style.top);
-		if (Math.abs(lineTop - midY) > 3) return `the gap line sits at ${lineTop}, expected the midpoint ${midY}`;
+		const margin = parseFloat(getComputedStyle(a).marginBlockEnd) || 0;
+		if (margin < 8) return `the hovered block has only ${margin}px of bottom margin to sit in`;
+		const expected = rectA.bottom + margin / 2;
+		if (Math.abs(lineTop - expected) > 3) return `the gap line sits at ${lineTop}, expected the middle of the bottom margin ${expected}`;
 
 		const gapButton = gapLine.querySelector('.nds-gap-btn');
 		if (!gapButton) return 'the gap line has no insert button';
-		const btnRect = gapButton.getBoundingClientRect();
 		gapButton.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
 		gapButton.click();
-		const menu = host.querySelector('.nds-insert-menu');
-		if (!menu || menu.hidden) return 'clicking the gap button did not open the insert menu';
-		const wsRect = host.querySelector('.nds-workspace').getBoundingClientRect();
-		const menuRect = menu.getBoundingClientRect();
-		if (menuRect.top < wsRect.top || menuRect.bottom > wsRect.bottom + 2) {
-			return `the gap insert menu opened outside the workspace (${Math.round(menuRect.top)}..${Math.round(menuRect.bottom)} vs ${Math.round(wsRect.top)}..${Math.round(wsRect.bottom)})`;
-		}
-		if (Math.abs((menuRect.left + menuRect.width / 2) - (btnRect.left + btnRect.width / 2)) > 160) {
-			return `the gap insert menu did not anchor near the '+' button (menu center ${Math.round(menuRect.left + menuRect.width / 2)} vs button ${Math.round(btnRect.left + btnRect.width / 2)})`;
-		}
-		const commands = [...menu.querySelectorAll('.nds-menu-item')].map(el => el.dataset.command);
-		if (!commands.includes('p')) return `the section gap menu lacks a paragraph command: ${commands.join(', ')}`;
-		if (commands.includes('col')) return 'the gap menu offered a column outside a columns container';
+		const dialog = host.querySelector('nui-dialog.nds-picker-dialog');
+		const inner = dialog && dialog.querySelector('dialog');
+		if (!inner || !inner.open) return 'clicking the gap button did not open the block picker';
+		const commands = [...dialog.querySelectorAll('.nds-tile')].map(el => el.dataset.command);
+		if (!commands.includes('p')) return `the section gap picker lacks a paragraph command: ${commands.join(', ')}`;
+		if (commands.includes('col')) return 'the gap picker offered a column outside a columns container';
 
-		const item = [...menu.querySelectorAll('.nds-menu-item')].find(el => el.dataset.command === 'p');
-		item.click();
+		dialog.querySelector('.nds-tile[data-command="p"]').click();
 
 		const after = [...section.children].filter(el => !el.hasAttribute('data-nde-chrome'));
 		const anchorIndex = after.indexOf(a);
 		const insertedIndex = anchorIndex + 1;
 		if (!after[insertedIndex] || after[insertedIndex].tagName !== 'P') {
-			return `the new block did not land between the siblings (${after.map(el => el.tagName).join(',')})`;
+			return `the new block did not land directly after the hovered block (${after.map(el => el.tagName).join(',')})`;
 		}
 		if (after.indexOf(b) !== insertedIndex + 1) return 'the second sibling was not pushed directly below the new block';
 		if (!gapLine.hidden) return 'the gap line stayed visible after inserting';
@@ -852,8 +848,8 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
-	checkAsync('a section edge uses one unified popup (blocks append to the section, Section splits between sections) and the whole line is clickable', async () => {
-		const host = mount(DOC);
+	checkAsync('a section bottom edge appends a block to the section and splits a new section after it', async () => {
+		const host = mount(['## One', '', 'First body.', '', '---', '', '## Two', '', 'Second body.', ''].join('\n'));
 		const surface = surfaceOf(host);
 		const main = surface.querySelector('.nui-blocks-main');
 		const getSections = () => [...main.children].filter(el => el.classList.contains('nui-blocks-section'));
@@ -862,58 +858,219 @@ const DESCRIBE_DOC = [
 
 		const s0 = initialSections[0];
 		const s1 = initialSections[1];
-		const r0 = s0.getBoundingClientRect();
-		const r1 = s1.getBoundingClientRect();
-		const midX = r0.left + 40;
-		const midY = (r0.bottom + r1.top) / 2;
+		const lastChild = [...s0.children].filter(el => !el.hasAttribute('data-nde-chrome')).pop();
+		if (!lastChild) return 'the first section has no flow child';
+		const childRect = lastChild.getBoundingClientRect();
+		const x = childRect.left + 40;
+		const y = childRect.bottom + 6;
 
-		main.dispatchEvent(new PointerEvent('pointermove', {
-			bubbles: true, cancelable: true, clientX: midX, clientY: midY, pointerId: 1, buttons: 0
+		// The affordance sits at the bottom edge of the block the pointer is below:
+		// here the section's last child, so the picker belongs to the section.
+		s0.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, buttons: 0
 		}));
 		await nextFrame();
 
 		const gapLine = host.querySelector('.nds-gap-line');
-		if (!gapLine || gapLine.hidden) return 'the unified gap line did not appear between sections';
+		if (!gapLine || gapLine.hidden) return 'the gap line did not appear below the section content';
 
 		// Click the line itself (far left, NOT the centered '+' button)
-		gapLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: midX, clientY: midY }));
-		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: midX, clientY: midY }));
-		const menu = host.querySelector('.nds-insert-menu');
-		if (!menu || menu.hidden) return 'clicking the gap line outside the + button did not open the popup';
-		const commands = [...menu.querySelectorAll('.nds-menu-item')].map(el => el.dataset.command);
-		if (!commands.includes('p') || !commands.includes('section')) {
-			return `section-edge menu should include both blocks and section, got: ${commands.join(', ')}`;
-		}
-		if (commands[0] !== 'section' || commands[1] !== 'chromeHeader' || commands[2] !== 'chromeFooter') {
-			return `section options must come first at section edges, got: ${commands.slice(0, 5).join(', ')}`;
-		}
+		gapLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
+		const dialog = host.querySelector('nui-dialog.nds-picker-dialog');
+		const inner = dialog && dialog.querySelector('dialog');
+		if (!inner || !inner.open) return 'clicking the gap line outside the + button did not open the picker';
+		const commands = [...dialog.querySelectorAll('.nds-tile')].map(el => el.dataset.command);
+		if (!commands.includes('p')) return `the section picker lacks a paragraph command: ${commands.join(', ')}`;
 
-		// Pick a block -> appends to end of section 0
 		const pCountBefore = s0.children.length;
-		menu.querySelector('.nds-menu-item[data-command="p"]').click();
-		if (s0.children.length !== pCountBefore + 1) return 'picking a block at section edge did not append to the section';
-		if (getSections().length !== initialSections.length) return 'picking a block unexpectedly changed section count';
+		dialog.querySelector('.nds-tile[data-command="p"]').click();
+		if (s0.children.length !== pCountBefore + 1) return 'picking a block did not append it to the section';
+		if (getSections().length !== initialSections.length) return 'picking a block unexpectedly changed the section count';
 
-		// Hover the same section edge again and pick Section -> inserts a new section between s0 and s1
-		const r0b = s0.getBoundingClientRect();
-		const r1b = s1.getBoundingClientRect();
-		const midYb = (r0b.bottom + r1b.top) / 2;
+		// Below the section itself the slot belongs to its parent, and Section is offered.
+		const sectionRect = s0.getBoundingClientRect();
+		const yb = sectionRect.bottom + 6;
 		main.dispatchEvent(new PointerEvent('pointermove', {
-			bubbles: true, cancelable: true, clientX: midX, clientY: midYb, pointerId: 1, buttons: 0
+			bubbles: true, cancelable: true, clientX: x, clientY: yb, pointerId: 1, buttons: 0
 		}));
 		await nextFrame();
-		if (gapLine.hidden) return 'the section-edge gap line did not reappear';
-		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: midX, clientY: midYb }));
-		const secItem = menu.querySelector('.nds-menu-item[data-command="section"]');
-		if (!secItem) return 'section item missing from unified section-edge menu';
-		secItem.click();
+		if (gapLine.hidden) return 'the gap line did not reappear below the section';
+		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: yb }));
+		const edgeCommands = [...dialog.querySelectorAll('.nds-tile')].map(el => el.dataset.command);
+		if (!edgeCommands.includes('section')) return `the section-edge picker has no Section tile: ${edgeCommands.join(', ')}`;
+		dialog.querySelector('.nds-tile[data-command="section"]').click();
 
 		const afterSections = getSections();
 		if (afterSections.length !== initialSections.length + 1) return `expected ${initialSections.length + 1} sections, got ${afterSections.length}`;
-		if (afterSections[0] !== s0 || afterSections[2] !== s1) return 'new section did not land between section 0 and section 1';
+		if (afterSections[0] !== s0 || afterSections[2] !== s1) return 'the new section did not land between section 0 and section 1';
 
 		const detail = host.serializeDetailed();
-		if (detail.losses.length) return `unified section-edge inserts reported ${detail.losses.length} losses`;
+		if (detail.losses.length) return `the section-edge inserts reported ${detail.losses.length} losses`;
+		return null;
+	});
+
+	// ── 9. rail tabs, block library, library drag ───────────────────────────
+
+	check('the rail exposes Outline and Blocks tabs and switches panels', () => {
+		const host = mount(DOC);
+		host.setRailOpen(true);
+		if (host.getRailTab() !== 'outline') return 'the rail does not start on the Outline tab';
+		const tabs = [...host.querySelectorAll('.nds-rail-tab')];
+		if (tabs.length !== 2) return `expected 2 rail tabs, got ${tabs.length}`;
+		if (tabs[0].dataset.ndsTab !== 'outline' || tabs[1].dataset.ndsTab !== 'blocks') {
+			return `rail tabs are ${tabs.map(tab => tab.dataset.ndsTab).join(', ')}`;
+		}
+		if (tabs[0].getAttribute('aria-selected') !== 'true') return 'the Outline tab is not selected on load';
+		const outlinePanel = host.querySelector('.nds-tab-panel[data-nds-panel="outline"]');
+		const blocksPanel = host.querySelector('.nds-tab-panel[data-nds-panel="blocks"]');
+		if (!outlinePanel || !blocksPanel) return 'a rail panel is missing';
+		if (outlinePanel.hidden) return 'the outline panel is hidden while its tab is selected';
+		if (!blocksPanel.hidden) return 'the blocks panel is visible while its tab is not selected';
+
+		host.setRailTab('blocks');
+		if (host.getRailTab() !== 'blocks') return 'setRailTab did not switch the rail';
+		if (!outlinePanel.hidden) return 'the outline panel stayed visible after switching to Blocks';
+		if (blocksPanel.hidden) return 'the blocks panel stayed hidden after switching to Blocks';
+		if (tabs[1].getAttribute('aria-selected') !== 'true') return 'the Blocks tab is not marked selected';
+
+		let threw = false;
+		try { host.setRailTab('nope'); } catch { threw = true; }
+		if (!threw) return 'setRailTab accepted an unknown tab';
+		return null;
+	});
+
+	check('the Blocks tab renders an icon-and-label tile per catalogue entry and filters by search', () => {
+		const host = mount(DOC);
+		host.setRailOpen(true);
+		host.setRailTab('blocks');
+		const tiles = [...host.querySelectorAll('.nds-library .nds-tile')];
+		if (tiles.length < 15) return `the library rendered only ${tiles.length} tiles`;
+		const commands = tiles.map(tile => tile.dataset.command);
+		for (const command of ['section', 'p', 'columns', 'table', 'image', 'var']) {
+			if (!commands.includes(command)) return `the library has no ${command} tile`;
+		}
+		for (const tile of tiles) {
+			const icon = tile.querySelector('nui-icon.nds-tile-icon');
+			if (!icon) return `the ${tile.dataset.command} tile has no icon`;
+			if (!icon.getAttribute('name')) return `the ${tile.dataset.command} tile icon has no name`;
+			const label = tile.querySelector('.nds-tile-label');
+			if (!label || !label.textContent.trim()) return `the ${tile.dataset.command} tile has no label`;
+			if (tile.querySelector('svg.nds-tile-schematic')) return `the ${tile.dataset.command} tile still draws a schematic`;
+		}
+		if (host.querySelector('.nds-library .nds-tile img, .nds-library .nds-tile table, .nds-library .nds-tile p')) {
+			return 'a tile still renders real document markup';
+		}
+
+		const input = host.querySelector('.nds-library .nds-picker-input');
+		input.value = 'quote';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		const filtered = [...host.querySelectorAll('.nds-library .nds-tile')];
+		if (filtered.length !== 1 || filtered[0].dataset.command !== 'blockquote') {
+			return `searching "quote" returned ${filtered.map(tile => tile.dataset.command).join(', ')}`;
+		}
+		return null;
+	});
+
+	check('clicking a library tile inserts the block after the selected object', () => {
+		const host = mount(DOC);
+		host.setRailOpen(true);
+		host.setRailTab('blocks');
+		const surface = surfaceOf(host);
+		const paragraph = [...surface.querySelectorAll('p')].find(el => el.textContent.includes('Intro paragraph one'));
+		if (!paragraph) return 'the intro paragraph was not found';
+		host.selectNode({ element: paragraph });
+		const before = surface.querySelectorAll('p').length;
+		host.querySelector('.nds-library .nds-tile[data-command="p"]').click();
+		if (surface.querySelectorAll('p').length !== before + 1) return 'the library click did not insert a paragraph';
+		if (paragraph.nextElementSibling && paragraph.nextElementSibling.tagName !== 'P') {
+			return `the inserted block did not land after the selection (${paragraph.nextElementSibling.tagName})`;
+		}
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the library insert reported ${detail.losses.length} losses`;
+		return null;
+	});
+
+	check('dragging a library tile onto the canvas inserts at the drop slot', () => {
+		const host = mount(DOC);
+		host.setRailOpen(true);
+		host.setRailTab('blocks');
+		const surface = surfaceOf(host);
+		const section = surface.querySelector('.nui-blocks-section');
+		const tile = host.querySelector('.nds-library .nds-tile[data-command="p"]');
+		if (!tile) return 'the library has no paragraph tile';
+		if (!tile.draggable) return 'the rail tile is not draggable';
+
+		const transfer = new DataTransfer();
+		tile.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+		if (!host.classList.contains('is-library-dragging')) return 'the drag did not put the studio in library-drag state';
+
+		const target = [...section.querySelectorAll('p')].find(el => el.textContent.includes('Intro paragraph one'));
+		const rect = target.getBoundingClientRect();
+		const point = { clientX: rect.left + 4, clientY: rect.bottom - 2 };
+		target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer, ...point }));
+		const indicator = host.querySelector('.nds-drop-indicator');
+		if (!indicator || indicator.hidden) return 'the drop indicator did not appear while dragging over the canvas';
+
+		const before = section.querySelectorAll('p').length;
+		target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, ...point }));
+		if (host.classList.contains('is-library-dragging')) return 'the drop left the studio in library-drag state';
+		if (section.querySelectorAll('p').length !== before + 1) return 'the drop did not insert a paragraph';
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the library drop reported ${detail.losses.length} losses`;
+		return null;
+	});
+
+	checkAsync('the gap line offers an append slot below a table that ends its container', async () => {
+		const host = mount([
+			'<!-- mb:columns weights=[1,1] -->',
+			'<!-- mb:col -->',
+			'| Field | Type |',
+			'| --- | --- |',
+			'| title | string |',
+			'<!-- mb:col -->',
+			'Right side',
+			'<!-- mb:/columns -->',
+			''
+		].join('\n'));
+		const surface = surfaceOf(host);
+		const table = surface.querySelector('table');
+		if (!table) return 'the fixture has no table';
+		const col = table.closest('.nui-blocks-col');
+		const columns = table.closest('.nui-blocks-columns');
+		const rect = table.getBoundingClientRect();
+		const x = rect.left + 20;
+		const y = rect.bottom + 6;
+
+		// The pointer sits past the column's own edge, so no container owns it.
+		columns.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, buttons: 0
+		}));
+		await nextFrame();
+
+		const gapLine = host.querySelector('.nds-gap-line');
+		if (gapLine.hidden) return 'no gap line appeared below the table that ends the column';
+		const button = gapLine.querySelector('.nds-gap-btn');
+		if (!button) return 'the gap line has no insert button';
+		const glyph = button.querySelector('nui-icon');
+		if (!glyph || glyph.getAttribute('name') !== 'add_circle') return 'the gap button does not use the add_circle icon';
+		if (getComputedStyle(button).backgroundColor !== 'rgba(0, 0, 0, 0)') return 'the gap button still paints a background';
+		if (getComputedStyle(gapLine).backgroundColor !== 'rgba(0, 0, 0, 0)') return 'the gap line still paints a background';
+
+		const before = col.children.length;
+		button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+		button.click();
+		const dialog = host.querySelector('nui-dialog.nds-picker-dialog');
+		const inner = dialog && dialog.querySelector('dialog');
+		if (!inner || !inner.open) return 'clicking the gap button below the table did not open the picker';
+		dialog.querySelector('.nds-tile[data-command="p"]').click();
+		await nextFrame();
+
+		if (col.children.length !== before + 1) return 'picking a block did not append it to the column';
+		if (col.lastElementChild.tagName !== 'P') return `the appended node is ${col.lastElementChild.tagName}, expected a paragraph`;
+		if (table.nextElementSibling !== col.lastElementChild) return 'the appended paragraph did not land directly after the table';
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the append reported ${detail.losses.length} losses`;
 		return null;
 	});
 
@@ -1140,6 +1297,115 @@ const DESCRIBE_DOC = [
 		} finally {
 			stageEl.style.pointerEvents = restorePointerEvents;
 		}
+	});
+
+	// ── 11. selection highlight language ────────────────────────────────────
+
+	check('selection paints a grey outline — no shade, no marker, nothing serialized', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const before = host.serializeDetailed().markdown;
+		const target = [...surface.querySelectorAll('.nui-blocks-col p')].find(el => el.textContent.includes('Left side'));
+		if (!target) return 'the column paragraph was not found';
+		host.selectNode({ element: target });
+
+		if (!target.hasAttribute('data-nde-object-selected')) return 'the selected node carries no selection attribute';
+		const style = getComputedStyle(target);
+		if (style.outlineStyle !== 'solid') return `the selection outline is "${style.outlineStyle}", expected solid`;
+		if (style.boxShadow !== 'none') return `the selection still paints a shade (${style.boxShadow})`;
+		if (host.querySelector('.nds-selection-chip')) return 'a selection marker chip is still mounted over the document';
+
+		const channels = (style.outlineColor.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+		if (channels.length !== 3) return `the outline colour "${style.outlineColor}" could not be read`;
+		const spread = Math.max(...channels) - Math.min(...channels);
+		if (spread > 6) return `the selection outline is tinted (${style.outlineColor}), expected a neutral grey`;
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the highlight reported ${detail.losses.length} losses`;
+		if (detail.markdown !== before) return 'the highlight changed the serialized document';
+		return null;
+	});
+
+	// ── 12. unified media, projection diagnostics & link diagnostics ────────
+
+	check('unified media inspector handles video player, gallery collection, and print projection diagnostics', () => {
+		const mediaDoc = [
+			'<!-- mb:block id=vid kind=video preset=player -->',
+			'[![Poster](poster.jpg)](clip.mp4)',
+			'',
+			'Demo clip caption.',
+			'<!-- mb:/block -->',
+			'',
+			'<!-- mb:block id=gal kind=image preset=gallery -->',
+			'- ![One](one.jpg)',
+			'- ![Two](two.jpg)',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(mediaDoc);
+		const surface = surfaceOf(host);
+		const vid = surface.querySelector('#vid');
+		if (!vid) return 'video media block not rendered';
+
+		host.selectNode({ element: vid });
+		const insp = inspectorOf(host);
+		if (!insp.textContent.includes('Media · Video')) return `expected Media · Video header, got: ${insp.textContent}`;
+
+		const captionInput = insp.querySelector('input[aria-label="Media caption"]');
+		if (!captionInput) return 'caption input missing on video media block';
+		captionInput.value = 'Updated clip caption.';
+		captionInput.dispatchEvent(new Event('change', { bubbles: true }));
+		if (vid.querySelector('img')) return 'editing video caption injected a stray <img> into the player';
+
+		host.setProfile('print');
+		if (!insp.textContent.includes('Print projection: fallback:poster+link')) {
+			return `expected Print projection fallback note for player, got: ${insp.textContent}`;
+		}
+
+		const gal = surface.querySelector('#gal');
+		if (!gal) return 'gallery block not rendered';
+		host.selectNode({ element: gal });
+		if (!insp.textContent.includes('Media · Image collection (2)')) {
+			return `expected Media · Image collection (2), got: ${insp.textContent}`;
+		}
+		return null;
+	});
+
+	check('inspector surfaces first-class link diagnostics for internal, external, and broken anchors', () => {
+		const linkDoc = [
+			'<!-- mb:section id=sec-ok -->',
+			'See [Section](#sec-ok), [Broken](#nope), and [Site](https://example.com).',
+			''
+		].join('\n');
+		const host = mount(linkDoc);
+		const surface = surfaceOf(host);
+		const para = surface.querySelector('p');
+		if (!para) return 'link paragraph not rendered';
+		host.selectNode({ element: para });
+		const insp = inspectorOf(host);
+		if (!insp.textContent.includes('Links (3)')) return `expected Links (3), got: ${insp.textContent}`;
+		if (!insp.textContent.includes('[internal] Broken — Anchor "#nope" not found in document')) {
+			return `expected broken anchor diagnostic, got: ${insp.textContent}`;
+		}
+		if (!insp.textContent.includes('[external] Site')) return `expected external link entry, got: ${insp.textContent}`;
+		return null;
+	});
+
+	check('block semantic role (note / warning) updates canvas classes and round-trips to role= attribute', () => {
+		const host = mount('<!-- mb:block id=blk-role -->\nCareful here.\n<!-- mb:/block -->\n');
+		const surface = surfaceOf(host);
+		const blk = surface.querySelector('#blk-role');
+		if (!blk) return 'block not rendered';
+		host.selectNode({ element: blk });
+		const insp = inspectorOf(host);
+		const roleSelect = insp.querySelector('select[aria-label="Block semantic role"]');
+		if (!roleSelect) return 'Block semantic role select missing';
+		roleSelect.value = 'warning';
+		roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
+		if (!blk.classList.contains('nui-role-warning')) return 'nui-role-warning class not applied to canvas block';
+		const md = host.serializeDetailed().markdown;
+		if (!md.includes('role=warning')) return `expected role=warning in serialized markdown, got:\n${md}`;
+		return null;
 	});
 
 	for (const pending of pendingChecks) {

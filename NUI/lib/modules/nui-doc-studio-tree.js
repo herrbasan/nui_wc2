@@ -555,6 +555,15 @@ export function applyNodeAttr(el, key, value, sourceContext) {
 		if (value == null || value === '') el.removeAttribute('id');
 		else el.id = String(value);
 	}
+	if (key === 'role') {
+		el.classList.remove('nui-role-note', 'nui-role-warning');
+		if (value === 'note' || value === 'warning') {
+			el.classList.add(`nui-role-${value}`);
+			el.setAttribute('data-role', value);
+		} else {
+			el.removeAttribute('data-role');
+		}
+	}
 	if (key === 'repeat') applyRepeatSlot(el, value);
 	return { changed: true, element: el };
 }
@@ -1081,33 +1090,72 @@ export function deleteNode(el, surface, sourceContext) {
 
 // ── media & var editing ─────────────────────────────────────────────────────
 
-export function updateMediaNode(figureEl, { src, alt, caption, preset } = {}, sourceContext) {
+export function updateMediaNode(figureEl, { src, alt, poster, caption, preset } = {}, sourceContext) {
 	if (!figureEl || typeof figureEl.matches !== 'function' || !figureEl.matches('figure.nui-blocks-media')) {
 		throw new TypeError('updateMediaNode needs a figure.nui-blocks-media');
 	}
 	const doc = figureEl.ownerDocument;
-	let img = figureEl.querySelector('img');
+	const isCollection = figureEl.classList.contains('nui-blocks-gallery')
+		|| Boolean(figureEl.querySelector('.nui-blocks-playlist'))
+		|| Boolean(figureEl.querySelector(':scope > ul, :scope > ol'));
+	const playerEl = figureEl.querySelector('nui-media-player > video, nui-media-player > audio');
+	const mediaLink = !playerEl && !isCollection && !figureEl.querySelector('img')
+		? figureEl.querySelector(':scope > p > a[href]')
+		: null;
 
-	if (src !== undefined) {
-		const wanted = String(src == null ? '' : src).trim();
-		const safe = validateSafeUrl(wanted);
-		if (wanted && safe === null) return { changed: false, message: 'Unsafe URL scheme rejected' };
-		if (!img) {
-			const plate = doc.createElement('p');
-			img = doc.createElement('img');
-			plate.appendChild(img);
-			figureEl.insertBefore(plate, figureEl.firstChild);
+	if (!isCollection && playerEl) {
+		if (src !== undefined) {
+			const wanted = String(src == null ? '' : src).trim();
+			const safe = validateSafeUrl(wanted);
+			if (wanted && safe === null) return { changed: false, message: 'Unsafe URL scheme rejected' };
+			playerEl.setAttribute('src', safe === null ? '' : safe);
 		}
-		img.setAttribute('src', safe === null ? '' : safe);
-	}
-	if (alt !== undefined) {
-		if (!img) {
-			const plate = doc.createElement('p');
-			img = doc.createElement('img');
-			plate.appendChild(img);
-			figureEl.insertBefore(plate, figureEl.firstChild);
+		if (poster !== undefined && playerEl.tagName === 'VIDEO') {
+			const wanted = String(poster == null ? '' : poster).trim();
+			const safe = validateSafeUrl(wanted);
+			if (wanted && safe === null) return { changed: false, message: 'Unsafe poster URL rejected' };
+			if (safe) playerEl.setAttribute('poster', safe);
+			else playerEl.removeAttribute('poster');
 		}
-		img.alt = String(alt == null ? '' : alt);
+		if (alt !== undefined) {
+			const label = String(alt == null ? '' : alt).trim();
+			if (label) playerEl.setAttribute('aria-label', label);
+			else playerEl.removeAttribute('aria-label');
+		}
+	} else if (!isCollection && mediaLink) {
+		if (src !== undefined) {
+			const wanted = String(src == null ? '' : src).trim();
+			const safe = validateSafeUrl(wanted);
+			if (wanted && safe === null) return { changed: false, message: 'Unsafe URL scheme rejected' };
+			mediaLink.setAttribute('href', safe === null ? '' : safe);
+		}
+		if (alt !== undefined) {
+			const label = String(alt == null ? '' : alt).trim();
+			if (label) mediaLink.textContent = label;
+		}
+	} else if (!isCollection) {
+		let img = figureEl.querySelector('img');
+		if (src !== undefined) {
+			const wanted = String(src == null ? '' : src).trim();
+			const safe = validateSafeUrl(wanted);
+			if (wanted && safe === null) return { changed: false, message: 'Unsafe URL scheme rejected' };
+			if (!img) {
+				const plate = doc.createElement('p');
+				img = doc.createElement('img');
+				plate.appendChild(img);
+				figureEl.insertBefore(plate, figureEl.firstChild);
+			}
+			img.setAttribute('src', safe === null ? '' : safe);
+		}
+		if (alt !== undefined) {
+			if (!img) {
+				const plate = doc.createElement('p');
+				img = doc.createElement('img');
+				plate.appendChild(img);
+				figureEl.insertBefore(plate, figureEl.firstChild);
+			}
+			img.alt = String(alt == null ? '' : alt);
+		}
 	}
 	if (caption !== undefined) {
 		const text = String(caption == null ? '' : caption);

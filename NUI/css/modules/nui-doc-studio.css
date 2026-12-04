@@ -1021,15 +1021,8 @@ nui-doc-studio[data-nds-profile="web"] .nds-surface {
 	transform: translateY(-50%);
 	display: flex;
 	align-items: center;
-	border-radius: var(--border-radius1);
 	cursor: pointer;
 	pointer-events: auto;
-	transition: background 100ms ease;
-}
-
-.nds-gap-line:hover,
-.nds-gap-line.is-open {
-	background: var(--color-shade1);
 }
 
 .nds-gap-line[hidden] {
@@ -1041,45 +1034,35 @@ nui-doc-studio[data-nds-profile="web"] .nds-surface {
 	height: 1px;
 	background: color-mix(in srgb, var(--color-highlight) 55%, transparent);
 	pointer-events: none;
-	transition: background 100ms ease, height 100ms ease;
 }
 
-.nds-gap-line:hover .nds-gap-rule,
-.nds-gap-line.is-open .nds-gap-rule {
-	height: 2px;
-	background: var(--color-highlight);
-}
-
+/* The insert affordance is the line and a bare icon: no plate, no fill, and no
+   hover or open variant — it is either there or it is not. The horizontal
+   padding is what breaks the line around the glyph. */
 .nds-gap-btn {
-	width: 1.25rem;
-	height: 1.25rem;
-	min-width: 0;
-	min-height: 0;
-	border-radius: 999px;
-	border: var(--border-thickness) solid var(--color-highlight);
-	background: var(--color-base);
-	color: var(--color-highlight);
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	padding: 0;
-	cursor: pointer;
 	flex: 0 0 auto;
-	transition: background 100ms ease, color 100ms ease, border-color 100ms ease, transform 100ms ease;
+	min-width: 0;
+	min-height: 0;
+	padding: 0 var(--nui-space-quarter);
+	border: none;
+	background: transparent;
+	color: var(--color-highlight);
+	cursor: pointer;
 }
 
 .nds-gap-btn nui-icon {
-	font-size: 0.9rem;
+	font-size: 0.85rem;
 	color: inherit;
 }
 
-.nds-gap-line:hover .nds-gap-btn,
-.nds-gap-line.is-open .nds-gap-btn,
+/* The theme's global `button:hover` paints a highlight fill; the insert affordance
+   has no plate to fill, so it has to win that rule back. */
 .nds-gap-btn:hover {
-	background: var(--color-highlight-dim);
-	color: var(--color-white);
-	border-color: var(--color-highlight-dim);
-	transform: scale(1.08);
+	background: transparent;
+	color: var(--color-highlight);
 }
 
 /* ── Spatial structure gutter ────────────────────────────────────────────── */
@@ -1230,18 +1213,20 @@ nui-doc-studio .nds-surface [data-nde-dragging] {
 	opacity: 0.55;
 }
 
-/* Paint-only highlights — `outline` never affects box layout, so the
-   document does not move when a block is selected or hovered. */
+/* Paint-only highlights — `outline` never affects box layout, so the document
+   does not move when a block is selected or hovered. Deliberately grey and
+   uncoloured: a tinted shade was measured as the more intrusive of the two, and
+   the gutter already carries the tier colours. */
 
 .nds-surface [data-nde-object-selected] {
-	outline: 1.5px solid color-mix(in srgb, var(--color-highlight) 80%, transparent);
+	outline: 1.5px solid color-mix(in srgb, var(--color-shade5) 85%, transparent);
 	outline-offset: 4px;
 	border-radius: var(--border-radius2);
 	transition: outline-color 120ms ease;
 }
 
 .nds-surface [data-nde-hover-target] {
-	outline: 1px dashed color-mix(in srgb, var(--color-highlight) 45%, transparent);
+	outline: 1px dashed color-mix(in srgb, var(--color-shade5) 50%, transparent);
 	outline-offset: 4px;
 	border-radius: var(--border-radius2);
 	transition: outline-color 120ms ease;
@@ -1336,9 +1321,7 @@ nui-doc-studio[data-nds-fixed-width="true"] .nds-surface {
 
 nui-doc-studio[data-nds-source="true"] .nds-surface,
 nui-doc-studio[data-nds-source="true"] .nds-inline-bar,
-nui-doc-studio[data-nds-source="true"] .nds-link-bar,
-nui-doc-studio[data-nds-source="true"] .nds-slash-menu,
-nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
+nui-doc-studio[data-nds-source="true"] .nds-link-bar {
 	display: none;
 }
 
@@ -1381,101 +1364,6 @@ nui-doc-studio[data-nds-source="true"] .nds-insert-menu {
 .nds-link-bar nui-input {
 	flex: 1 1 auto;
 	min-width: 0;
-}
-
-.nds-slash-menu,
-.nds-insert-menu {
-	position: absolute;
-	z-index: 400;
-	min-width: 13rem;
-	max-height: 20rem;
-	overflow-y: auto;
-	padding: var(--nui-space-half);
-	background: var(--color-base);
-	border: var(--border-thickness) solid var(--border-shade2);
-	border-radius: var(--border-radius3);
-	box-shadow:
-		0 1px 2px var(--shadow-color),
-		0 12px 32px color-mix(in srgb, var(--shadow-color) 50%, transparent);
-}
-
-.nds-menu-group {
-	display: flex;
-	flex-direction: column;
-}
-
-.nds-menu-group + .nds-menu-group {
-	margin-top: var(--nui-space-half);
-	padding-top: var(--nui-space-half);
-	border-top: var(--border-thickness) solid var(--border-shade1);
-}
-
-.nds-menu-label {
-	padding: var(--nui-space-eighth) var(--nui-space-half) var(--nui-space-quarter);
-	color: var(--color-text-subtle);
-	font-family: var(--system-ui);
-	font-size: 0.7rem;
-	font-weight: 600;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
-}
-
-.nds-menu-item {
-	display: flex;
-	align-items: center;
-	gap: var(--nui-space-half);
-	min-height: 2.1rem;
-	width: 100%;
-	padding: var(--nui-space-quarter) var(--nui-space-half);
-	border: none;
-	border-radius: var(--border-radius2);
-	background: transparent;
-	color: var(--color-text);
-	font-family: var(--system-ui);
-	font-size: var(--font-size-small);
-	line-height: 1.4;
-	text-align: left;
-	cursor: pointer;
-	transition: background-color 100ms ease;
-}
-
-.nds-menu-item:hover {
-	background: var(--color-shade2);
-}
-
-.nds-menu-item[aria-selected="true"] {
-	background: var(--color-shade2);
-	font-weight: 600;
-}
-
-.nds-menu-item:focus-visible {
-	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
-	outline-offset: -2px;
-}
-
-.nds-menu-item nui-icon {
-	width: var(--icon-size);
-	height: var(--icon-size);
-	flex: 0 0 auto;
-	color: var(--color-text-muted);
-}
-
-.nds-menu-label-text {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.nds-menu-shortcut {
-	flex: 0 0 auto;
-	padding: 0 var(--nui-space-quarter);
-	border-radius: var(--border-radius1);
-	background: var(--color-shade2);
-	color: var(--color-text-muted);
-	font-family: var(--system-ui);
-	font-size: var(--font-size-xsmall);
 }
 
 /* ── Notice toast ────────────────────────────────────────────────────────── */
@@ -1674,5 +1562,263 @@ nui-doc-studio {
 
 	nui-doc-studio[data-nds-profile="web"] .nds-surface {
 		padding: var(--nui-space);
+	}
+}
+
+/* ── Rail tabs (Outline | Blocks) ───────────────────────────────────────── */
+
+.nds-rail-tabs {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-eighth);
+	flex: 0 0 auto;
+	min-height: var(--nds-pane-h);
+	padding: var(--nui-space-quarter) var(--nui-space-quarter) var(--nui-space-quarter) var(--nui-space-half);
+	border-bottom: var(--border-thickness) solid var(--border-shade2);
+}
+
+.nds-rail-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	min-height: var(--nds-control-h);
+	padding: 0 var(--nui-space-half);
+	border: none;
+	border-radius: var(--border-radius2);
+	background: transparent;
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+	font-weight: 600;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nds-rail-tab nui-icon {
+	width: var(--icon-size);
+	height: var(--icon-size);
+	color: var(--color-text-subtle);
+}
+
+.nds-rail-tab:hover {
+	background: var(--color-shade2);
+	color: var(--color-text);
+}
+
+.nds-rail-tab[aria-selected="true"] {
+	background: var(--color-shade3);
+	color: var(--color-text);
+}
+
+.nds-rail-tab[aria-selected="true"] nui-icon {
+	color: var(--color-text-dim);
+}
+
+.nds-rail-tab:focus-visible,
+.nds-rail-add:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
+}
+
+.nds-rail-add {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin-left: auto;
+	width: var(--nds-control-h);
+	height: var(--nds-control-h);
+	padding: 0;
+	border: none;
+	border-radius: var(--border-radius2);
+	background: transparent;
+	color: var(--color-text-dim);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nds-rail-add:hover {
+	background: var(--color-shade2);
+	color: var(--color-text);
+}
+
+.nds-rail-add nui-icon {
+	width: var(--icon-size);
+	height: var(--icon-size);
+}
+
+.nds-tab-panel[hidden] {
+	display: none;
+}
+
+.nds-library {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+}
+
+/* ── Block picker (rail Blocks tab + the `+` / `/` dialog) ──────────────── */
+
+.nds-picker {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+.nds-picker-search {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	flex: 0 0 auto;
+	padding: var(--nui-space-half);
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+	color: var(--color-text-subtle);
+}
+
+.nds-picker-search nui-icon {
+	width: var(--icon-size);
+	height: var(--icon-size);
+	flex: 0 0 auto;
+}
+
+.nds-picker-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: var(--nds-control-h);
+	padding: 0 var(--nui-space-half);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	background: var(--color-base);
+	color: var(--color-text);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-small);
+}
+
+.nds-picker-input:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
+}
+
+.nds-picker-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-half);
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--nui-space-half);
+	scrollbar-width: thin;
+	scrollbar-color: var(--border-shade3) transparent;
+}
+
+.nds-picker-group-label {
+	padding: 0 var(--nui-space-quarter) var(--nui-space-quarter);
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: 0.72rem;
+	font-weight: 600;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+}
+
+.nds-picker-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+	gap: var(--nui-space-quarter);
+}
+
+.nds-tile {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-quarter);
+	min-width: 0;
+	padding: var(--nui-space-half) var(--nui-space-quarter);
+	/* The UA sheet gives buttons `nowrap`; without this the label cannot wrap in a
+	   narrow tile. */
+	white-space: normal;
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	background: var(--color-base);
+	color: var(--color-text);
+	font-family: var(--system-ui);
+	text-align: center;
+	cursor: pointer;
+	transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.nds-tile:hover {
+	border-color: var(--border-shade4);
+}
+
+.nds-tile.is-active {
+	border-color: var(--color-highlight);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-highlight) 55%, transparent);
+}
+
+.nds-tile:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
+	outline-offset: 1px;
+}
+
+.nds-tile.is-dragging {
+	opacity: 0.55;
+}
+
+/* The icon IS the thumbnail: 2rem of the sprite, in the tile's own text colour. */
+.nds-tile-icon {
+	width: 2rem;
+	height: 2rem;
+	flex: 0 0 auto;
+	color: var(--color-text-dim);
+}
+
+.nds-tile.is-active .nds-tile-icon {
+	color: var(--color-text);
+}
+
+.nds-tile-label {
+	min-width: 0;
+	color: var(--color-text-dim);
+	font-size: var(--font-size-xsmall);
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+
+.nds-picker-empty {
+	margin: 0;
+	padding: var(--nui-space);
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-small);
+}
+
+/* The dialog is a command palette, not a page: it is sized to the grid, and
+   `content-scroll="false"` hands scrolling to the picker body. */
+nui-dialog.nds-picker-dialog[mode="page"] dialog {
+	width: min(64rem, 94vw);
+	height: min(40rem, 86vh);
+	max-width: 94vw;
+	max-height: 86vh;
+}
+
+nui-dialog.nds-picker-dialog[mode="page"] dialog > main {
+	padding: 0;
+}
+
+/* Library drag: the canvas shows where the block will land. */
+nui-doc-studio.is-library-dragging .nds-surface {
+	outline: 1px dashed color-mix(in srgb, var(--color-highlight) 45%, transparent);
+	outline-offset: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.nds-rail-tab,
+	.nds-rail-add,
+	.nds-tile {
+		transition: none;
 	}
 }
