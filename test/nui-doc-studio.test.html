@@ -1417,6 +1417,37 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	check('table style can be changed to table:clean and changed back to Default Grid', () => {
+		const raw = '| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+		const host = mount(raw);
+		const surface = surfaceOf(host);
+		const table = surface.querySelector('table');
+		if (!table) return 'table not rendered';
+		host.selectNode({ element: table });
+		const insp = inspectorOf(host);
+		const sel1 = insp.querySelector('select[aria-label="Table style preset"]');
+		if (!sel1) return 'Table style preset select missing';
+		pick(sel1, 'table:clean');
+		if (!host.serializeDetailed().markdown.includes('preset=table:clean')) return 'table:clean was not serialized';
+
+		// Now switch back to Default Grid ('') from both the promoted block AND the inner table
+		const sel2 = insp.querySelector('select[aria-label="Block style preset"]');
+		if (!sel2) return 'promoted table block has no style select';
+		if (![...sel2.options].some(o => o.value === 'table:specs')) return 'promoted table block lost table style options';
+		pick(sel2, '');
+		if (host.serializeDetailed().markdown.includes('preset=table:clean')) return 'table:clean was not cleared back to Default Grid';
+
+		// Also verify clicking the inner <table> itself still exposes Table style preset
+		host.selectNode({ element: table });
+		const sel3 = insp.querySelector('select[aria-label="Table style preset"]');
+		if (!sel3) return 'inner table inside block lost Table style preset';
+		pick(sel3, 'table:specs');
+		if (!host.serializeDetailed().markdown.includes('preset=table:specs')) return 'table:specs from inner table was not serialized';
+		pick(sel3, '');
+		if (host.serializeDetailed().markdown.includes('preset=table:specs')) return 'table:specs from inner table was not cleared';
+		return null;
+	});
+
 	check('studio.diagnose() reports projection diagnostics and topbar badge reflects issue count', () => {
 		const docWithIssues = [
 			'<!-- mb:block id=vid kind=video preset=player -->',

@@ -1557,7 +1557,16 @@ function setupStudio(host) {
 		};
 		if (kind === 'columns') selection.colCount = directColumns(element).length;
 		if (kind === 'media') selection.mediaInfo = readMediaInfo(element);
-		if (kind === 'table') selection.tableInfo = readTableInfo(element);
+		if (kind === 'table') {
+			selection.tableInfo = readTableInfo(element);
+			const hostBlock = element.closest('.nui-blocks-block');
+			if (hostBlock) selection.tablePreset = readEffectiveAttrs(hostBlock, sourceContext).preset || '';
+		}
+		if (kind === 'block') {
+			const kids = [...element.children].filter(el => !el.hasAttribute('data-nde-trailing'));
+			if (kids.length === 1 && kids[0].tagName === 'TABLE') selection.blockContentKind = 'table';
+			else if (kids.length === 1 && kids[0].tagName === 'OL') selection.blockContentKind = 'ol';
+		}
 		if (kind === 'var') selection.varInfo = readVarInfo(element);
 		if (kind === 'pre') selection.codeLang = readCodeLang(element);
 		if ((kind === 'table' || kind === 'p' || /^h[1-6]$/.test(kind) || kind === 'ul' || kind === 'ol' || kind === 'blockquote')
@@ -2520,7 +2529,9 @@ function setupStudio(host) {
 			let element = requireSelectedElement();
 			flushInput();
 			let promoted = false;
-			if (value && isBarePromotableLeaf(element)) {
+			if (classifyStudioNode(element) === 'table' && element.closest('.nui-blocks-block')) {
+				element = element.closest('.nui-blocks-block');
+			} else if (value && isBarePromotableLeaf(element)) {
 				element = promoteLeafToBlock(element);
 				promoted = true;
 			}

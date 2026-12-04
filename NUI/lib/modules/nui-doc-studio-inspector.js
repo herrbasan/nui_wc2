@@ -685,10 +685,13 @@ function renderCol(doc, selection, callbacks) {
 
 function renderBlock(doc, selection, callbacks) {
 	const group = makeGroup(doc, 'Block');
+	const options = selection.blockContentKind === 'table'
+		? TABLE_PRESETS
+		: (selection.blockContentKind === 'ol' ? OL_PRESETS : BLOCK_PRESETS);
 
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: currentPreset(selection),
-		options: BLOCK_PRESETS,
+		options,
 		ariaLabel: 'Block style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
@@ -863,9 +866,9 @@ function renderTable(doc, selection, callbacks) {
 	}));
 	group.appendChild(actions);
 
-	if (selection.canPromoteToBlock && typeof callbacks.onPreset === 'function') {
+	if ((selection.canPromoteToBlock || selection.tablePreset !== undefined) && typeof callbacks.onPreset === 'function') {
 		group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
-			value: currentPreset(selection),
+			value: selection.tablePreset !== undefined ? selection.tablePreset : currentPreset(selection),
 			options: TABLE_PRESETS,
 			ariaLabel: 'Table style preset',
 			onChange: value => callbacks.onPreset(value)
