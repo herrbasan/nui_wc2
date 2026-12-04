@@ -1,7 +1,7 @@
 # nui-context-toolbar
 
 Shared visual surface for contextual editing controls. Used by `nui-table-editor` and
-`nui-doc-editor`. It deliberately owns **styling and state only**: the host positions
+`nui-doc-studio`. It deliberately owns **styling and state only**: the host positions
 the toolbar, selects its contents, handles commands, and owns history.
 
 ## Setup

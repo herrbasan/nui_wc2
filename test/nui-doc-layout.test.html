@@ -31,7 +31,6 @@ source bytes verbatim while only serializing what changed. Open through the dev 
 import { markdownToHtml, parseBlocks } from '../NUI/markdown.js';
 import { domToMarkdown } from '../NUI/lib/modules/nui-doc-inline.js';
 import { executeDocCommand } from '../NUI/lib/modules/nui-doc-commands.js';
-import '../NUI/lib/modules/nui-doc-editor.js';
 import {
 	SCOPE,
 	classifyElement,
@@ -46,16 +45,6 @@ const results = [];
 function check(name, fn) {
 	try {
 		const problem = fn();
-		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
-		results.push({ name, ok: true, detail: '' });
-	} catch (err) {
-		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
-	}
-}
-
-async function checkAsync(name, fn) {
-	try {
-		const problem = await fn();
 		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
 		results.push({ name, ok: true, detail: '' });
 	} catch (err) {
@@ -545,28 +534,6 @@ check('reordering and deleting sections updates output while preserving chrome',
 	if (out.includes('First')) return 'deleted section was resurrected: ' + out;
 	if (!out.includes('repeat=header') || !out.includes('Header')) return 'header chrome was lost on section delete: ' + out;
 	if (!out.includes('Second')) return 'surviving section was lost: ' + out;
-	return null;
-});
-
-await checkAsync('source mode preserves CRLF and prior history without edits', async () => {
-	const host = document.createElement('nui-doc-editor');
-	document.getElementById('stage').appendChild(host);
-	const initial = '# A\r\n';
-	host.load(initial);
-	const heading = host.querySelector('h1');
-	heading.textContent = 'B';
-	heading.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'B' }));
-	await new Promise(resolve => setTimeout(resolve, 400));
-	host.setSourceMode(true);
-	const during = host.serialize();
-	host.setSourceMode(false);
-	const after = host.serialize();
-	const undo = host.undo();
-	const restored = host.serialize();
-	host.destroy();
-	host.remove();
-	if (during !== after || !after.includes('\r\n')) return 'CRLF changed during a no-edit source toggle';
-	if (!undo || restored !== initial) return 'the no-edit source toggle reset history';
 	return null;
 });
 

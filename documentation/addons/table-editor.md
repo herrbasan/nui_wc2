@@ -161,7 +161,7 @@ one header row, so a headerless table is emitted with an empty header to stay
 valid. Alignment becomes the delimiter row; a cell with no `data-align` emits an
 unadorned `---`, while explicit left alignment emits `:---`. Pipes are escaped,
 cell newlines flatten to spaces, and ragged rows are padded to the table width.
-The serializer is shared with `<nui-doc-editor>` as `tableToMarkdown()` in
+The serializer is shared with `<nui-doc-studio>` as `tableToMarkdown()` in
 `NUI/markdown.js`:
 
 ```markdown
