@@ -7124,7 +7124,9 @@ nui-markdown p > img {
 	display: grid;
 	overflow: hidden;
 	padding: 0;
-	max-width: 100%;
+	margin-inline: calc(-1 * var(--nui-md-bleed, 0px));
+	width: calc(100% + (2 * var(--nui-md-bleed, 0px)));
+	max-width: none;
 }
 /* The ratio is a width-relative spacer: an in-flow pseudo whose padding-top is a
    percentage of the section's WIDTH. Unlike the aspect-ratio property, this can
@@ -7196,9 +7198,13 @@ nui-markdown p > img {
 	align-self: end;
 	position: relative;
 	z-index: 1;
-	padding: var(--nui-space);
+	padding-block: var(--nui-space);
+	padding-inline: max(var(--nui-md-bleed, 0px), var(--nui-md-content-gutter, var(--nui-space)));
 	background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
 	color: #fff;
+}
+.nui-blocks-section.nui-preset-cover > .nui-blocks-media figcaption > * {
+	max-width: var(--nui-md-content-maxwidth, none);
 }
 .nui-blocks-section.nui-preset-cover > .nui-blocks-media figcaption > :last-child {
 	margin-bottom: 0;
@@ -7676,14 +7682,13 @@ nui-markdown :is(h1, h2, h3, h4, h5, h6) img {
 	width: 100%;
 }
 .nui-blocks-media.nui-variant-bleed figcaption {
-	padding-inline: calc(var(--nui-space) + var(--nui-md-bleed, 0px));
+	padding-inline: max(var(--nui-md-bleed, 0px), var(--nui-md-content-gutter, var(--nui-space)));
 }
 .nui-blocks-section.nui-variant-bleed {
-	/* Bleed keeps its own inset (--nui-space plus the cancelled amount) but can no longer
-	   fall BELOW the document gutter: a section is not a block, so "escaping the inset"
-	   would just misalign its content against every other block in the document. Same
-	   collision, third instance — a variant rule silently replacing the inset. */
-	padding-inline: max(calc(var(--nui-space) + var(--nui-md-bleed, 0px)), var(--nui-md-content-gutter, 0px));
+	/* Bleed escapes the host inset (--nui-md-bleed) to sit flush with the edges,
+	   then restores that exact offset (or the document gutter) on its inner padding
+	   so content stays dead on the document's left/right visual line. */
+	padding-inline: max(var(--nui-md-bleed, 0px), var(--nui-md-content-gutter, 0px));
 }
 .nui-md-frontmatter-field {
 	display: grid;
