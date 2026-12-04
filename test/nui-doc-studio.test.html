@@ -1391,24 +1391,7 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
-	check('block semantic role (note / warning) updates canvas classes and round-trips to role= attribute', () => {
-		const host = mount('<!-- mb:block id=blk-role -->\nCareful here.\n<!-- mb:/block -->\n');
-		const surface = surfaceOf(host);
-		const blk = surface.querySelector('#blk-role');
-		if (!blk) return 'block not rendered';
-		host.selectNode({ element: blk });
-		const insp = inspectorOf(host);
-		const roleSelect = insp.querySelector('select[aria-label="Block semantic role"]');
-		if (!roleSelect) return 'Block semantic role select missing';
-		roleSelect.value = 'warning';
-		roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
-		if (!blk.classList.contains('nui-role-warning')) return 'nui-role-warning class not applied to canvas block';
-		const md = host.serializeDetailed().markdown;
-		if (!md.includes('role=warning')) return `expected role=warning in serialized markdown, got:\n${md}`;
-		return null;
-	});
-
-	check('applying a style or role to a bare prose paragraph promotes it to an explicit mb:block and undoes cleanly', () => {
+	check('applying a style to a bare prose paragraph promotes it to an explicit mb:block and undoes cleanly', () => {
 		const raw = 'First bare paragraph.\n\nSecond bare paragraph.\n';
 		const host = mount(raw);
 		const surface = surfaceOf(host);
@@ -1416,14 +1399,14 @@ const DESCRIBE_DOC = [
 		if (!first) return 'first bare paragraph not found';
 		host.selectNode({ element: first });
 		const insp = inspectorOf(host);
-		const roleSelect = insp.querySelector('select[aria-label="Block semantic role"]');
-		if (!roleSelect) return 'bare prose inspector did not offer Block semantic role';
-		roleSelect.value = 'warning';
-		roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
+		const styleSelect = insp.querySelector('select[aria-label="Block style preset"]');
+		if (!styleSelect) return 'bare prose inspector did not offer Block style preset';
+		styleSelect.value = 'card:warning';
+		styleSelect.dispatchEvent(new Event('change', { bubbles: true }));
 
 		const promotedMd = host.serializeDetailed().markdown;
-		if (!promotedMd.includes('<!-- mb:block role=warning -->')) {
-			return `expected promoted mb:block with role=warning, got:\n${promotedMd}`;
+		if (!promotedMd.includes('<!-- mb:block preset=card:warning -->')) {
+			return `expected promoted mb:block with preset=card:warning, got:\n${promotedMd}`;
 		}
 		if (!promotedMd.includes('Second bare paragraph.')) {
 			return `sibling bare paragraph lost after promotion:\n${promotedMd}`;

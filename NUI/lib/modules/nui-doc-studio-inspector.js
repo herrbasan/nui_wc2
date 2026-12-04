@@ -31,21 +31,15 @@ function pickPresets(scope, allowedValues, defaultLabel) {
 // Keep every inspector menu short, flat, and strictly limited to presets that
 // produce an immediate visible effect on the selected element. Loaded documents
 // using other presets still surface their value verbatim in makeSelect().
-const SECTION_PRESETS = pickPresets('section', ['band', 'band:bleed', 'band:inverted', 'cover', 'lead'], 'Default');
+const SECTION_PRESETS = pickPresets('section', ['band', 'band:inverted', 'lead'], 'Default');
 const COL_PRESETS = pickPresets('col', ['card', 'card:note', 'card:warning'], 'Default');
 const BLOCK_PRESETS = pickPresets('block', ['card', 'card:note', 'card:warning', 'lead'], 'Plain');
 const COLUMNS_PRESETS = pickPresets('columns', ['card', 'band'], 'Default');
 const TABLE_PRESETS = pickPresets('table', ['table:clean', 'table:clean:fit', 'table:specs'], 'Default Grid');
-const LIST_PRESETS = pickPresets('list', ['list:steps', 'list:features'], 'Default List');
+const OL_PRESETS = pickPresets('list', ['list:steps'], 'Default List');
 const SINGLE_IMAGE_PRESETS = pickPresets('media', ['image:hero', 'image:contain', 'image:left', 'image:right'], 'Default');
 const GALLERY_PRESETS = pickPresets('media', ['gallery', 'gallery:featured', 'gallery:mosaic', 'gallery:row', 'gallery:masonry'], 'Default Grid');
 const PLAYABLE_PRESETS = pickPresets('media', ['player'], 'Plain Link');
-
-const ROLE_OPTIONS = [
-	{ value: '', label: 'None' },
-	{ value: 'note', label: 'Note' },
-	{ value: 'warning', label: 'Warning' }
-];
 
 const LEAF_TYPES = [
 	{ value: 'p', label: 'Paragraph' },
@@ -659,13 +653,6 @@ function renderCol(doc, selection, callbacks) {
 		onChange: value => callbacks.onPreset(value)
 	})));
 
-	group.appendChild(makeField(doc, 'Callout', makeSelect(doc, {
-		value: attrValue(selection, 'role'),
-		options: ROLE_OPTIONS,
-		ariaLabel: 'Column semantic role',
-		onChange: value => callbacks.onAttr('role', value)
-	})));
-
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
 		value: attrValue(selection, 'label'),
 		placeholder: 'Outline name',
@@ -706,13 +693,6 @@ function renderBlock(doc, selection, callbacks) {
 		onChange: value => callbacks.onPreset(value)
 	})));
 	appendProjectionNote(doc, group, selection);
-
-	group.appendChild(makeField(doc, 'Callout', makeSelect(doc, {
-		value: attrValue(selection, 'role'),
-		options: ROLE_OPTIONS,
-		ariaLabel: 'Block semantic role',
-		onChange: value => callbacks.onAttr('role', value)
-	})));
 
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
 		value: attrValue(selection, 'label'),
@@ -946,22 +926,14 @@ function renderLeaf(doc, selection, callbacks) {
 			onChange: value => callbacks.onConvert(value)
 		})));
 		if (selection.canPromoteToBlock && typeof callbacks.onPreset === 'function') {
-			const leafStyleOptions = selection.kind === 'ul' || selection.kind === 'ol'
-				? LIST_PRESETS
+			const leafStyleOptions = selection.kind === 'ol'
+				? OL_PRESETS
 				: BLOCK_PRESETS;
 			group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 				value: currentPreset(selection),
 				options: leafStyleOptions,
 				ariaLabel: 'Block style preset',
 				onChange: value => callbacks.onPreset(value)
-			})));
-		}
-		if (selection.canPromoteToBlock && typeof callbacks.onAttr === 'function') {
-			group.appendChild(makeField(doc, 'Callout', makeSelect(doc, {
-				value: attrValue(selection, 'role'),
-				options: ROLE_OPTIONS,
-				ariaLabel: 'Block semantic role',
-				onChange: value => callbacks.onAttr('role', value)
 			})));
 		}
 	} else {
