@@ -14,14 +14,6 @@ export const STUDIO_LIBRARY = [
 		keywords: ['slide', 'page', 'break', 'band']
 	},
 	{
-		command: 'chromeHeader', group: 'Structure', label: 'Header chrome', icon: 'article',
-		keywords: ['repeat', 'running head', 'top']
-	},
-	{
-		command: 'chromeFooter', group: 'Structure', label: 'Footer chrome', icon: 'article',
-		keywords: ['repeat', 'running foot', 'bottom', 'page number']
-	},
-	{
 		command: 'p', group: 'Text', label: 'Text', icon: 'article',
 		keywords: ['paragraph', 'body', 'prose']
 	},

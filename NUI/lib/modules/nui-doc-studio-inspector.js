@@ -21,23 +21,30 @@ const KNOWN_KINDS = new Set([
 
 const LEAF_KINDS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'hr']);
 
-const SECTION_PRESETS = presetsFor('section');
-const COL_PRESETS = presetsFor('col');
-const BLOCK_PRESETS = presetsFor('block');
-const MEDIA_PRESETS = presetsFor('media');
-const COLUMNS_PRESETS = presetsFor('columns');
-const TABLE_PRESETS = presetsFor('table');
+function pickPresets(scope, allowedValues, defaultLabel) {
+	const allowed = new Set(allowedValues);
+	return presetsFor(scope, { defaultLabel })
+		.filter(opt => opt.value === '' || allowed.has(opt.value))
+		.map(({ value, label }) => ({ value, label }));
+}
+
+// Keep every inspector menu short, flat, and strictly limited to presets that
+// produce an immediate visible effect on the selected element. Loaded documents
+// using other presets still surface their value verbatim in makeSelect().
+const SECTION_PRESETS = pickPresets('section', ['band', 'band:bleed', 'band:inverted', 'cover', 'lead'], 'Default');
+const COL_PRESETS = pickPresets('col', ['card', 'card:note', 'card:warning'], 'Default');
+const BLOCK_PRESETS = pickPresets('block', ['card', 'card:note', 'card:warning', 'lead'], 'Plain');
+const COLUMNS_PRESETS = pickPresets('columns', ['card', 'band'], 'Default');
+const TABLE_PRESETS = pickPresets('table', ['table:clean', 'table:clean:fit', 'table:specs'], 'Default Grid');
+const LIST_PRESETS = pickPresets('list', ['list:steps', 'list:features'], 'Default List');
+const SINGLE_IMAGE_PRESETS = pickPresets('media', ['image:hero', 'image:contain', 'image:left', 'image:right'], 'Default');
+const GALLERY_PRESETS = pickPresets('media', ['gallery', 'gallery:featured', 'gallery:mosaic', 'gallery:row', 'gallery:masonry'], 'Default Grid');
+const PLAYABLE_PRESETS = pickPresets('media', ['player'], 'Plain Link');
 
 const ROLE_OPTIONS = [
 	{ value: '', label: 'None' },
 	{ value: 'note', label: 'Note' },
 	{ value: 'warning', label: 'Warning' }
-];
-
-const REPEAT_PRESETS = [
-	{ value: '', label: 'Normal block' },
-	{ value: 'header', label: 'Repeat · Header' },
-	{ value: 'footer', label: 'Repeat · Footer' }
 ];
 
 const LEAF_TYPES = [
@@ -233,30 +240,11 @@ function makeSelect(doc, options) {
 	const select = doc.createElement('select');
 	if (options.ariaLabel) select.setAttribute('aria-label', options.ariaLabel);
 	const wanted = options.value ?? '';
-	const hasGroups = options.options.some(option => option.group);
-	if (hasGroups) {
-		const groups = new Map();
-		for (const option of options.options) {
-			const groupLabel = option.group || 'Other';
-			let optgroup = groups.get(groupLabel);
-			if (!optgroup) {
-				optgroup = doc.createElement('optgroup');
-				optgroup.label = groupLabel;
-				groups.set(groupLabel, optgroup);
-				select.appendChild(optgroup);
-			}
-			const node = doc.createElement('option');
-			node.value = option.value;
-			node.textContent = option.label;
-			optgroup.appendChild(node);
-		}
-	} else {
-		for (const option of options.options) {
-			const node = doc.createElement('option');
-			node.value = option.value;
-			node.textContent = option.label;
-			select.appendChild(node);
-		}
+	for (const option of options.options) {
+		const node = doc.createElement('option');
+		node.value = option.value;
+		node.textContent = option.label;
+		select.appendChild(node);
 	}
 	// A value the catalogue does not know is surfaced verbatim rather than
 	// silently reset to "Default" — the document says what it says.
@@ -671,7 +659,7 @@ function renderCol(doc, selection, callbacks) {
 		onChange: value => callbacks.onPreset(value)
 	})));
 
-	group.appendChild(makeField(doc, 'Role', makeSelect(doc, {
+	group.appendChild(makeField(doc, 'Callout', makeSelect(doc, {
 		value: attrValue(selection, 'role'),
 		options: ROLE_OPTIONS,
 		ariaLabel: 'Column semantic role',
@@ -719,18 +707,11 @@ function renderBlock(doc, selection, callbacks) {
 	})));
 	appendProjectionNote(doc, group, selection);
 
-	group.appendChild(makeField(doc, 'Role', makeSelect(doc, {
+	group.appendChild(makeField(doc, 'Callout', makeSelect(doc, {
 		value: attrValue(selection, 'role'),
 		options: ROLE_OPTIONS,
 		ariaLabel: 'Block semantic role',
 		onChange: value => callbacks.onAttr('role', value)
-	})));
-
-	group.appendChild(makeField(doc, 'Repeat', makeSelect(doc, {
-		value: attrValue(selection, 'repeat'),
-		options: REPEAT_PRESETS,
-		ariaLabel: 'Block chrome repeat',
-		onChange: value => callbacks.onAttr('repeat', value)
 	})));
 
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
@@ -821,9 +802,13 @@ function renderMedia(doc, selection, callbacks) {
 		}
 	})));
 
+	const mediaOptions = mediaType === 'video' || mediaType === 'audio'
+		? PLAYABLE_PRESETS
+		: (isCollection ? GALLERY_PRESETS : SINGLE_IMAGE_PRESETS);
+
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: state.preset,
-		options: MEDIA_PRESETS,
+		options: mediaOptions,
 		ariaLabel: 'Media style preset',
 		onChange: value => {
 			state.preset = value;
@@ -961,15 +946,18 @@ function renderLeaf(doc, selection, callbacks) {
 			onChange: value => callbacks.onConvert(value)
 		})));
 		if (selection.canPromoteToBlock && typeof callbacks.onPreset === 'function') {
+			const leafStyleOptions = selection.kind === 'ul' || selection.kind === 'ol'
+				? LIST_PRESETS
+				: BLOCK_PRESETS;
 			group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 				value: currentPreset(selection),
-				options: BLOCK_PRESETS,
+				options: leafStyleOptions,
 				ariaLabel: 'Block style preset',
 				onChange: value => callbacks.onPreset(value)
 			})));
 		}
 		if (selection.canPromoteToBlock && typeof callbacks.onAttr === 'function') {
-			group.appendChild(makeField(doc, 'Role', makeSelect(doc, {
+			group.appendChild(makeField(doc, 'Callout', makeSelect(doc, {
 				value: attrValue(selection, 'role'),
 				options: ROLE_OPTIONS,
 				ariaLabel: 'Block semantic role',
