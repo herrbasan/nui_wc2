@@ -2433,7 +2433,10 @@ function setupStudio(host) {
 	function convertSelection(type) {
 		const element = requireSelectedElement();
 		flushInput();
-		const result = executeDocCommand(surface, type, { blockEl: element, doc });
+		const wholeContainer = element.tagName === 'UL' || element.tagName === 'OL' || element.tagName === 'BLOCKQUOTE'
+			? element
+			: null;
+		const result = executeDocCommand(surface, type, { blockEl: element, wholeContainer, doc });
 		if (!result.changed) {
 			if (result.message) showNotice(result.message);
 			return;

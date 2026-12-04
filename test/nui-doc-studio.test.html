@@ -1448,6 +1448,22 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	check('converting a list to Paragraph splits each list item into its own paragraph', () => {
+		const host = mount('- One\n- Two\n- Three\n');
+		const surface = surfaceOf(host);
+		const ul = surface.querySelector('ul');
+		if (!ul) return 'list not rendered';
+		host.selectNode({ element: ul });
+		const insp = inspectorOf(host);
+		const typeSelect = insp.querySelector('select[aria-label="Block type"]');
+		if (!typeSelect) return 'Block type select missing on list';
+		pick(typeSelect, 'p');
+		if (surface.querySelector('ul')) return 'list remained a <ul> after converting to Paragraph';
+		const texts = [...surface.querySelectorAll('p')].map(p => p.textContent.trim()).filter(Boolean);
+		if (texts.join('|') !== 'One|Two|Three') return `expected 3 paragraphs One|Two|Three, got ${texts.join('|')}`;
+		return null;
+	});
+
 	check('studio.diagnose() reports projection diagnostics and topbar badge reflects issue count', () => {
 		const docWithIssues = [
 			'<!-- mb:block id=vid kind=video preset=player -->',
