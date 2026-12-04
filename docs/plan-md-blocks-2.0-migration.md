@@ -33,6 +33,31 @@
 - `nui-doc-studio`: clean flat Style menus, unified Media inspector (single/collection × image/video/audio/file), Link diagnostics, topbar projection health dialog + honest paste notice, bare-prose auto-promotion, reversible table styles, list ↔ multi-paragraph transforms (`test/nui-doc-studio.test.html`: 39/39).
 - Storage doc `documentation/NUI/addon_doc_studio.md` synced.
 
+### Execution Update — Phases 0–2 Complete (2026-12-04)
+
+- `nui-doc-editor` and its active references are retired; shared layout/inline/command engines remain.
+- Runtime `registerPreset()` / `unregisterPreset()` support validated descriptors, override layers,
+  live renderer/diagnostic families, reserved `fields` metadata, and render-time menus in both editors.
+- Blocks Editor now matches the curated Style menus (including columns and hero media), supports clean
+  narration + speaker and semantic roles, and exposes Web/Print/Slides health diagnostics.
+- Loading parsed frontmatter no longer serializes its `raw` / `data` / source-line envelope as YAML fields.
+- Gates green: all listed Node suites; Doc Studio 40/40; Blocks Editor 23/23; full demo stable semantic
+  round-trip; 68-page Playground sweep with zero console errors, pageerrors, or local request failures.
+- Changes are in the local worktree, not committed or pushed.
+
+### Execution Update — Phase 3 Complete (2026-12-04)
+
+- `md-blocks-spec.md` is v1.11: five invariants, explicit kinds/roles/speaker, capability registry and
+  Web/Print/Slides projections, unified media, first-class link diagnostics, and non-breaking deprecations.
+- `DECISIONS.md`, `Agents.md`, and canonical `BRIEF.md` are updated; both prime-directive brief copies carry
+  the same rules and v1.11 stamps. The four spec documents are byte-identical to their MCP storage mirror.
+- NUI's DOM-free parser reports spec 1.11. Explicit prose rejects media-shaped bodies; prose/narration do
+  not leak media inference fields. Existing v1.x fixtures retain their old behavior.
+- Gate green: `node parser/test/run.js` passes **104/104** (15 existing fixtures + 71 v1.10 cases +
+  12 v1.11 cases + 6 module checks), projection diagnostics pass 5/5, and all registry/Markdown/layout/inline regressions pass.
+- Everything remains local and uncommitted. Phase 4 involves downstream pushes/submodule sync and is not
+  part of this no-push execution.
+
 ---
 
 ## 3. Ordered Execution Plan
@@ -74,7 +99,7 @@
 
 **Goal:** formalize the new core and deprecations in the canonical spec before migrating files.
 
-- Edit `herrbasan/md-blocks` (clone locally, commit, push) and mirror into MCP storage `documentation/md-blocks/`:
+- Edit the local `herrbasan/md-blocks` checkout and mirror into MCP storage `documentation/md-blocks/` (no commit/push in this execution):
   - `md-blocks-spec.md` → bump to **v1.11**:
     - Codify **5 invariants** (presets presentation-only, explicit schema kinds, content in Markdown, canonical registry, graceful degradation).
     - Formalize `kind=prose|media|narration`, `role=note|warning`, `speaker=`.
@@ -94,7 +119,7 @@
 ### Phase 5 — Automated v1 → v2 Document Migrator (`herrbasan/nui_wc2`)
 
 - Create `scripts/migrate-md-blocks-v2.mjs` (dry-run by default, `--write` to apply):
-  - `preset=narration:<speaker>` → `kind=narration speaker=<speaker>`
+  - `preset=narration[:speaker]` → `kind=narration` plus `speaker=<speaker>` when present
   - `repeat=header|footer` single-line chrome blocks → frontmatter `header:` / `footer:` (flag complex multi-block chrome for manual review)
   - `mb:var` → frontmatter keys (flag section-scoped conflicts)
   - `preset=image:icon icon=... alt=...` → inline `![alt](icon)` inside body

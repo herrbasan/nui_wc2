@@ -1,5 +1,5 @@
 /*
-	MD-Blocks parser — implements the md-blocks format spec v1.10 (github.com/herrbasan/md-blocks).
+	MD-Blocks parser — implements the md-blocks format spec v1.11 (github.com/herrbasan/md-blocks).
 
 	Environment-free by contract: no DOM, no filesystem, no network, no dependencies. Node loads
 	it with require(), the browser with <script> or through the ESM entry beside it, and every
@@ -12,9 +12,9 @@
 	  main     { id?, label?, preset?, sections[] }
 	  section  { id?, label?, preset?, vars[], children[] }
 	  child    = markdown | block | columns
-	  block    { id?, label?, preset?, kind?, focal?, icon?, alt?, repeat?, markdown }
+	  block    { id?, label?, preset?, kind?, role?, speaker?, focal?, icon?, alt?, repeat?, markdown }
 	  columns  { id?, label?, preset?, weights?, cols[] }
-	  col      { id?, label?, preset?, children[] }
+	  col      { id?, label?, preset?, role?, children[] }
 
 	Additions to §8 that §3 and §7 force:
 	  · every node carries `line` / `endLine` (1-based) — §7 requires locations on diagnostics;
@@ -33,7 +33,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 	'use strict';
 
-	const SPEC_VERSION = '1.10';
+	const SPEC_VERSION = '1.11';
 
 	const STRUCTURAL = ['main', 'section', 'block', 'columns', 'col', 'var'];
 
@@ -940,7 +940,15 @@
 					report('error', 'attribute-value',
 						`kind "${attrs.kind}" is not one of ${EXPLICIT_KINDS.join(' | ')}`, node.line);
 				} else if (attrs.kind === 'prose' || attrs.kind === 'narration') {
-					// Explicit prose and narration blocks carry Markdown bodies, not media.
+					if (attrs.kind === 'prose' && mediaClass) {
+						report('error', 'kind-media-class',
+							`stamped kind="prose" contradicts the ${mediaClass} media first node`,
+							node.line, { expected: 'a non-media Markdown first node' });
+					}
+					mediaClass = null;
+					node.mediaClass = null;
+					delete node.mediaForm;
+					delete node.mediaDest;
 				} else if (!media) {
 					report('error', 'kind-media-class',
 						`stamped kind="${attrs.kind}" but the block's first node is neither an image nor a link — ` +

@@ -228,7 +228,7 @@ async function main() {
 	// 1. module shape, and the two entry points agreeing
 	if (typeof core.parse !== 'function') fail('module: CJS entry exposes parse()', 'parse is not a function');
 	else pass();
-	if (core.SPEC_VERSION !== '1.10') fail('module: SPEC_VERSION is 1.10', `got ${core.SPEC_VERSION}`);
+	if (core.SPEC_VERSION !== '1.11') fail('module: SPEC_VERSION is 1.11', `got ${core.SPEC_VERSION}`);
 	else pass();
 
 	try {

@@ -1,11 +1,15 @@
 'use strict';
 
 /*
-	Conformance cases for the MD-Blocks parser — spec v1.10 §10, transcribed as data.
+	Conformance cases for the MD-Blocks parser — spec v1.11 §10, transcribed as data.
 
 	Every case is source plus what the parse must produce. Cases whose §10 row is about rendering
 	("renders as a link", "playlist treatment") are not here: the parser cannot observe them. The
 	structural half of each row — the tree, the kind, the class, the diagnostics — is.
+
+	The v1.10 rows keep their order and their expectations. The v1.11 additions — explicit kinds,
+	semantic roles, speaker — sit in their own section at the end, each citing the section that states
+	its rule.
 
 	`src` is an array of lines so nothing has to be escaped, and line numbers in `diagnostics`
 	stay literal.
@@ -822,6 +826,239 @@ add('CRLF and LF parse the same', '§3', [
 ], {
 	clean: true,
 	counts: { sections: 1, markdown: 1 },
+});
+
+/* --------------------------- v1.11: explicit kinds, semantic role, speaker */
+
+add('kind=prose stamps a text block — heading first, an inline image further down', '§4.2', [
+	'<!-- mb:block kind=prose -->',
+	'## Heading first',
+	'',
+	'A paragraph with an inline ![Alt](a.jpg) image.',
+	'<!-- mb:/block -->',
+], {
+	clean: true,
+	diagnostics: [],
+	select: [
+		{ path: 'mains[0].sections[0].children[0].kind', expect: 'prose' },
+		{ path: 'mains[0].sections[0].children[0].kindStamped', expect: true },
+		{ path: 'mains[0].sections[0].children[0].mediaClass', expect: null },
+		{ path: 'mains[0].sections[0].children[0].mediaForm', expect: undefined },
+	],
+});
+
+add('kind=prose contradicts a lone media first node — an error, and the block stays whole', '§4.2', [
+	'<!-- mb:block kind=prose -->',
+	'![Alt](images/a.jpg)',
+	'',
+	'Cap',
+	'<!-- mb:/block -->',
+	'<!-- mb:block kind=prose -->',
+	'[Watch the film](film.mp4)',
+	'<!-- mb:/block -->',
+], {
+	diagnostics: [
+		{ severity: 'error', code: 'kind-media-class', line: 1 },
+		{ severity: 'error', code: 'kind-media-class', line: 6 },
+	],
+	counts: { blocks: 2 },
+	select: [
+		{ path: 'mains[0].sections[0].children.length', expect: 2 },
+		{ path: 'mains[0].sections[0].children[0].markdown', expect: '![Alt](images/a.jpg)\n\nCap' },
+		{ path: 'mains[0].sections[0].children[0].kind', expect: 'prose' },
+		{ path: 'mains[0].sections[0].children[1].markdown', expect: '[Watch the film](film.mp4)' },
+		{ path: 'mains[0].sections[0].children[1].kind', expect: 'prose' },
+	],
+});
+
+add('kind=narration over a lone image draws no media inference — kind kept, media verdict cleared', '§4.2', [
+	'<!-- mb:block kind=narration -->',
+	'![Alt](images/a.jpg)',
+	'',
+	'Cap',
+	'<!-- mb:/block -->',
+], {
+	clean: true,
+	diagnostics: [],
+	select: [
+		{ path: 'mains[0].sections[0].children[0].kind', expect: 'narration' },
+		{ path: 'mains[0].sections[0].children[0].kindStamped', expect: true },
+		{ path: 'mains[0].sections[0].children[0].mediaClass', expect: null },
+		{ path: 'mains[0].sections[0].children[0].mediaForm', expect: undefined },
+		{ path: 'mains[0].sections[0].children[0].mediaDest', expect: undefined },
+		{ path: 'mains[0].sections[0].children[0].markdown', expect: '![Alt](images/a.jpg)\n\nCap' },
+	],
+});
+
+add('kind=media holds for single and collection, both media classes, known extension or not', '§4.2', [
+	'<!-- mb:block id=one-image kind=media -->',
+	'![Alt](images/a.jpg)',
+	'<!-- mb:/block -->',
+	'<!-- mb:block id=many-images kind=media -->',
+	'- ![a](a.jpg)',
+	'- ![b](b.jpg)',
+	'<!-- mb:/block -->',
+	'<!-- mb:block id=one-link kind=media -->',
+	'[Watch the film](film.mp4)',
+	'<!-- mb:/block -->',
+	'<!-- mb:block id=many-links kind=media -->',
+	'- [Voices](v.mp3)',
+	'- [Guitar](g.mp3)',
+	'<!-- mb:/block -->',
+	'<!-- mb:block id=unknown-extension kind=media -->',
+	'[Download the pack](download.xyz)',
+	'<!-- mb:/block -->',
+], {
+	clean: true,
+	diagnostics: [],
+	counts: { blocks: 5 },
+	find: [
+		{ path: 'mains[0].sections[0].children', key: 'id', value: 'one-image', select: [
+			{ path: 'kind', expect: 'media' },
+			{ path: 'kindStamped', expect: true },
+			{ path: 'mediaClass', expect: 'image' },
+			{ path: 'mediaForm', expect: 'single' },
+			{ path: 'mediaDest', expect: 'images/a.jpg' },
+		] },
+		{ path: 'mains[0].sections[0].children', key: 'id', value: 'many-images', select: [
+			{ path: 'kind', expect: 'media' },
+			{ path: 'mediaClass', expect: 'image' },
+			{ path: 'mediaForm', expect: 'list' },
+		] },
+		{ path: 'mains[0].sections[0].children', key: 'id', value: 'one-link', select: [
+			{ path: 'kind', expect: 'media' },
+			{ path: 'mediaClass', expect: 'link' },
+			{ path: 'mediaForm', expect: 'single' },
+			{ path: 'mediaDest', expect: 'film.mp4' },
+		] },
+		{ path: 'mains[0].sections[0].children', key: 'id', value: 'many-links', select: [
+			{ path: 'kind', expect: 'media' },
+			{ path: 'mediaClass', expect: 'link' },
+			{ path: 'mediaForm', expect: 'list' },
+		] },
+		{ path: 'mains[0].sections[0].children', key: 'id', value: 'unknown-extension', select: [
+			{ path: 'kind', expect: 'media' },
+			{ path: 'mediaClass', expect: 'link' },
+			{ path: 'mediaForm', expect: 'single' },
+			{ path: 'mediaDest', expect: 'download.xyz' },
+		] },
+	],
+});
+
+add('kind=media contradicts a paragraph first node', '§4.2', [
+	'<!-- mb:block kind=media -->',
+	'Now a paragraph.',
+	'<!-- mb:/block -->',
+], {
+	diagnostics: [{ severity: 'error', code: 'kind-media-class', line: 1 }],
+});
+
+add('role=note and role=warning set no kind, take any preset, and leave the body alone', '§4.2', [
+	'<!-- mb:block role=note -->',
+	'Plain words.',
+	'<!-- mb:/block -->',
+	'<!-- mb:block role=warning preset=card label="Stop here" -->',
+	'## When to stop',
+	'',
+	'- first',
+	'- second',
+	'<!-- mb:/block -->',
+], {
+	clean: true,
+	diagnostics: [],
+	counts: { blocks: 2 },
+	select: [
+		{ path: 'mains[0].sections[0].children[0].role', expect: 'note' },
+		{ path: 'mains[0].sections[0].children[0].kind', expect: undefined },
+		{ path: 'mains[0].sections[0].children[1].role', expect: 'warning' },
+		{ path: 'mains[0].sections[0].children[1].preset', expect: 'card' },
+		{ path: 'mains[0].sections[0].children[1].kind', expect: undefined },
+		{ path: 'mains[0].sections[0].children[1].markdown', expect: '## When to stop\n\n- first\n- second' },
+	],
+});
+
+add('role= on a col is valid and kept in the col attrs', '§4.2', [
+	'<!-- mb:columns weights=[1,1] -->',
+	'<!-- mb:col role=note -->',
+	'A',
+	'<!-- mb:col -->',
+	'B',
+	'<!-- mb:/columns -->',
+], {
+	clean: true,
+	diagnostics: [],
+	counts: { columns: 1, cols: 2 },
+	select: [
+		{ path: 'mains[0].sections[0].children[0].cols[0].attrs.role', expect: 'note' },
+		{ path: 'mains[0].sections[0].children[0].cols[1].attrs.role', expect: undefined },
+	],
+});
+
+add('role= outside note | warning is an error', '§4.2', [
+	'<!-- mb:block role=tip -->',
+	'X',
+	'<!-- mb:/block -->',
+], {
+	diagnostics: [{ severity: 'error', code: 'role-invalid', line: 1 }],
+});
+
+add('kind=narration carries speaker=, name= and audio=', '§4.2', [
+	'<!-- mb:block kind=narration speaker=david name="David" audio=voice/david-1.mp3 -->',
+	'Welcome to the desk.',
+	'<!-- mb:/block -->',
+], {
+	clean: true,
+	diagnostics: [],
+	select: [
+		{ path: 'mains[0].sections[0].children[0].kind', expect: 'narration' },
+		{ path: 'mains[0].sections[0].children[0].kindStamped', expect: true },
+		{ path: 'mains[0].sections[0].children[0].speaker', expect: 'david' },
+		{ path: 'mains[0].sections[0].children[0].attrs.name', expect: 'David' },
+		{ path: 'mains[0].sections[0].children[0].attrs.audio', expect: 'voice/david-1.mp3' },
+		{ path: 'mains[0].sections[0].children[0].preset', expect: undefined },
+		{ path: 'mains[0].sections[0].children[0].mediaClass', expect: null },
+	],
+});
+
+add('speaker= on a non-narration block is an error', '§4.2', [
+	'<!-- mb:block preset=card speaker=alice -->',
+	'X',
+	'<!-- mb:/block -->',
+], {
+	diagnostics: [{ severity: 'error', code: 'speaker-without-narration', line: 1 }],
+});
+
+// No diagnostic list is pinned here: §5.4 keeps the deprecated spelling parsing as v1.10 did and
+// leaves a deprecation diagnostic to the parser, so "no error" is the whole contract.
+add('preset=narration:<speaker> stays readable beside kind=narration speaker=', '§5.4', [
+	'<!-- mb:block preset=narration:alice name="Alice" audio=voice/alice.mp3 -->',
+	'Written the v1.10 way.',
+	'<!-- mb:/block -->',
+	'<!-- mb:block kind=narration speaker=alice name="Alice" -->',
+	'Written the v1.11 way.',
+	'<!-- mb:/block -->',
+], {
+	clean: true,
+	counts: { blocks: 2 },
+	select: [
+		{ path: 'mains[0].sections[0].children[0].preset', expect: 'narration:alice' },
+		{ path: 'mains[0].sections[0].children[0].kind', expect: undefined },
+		{ path: 'mains[0].sections[0].children[0].speaker', expect: undefined },
+		{ path: 'mains[0].sections[0].children[1].kind', expect: 'narration' },
+		{ path: 'mains[0].sections[0].children[1].speaker', expect: 'alice' },
+		{ path: 'mains[0].sections[0].children[1].preset', expect: undefined },
+	],
+});
+
+add('a speaker is one identity across both spellings — two names is an error', '§5.2', [
+	'<!-- mb:block preset=narration:alice name="Alice" -->',
+	'A',
+	'<!-- mb:/block -->',
+	'<!-- mb:block kind=narration speaker=alice name="Alicia" -->',
+	'B',
+	'<!-- mb:/block -->',
+], {
+	diagnostics: [{ severity: 'error', code: 'speaker-name-conflict', line: 4 }],
 });
 
 module.exports = cases;

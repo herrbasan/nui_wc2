@@ -1,7 +1,7 @@
 # MD-Blocks parser
 
 The DOM-free parser for the [MD-Blocks format](https://github.com/herrbasan/md-blocks) — spec
-**v1.10**. Plain JavaScript, zero dependencies, no build step, no DOM. The same file runs in Node
+**v1.11**. Plain JavaScript, zero dependencies, no build step, no DOM. The same file runs in Node
 (CJS or ESM) and in the browser.
 
 **The implementation lives in [`NUI/md-blocks.js`](../NUI/md-blocks.js)** — the folder the library

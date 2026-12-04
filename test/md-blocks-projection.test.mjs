@@ -98,6 +98,19 @@ check('full-featured md-blocks-demo.md reports deterministic projection diagnost
 	assert.ok(slides.items.some((i) => i.code === 'slide-density'), 'expected slide-density diagnostics on long demo sections');
 });
 
+check('canonical kind=narration uses registry projections without duplicating legacy presets', () => {
+	const canonical = '<!-- mb:block kind=narration preset=card -->\nWords.\n<!-- mb:/block -->\n';
+	const combined = '<!-- mb:block kind=narration preset=narration:david speaker=david -->\nWords.\n<!-- mb:/block -->\n';
+	for (const [profile, behavior] of Object.entries({ web: 'callout', print: 'hidden', slides: 'audio-only' })) {
+		for (const [source, token] of [[canonical, 'narration'], [combined, 'narration:david']]) {
+			const report = diagnoseDocument(source, { profile });
+			const projections = report.items.filter((item) => item.code === 'projection-fallback');
+			assert.equal(projections.length, 1, `${profile} projection count: ${JSON.stringify(report.items)}`);
+			assert.equal(projections[0].message, `Preset "${token}" on ${profile}: ${behavior}.`);
+		}
+	}
+});
+
 check('unknown profile throws RangeError', () => {
 	assert.throws(() => diagnoseDocument('Hello', { profile: 'fax' }), RangeError);
 });

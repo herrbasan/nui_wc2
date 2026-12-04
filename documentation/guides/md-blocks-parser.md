@@ -1,7 +1,7 @@
 # MD-Blocks parser
 
 The environment-free parser for the [MD-Blocks](https://github.com/herrbasan/md-blocks) format,
-spec **v1.10**. Source: [`NUI/md-blocks.js`](../NUI/md-blocks.js) — with a CJS entry, an ESM entry
+spec **v1.11**. Source: [`NUI/md-blocks.js`](../NUI/md-blocks.js) — with a CJS entry, an ESM entry
 and a test suite under [`parser/`](../parser/).
 
 The format's contract lives in the md-blocks repo; this is the implementation the contract points
@@ -53,6 +53,34 @@ const list = validate(source);                // just the diagnostics
 
 ---
 
+## Runtime capability registry
+
+`NUI/md-blocks-registry.js` owns the live preset vocabulary shared by the renderer, projection
+diagnostics, Doc Studio and Blocks Editor. Applications can add their own presentation presets and
+CSS without changing NUI:
+
+```js
+import { registerPreset, unregisterPreset } from './NUI/md-blocks-registry.js';
+
+registerPreset({
+	value: 'cms:callout',
+	label: 'Callout',
+	tier: 'style',
+	appliesTo: ['block'],
+	targets: { web: 'native', print: 'native', slides: 'fallback:plain' },
+	fields: [{ attribute: 'data:tone', label: 'Tone', control: 'text' }] // reserved metadata
+});
+```
+
+Descriptors are validated and frozen. Values use canonical lowercase
+`family[:modifier[:variant]]`; duplicates throw unless `override: true`. Runtime entries appear in
+subsequent `presetsFor()` calls and editor renders, stop unknown-preset renderer/diagnostic warnings,
+and may declare future `data:*` inspector fields (no field UI yet). `unregisterPreset(value)` removes
+one registration layer: removing an override restores the descriptor beneath it; removing an
+unoverridden built-in restricts it until re-registered.
+
+---
+
 ## The tree
 
 Spec §8, plus the metadata §3 and §7 require:
@@ -64,10 +92,10 @@ section  { attrs, id?, label?, preset?, vars[], children[], line, endLine }
 var      { attrs, name, value?, fenced, line, endLine }
 child    = markdown | block | columns
 markdown { markdown, line, endLine }
-block    { attrs, id?, label?, preset?, kind?, focal?, icon?, alt?, repeat?,
+block    { attrs, id?, label?, preset?, kind?, role?, speaker?, focal?, icon?, alt?, repeat?,
            markdown, kindStamped, mediaClass, mediaForm, mediaDest, teaser?, line, endLine }
 columns  { attrs, id?, label?, preset?, weights?, cols[], line, endLine }
-col      { attrs, id?, label?, preset?, children[], closedBy, line, endLine }
+col      { attrs, id?, label?, preset?, role?, children[], closedBy, line, endLine }
 ```
 
 Three additions to §8, each with a reason:
@@ -142,7 +170,8 @@ Attributes:
 | Code | Condition |
 |---|---|
 | `attribute-syntax` | text on a marker that is not `key=value` |
-| `attribute-value` | malformed JSON, a raw `<` or `>`, or a `kind` outside `image \| video \| audio \| file` |
+| `attribute-value` | malformed JSON, a raw `<` or `>`, or a `kind` outside `prose \| media \| narration \| image \| video \| audio \| file` |
+| `role-invalid` | a `role` other than `note` / `warning` |
 | `unknown-attribute` | a bare key not allowed on that directive, or a namespace other than `data:` |
 | `duplicate-attribute` | the same key twice |
 | `data-empty-key` | `data:=…` with no property name |
@@ -163,6 +192,7 @@ Narration (§5.2):
 | Code | Condition |
 |---|---|
 | `audio-without-narration`, `empty-audio` | `audio=` outside a narration block, or empty |
+| `speaker-without-narration`, `empty-speaker` | `speaker=` outside a narration block, or empty |
 | `name-without-narration`, `empty-name` | `name=` outside a narration block, or empty |
 | `speaker-name-conflict` | one speaker id named two ways, reported with both locations |
 
@@ -184,15 +214,19 @@ The parser separates two questions that the spec's prose merges:
    poster), or a flat unordered list of either? `mediaClass` is `image`, `link` or `null`;
    `mediaForm` is `single` or `list`.
 2. **Declaration** — is that shape a *media block*? It is when the shape is an image, when the
-   destination's extension is in the profile's table, when the author stamped `kind=`, or when the
-   preset names a media family (`image`, `gallery`, `player`, `link`).
+   destination's extension is in the profile's table, when the author stamped `kind=media` or a specific
+   media kind, or when the preset names a media family (`image`, `gallery`, `player`, `link`). Explicit
+   `prose` and `narration` schemas suppress media inference; prose with a media-shaped first node is an
+   error, while narration remains delivery text.
 
 `kind` follows: `image` for an image shape; for the link class, the profile's answer — `video`,
 `audio`, or `file` for anything else, including an extension the table does not know.
 
-The stamp is checked against the **class**, not the refinement (§6.2): `kind=image` on a block whose
-first node is no longer an image is `kind-media-class`; `kind=video` on a `.webm` the profile reads
-as audio is not an error, and the stamp survives.
+A specific stamp is checked against the **class**, not the refinement (§6.2): `kind=image` on a block
+whose first node is no longer an image is `kind-media-class`; `kind=media` accepts either class but still
+requires a media shape. `kind=video` on a `.webm` the profile reads as audio is not an error, and the stamp
+survives. `kind=prose` on a media-shaped first node is `kind-media-class`; explicit prose and narration
+leave `mediaClass` null and carry no `mediaForm` / `mediaDest`.
 
 A paragraph with text around the image is not media — it is a text block containing an inline image
 (§10). A prose link with no media extension and no media preset stays a link.

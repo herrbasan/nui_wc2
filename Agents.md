@@ -50,7 +50,7 @@ test/                   # renderer checks
 ```
 
 > **The MD-Blocks parser lives in `NUI/`, beside the library it serves.** The format's contract is the
-> md-blocks repo (spec v1.10, §7 validation, §8 tree, §10 conformance); this repo holds the
+> md-blocks repo (spec v1.11, §7 validation, §8 tree, §10 conformance); this repo holds the
 > implementation, in `NUI/md-blocks.js`. It must stay DOM-free or Node and non-browser consumers cannot
 > use it — a browser-bound parser is how the format ended up with three that disagreed. It lives in
 > `NUI/` because that is the folder the library ships as: a consumer who copies `NUI/` gets the

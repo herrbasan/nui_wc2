@@ -213,13 +213,17 @@ export function diagnoseDocument(markdown, options = {}) {
 							walk(col.children, colPath);
 						});
 					} else if (node.type === 'block') {
-						const isNarration = (node.attrs && node.attrs.kind === 'narration')
-							|| (node.attrs && String(node.attrs.preset || '').toLowerCase().startsWith('narration'));
-						if (!isNarration) {
+						const kindNarration = node.attrs && node.attrs.kind === 'narration';
+						const presetToken = node.attrs && node.attrs.preset;
+						const presetNarration = String(presetToken || '').toLowerCase().startsWith('narration');
+						if (!kindNarration && !presetNarration) {
 							sectionBlocks += 1;
 							sectionWords += countWords(node.markdown);
 						}
-						checkPreset(node.attrs && node.attrs.preset, nodePath, nodeId, node.line);
+						checkPreset(presetToken, nodePath, nodeId, node.line);
+						if (kindNarration && !presetNarration) {
+							checkPreset('narration', nodePath, nodeId, node.line);
+						}
 						checkMarkdownContent(node.markdown, nodePath, nodeId, node.line);
 					} else if (node.type === 'markdown' || node.type === 'md') {
 						sectionBlocks += 1;
