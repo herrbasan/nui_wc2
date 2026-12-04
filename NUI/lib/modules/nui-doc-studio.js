@@ -25,11 +25,13 @@ import {
 	saveSelection
 } from './nui-doc-inline.js';
 import {
+	detectSelectionExtent,
 	executeDocCommand,
 	indentListItem,
 	outdentListItem,
 	parseSlashTrigger,
-	setCodeLanguage
+	setCodeLanguage,
+	transformMultipleBlocks
 } from './nui-doc-commands.js';
 import {
 	STUDIO_NODE_ICONS,
@@ -136,6 +138,7 @@ function setupStudio(host) {
 	let sourceContext = null;
 	let frontmatterState = { exists: false, entries: [], raw: '', edited: false };
 	let selectedTarget = null;
+	let multiSelectionBlocks = [];
 	let hoverElement = null;
 	let profile = 'web';
 	let sourceMode = false;
@@ -690,6 +693,12 @@ function setupStudio(host) {
 	function paintSelection() {
 		for (const node of surface.querySelectorAll('[data-nde-object-selected]')) {
 			node.removeAttribute('data-nde-object-selected');
+		}
+		if (multiSelectionBlocks.length > 1) {
+			for (const block of multiSelectionBlocks) {
+				if (block && surface.contains(block)) block.setAttribute('data-nde-object-selected', '');
+			}
+			return;
 		}
 		const element = selectedTarget && selectedTarget.element;
 		if (element && surface.contains(element)) element.setAttribute('data-nde-object-selected', '');
@@ -1338,10 +1347,12 @@ function setupStudio(host) {
 			clearForeignTableSelections(target);
 		}
 		if (target.element) {
+			multiSelectionBlocks = [];
 			selectedTarget = { element: target.element };
 			expandAncestors(target.element);
 			if (options.scroll) ensureElementVisible(target.element);
 		} else {
+			multiSelectionBlocks = [];
 			selectedTarget = { kind: 'frontmatter' };
 		}
 		lastExplicitSelectAt = Date.now();
@@ -2433,6 +2444,29 @@ function setupStudio(host) {
 	function convertSelection(type) {
 		const element = requireSelectedElement();
 		flushInput();
+		if (multiSelectionBlocks.length > 1 && (type === 'ul' || type === 'ol' || type === 'blockquote' || type === 'p')) {
+			const blocks = multiSelectionBlocks.filter(b => b && surface.contains(b));
+			if (blocks.length > 1) {
+				const multiResult = transformMultipleBlocks(surface, blocks, type, doc);
+				if (multiResult && multiResult.changed) {
+					multiSelectionBlocks = [];
+					ensureTrailingSpace();
+					pushHistory();
+					const nextEl = multiResult.selectEl || (multiResult.selectRange && multiResult.selectRange.firstEl) || null;
+					if (nextEl) selectNode({ element: nextEl });
+					else {
+						refreshTree();
+						refreshBreadcrumbs();
+						inspectorRevision += 1;
+						syncInspector();
+						paintSelection();
+					}
+					emitChange('convert');
+					return;
+				}
+			}
+		}
+		multiSelectionBlocks = [];
 		const wholeContainer = element.tagName === 'UL' || element.tagName === 'OL' || element.tagName === 'BLOCKQUOTE'
 			? element
 			: null;
@@ -3417,9 +3451,22 @@ function setupStudio(host) {
 			return;
 		}
 		if (saved.collapsed) {
+			multiSelectionBlocks = [];
 			hideInlineBar();
 			syncCaretSelection();
 		} else {
+			const extent = detectSelectionExtent(surface, saved);
+			if (extent.kind === 'multi-block' && Array.isArray(extent.topBlocks) && extent.topBlocks.length > 1) {
+				multiSelectionBlocks = extent.topBlocks;
+				selectedTarget = { element: extent.topBlocks[0] };
+				clearHoverTarget();
+				paintSelection();
+				refreshBreadcrumbs();
+				syncInspector();
+				scheduleGutterRefresh();
+			} else {
+				multiSelectionBlocks = [];
+			}
 			showInlineBar(saved);
 		}
 	}

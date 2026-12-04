@@ -1464,6 +1464,31 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	check('selecting across multiple paragraphs and choosing Bullet List turns them into one list', () => {
+		const host = mount('Alpha\n\nBravo\n\nCharlie\n');
+		const surface = surfaceOf(host);
+		const paras = [...surface.querySelectorAll('p')].filter(p => p.textContent.trim());
+		if (paras.length < 3) return `expected 3 paragraphs, got ${paras.length}`;
+
+		surface.focus();
+		const range = document.createRange();
+		range.setStart(paras[0].firstChild, 0);
+		range.setEnd(paras[2].firstChild, paras[2].textContent.length);
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+		document.dispatchEvent(new Event('selectionchange'));
+
+		const insp = inspectorOf(host);
+		const typeSelect = insp.querySelector('select[aria-label="Block type"]');
+		if (!typeSelect) return 'Block type select missing for multi-paragraph selection';
+		pick(typeSelect, 'ul');
+
+		const items = [...surface.querySelectorAll('ul > li')].map(li => li.textContent.trim());
+		if (items.join('|') !== 'Alpha|Bravo|Charlie') return `expected list Alpha|Bravo|Charlie, got ${items.join('|')}`;
+		return null;
+	});
+
 	check('studio.diagnose() reports projection diagnostics and topbar badge reflects issue count', () => {
 		const docWithIssues = [
 			'<!-- mb:block id=vid kind=video preset=player -->',
