@@ -31,7 +31,7 @@ function pickPresets(scope, allowedValues, defaultLabel) {
 // Keep every inspector menu short, flat, and strictly limited to presets that
 // produce an immediate visible effect on the selected element. Loaded documents
 // using other presets still surface their value verbatim in makeSelect().
-const SECTION_PRESETS = pickPresets('section', ['band', 'band:bleed', 'band:inverted', 'lead'], 'Default');
+const SECTION_PRESETS = pickPresets('section', ['band', 'band:bleed', 'band:inverted', 'band:inverted:bleed', 'lead'], 'Default');
 const COL_PRESETS = pickPresets('col', ['card', 'card:note', 'card:warning'], 'Default');
 const BLOCK_PRESETS = pickPresets('block', ['card', 'card:note', 'card:warning', 'lead'], 'Plain');
 const COLUMNS_PRESETS = pickPresets('columns', ['card', 'band'], 'Default');

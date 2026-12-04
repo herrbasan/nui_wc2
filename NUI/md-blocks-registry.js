@@ -120,6 +120,14 @@ export const PRESETS = Object.freeze([
 		targets: ALL_NATIVE
 	}),
 	Object.freeze({
+		value: 'band:inverted:bleed',
+		label: 'Band · Inverted Bleed',
+		tier: TIERS.STYLE,
+		group: 'Style Extensions',
+		appliesTo: ['section'],
+		targets: WEB_FIRST
+	}),
+	Object.freeze({
 		value: 'cover',
 		label: 'Cover',
 		tier: TIERS.STYLE,
