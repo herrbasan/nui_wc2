@@ -40,9 +40,9 @@
 	const ALLOWED = {
 		main: ['id', 'label', 'preset'],
 		section: ['id', 'label', 'preset'],
-		block: ['id', 'label', 'preset', 'kind', 'focal', 'icon', 'alt', 'repeat', 'audio', 'name'],
+		block: ['id', 'label', 'preset', 'kind', 'role', 'speaker', 'focal', 'icon', 'alt', 'repeat', 'audio', 'name'],
 		columns: ['id', 'label', 'preset', 'weights'],
-		col: ['id', 'label', 'preset'],
+		col: ['id', 'label', 'preset', 'role'],
 		var: ['name', 'value'],
 	};
 
@@ -56,6 +56,8 @@
 	};
 
 	const MEDIA_KINDS = ['image', 'video', 'audio', 'file'];
+	const EXPLICIT_KINDS = ['prose', 'media', 'narration', ...MEDIA_KINDS];
+	const SEMANTIC_ROLES = ['note', 'warning'];
 
 	// §5.1 families that describe a media block. A preset is presentation and cannot change the
 	// media *class* (§4.2), but naming one is how an author declares a block media whose
@@ -908,7 +910,7 @@
 			const media = analyzeMedia(node.markdown, extensions);
 			const stamped = attrs.kind !== undefined;
 
-			for (const key of ['focal', 'icon', 'alt', 'repeat']) {
+			for (const key of ['role', 'speaker', 'focal', 'icon', 'alt', 'repeat']) {
 				if (attrs[key] !== undefined) node[key] = attrs[key];
 			}
 
@@ -917,14 +919,15 @@
 				// A shape is media when it is an image, when the destination's extension is in the
 				// profile table (§4.2), when the author stamped a kind — the stamp declares it — or
 				// when the preset names a media family.
-				const declared = stamped || media.shape === 'image' ||
-					isMediaDestination(media.dest, extensions) ||
-					!!(preset && MEDIA_PRESET_FAMILIES.indexOf(preset.family) !== -1);
+				const declared = (stamped && (attrs.kind === 'media' || MEDIA_KINDS.indexOf(attrs.kind) !== -1))
+					|| media.shape === 'image'
+					|| isMediaDestination(media.dest, extensions)
+					|| !!(preset && MEDIA_PRESET_FAMILIES.indexOf(preset.family) !== -1);
 				if (declared) {
 					mediaClass = media.shape;
 					node.mediaForm = media.form;
 					node.mediaDest = media.dest;
-					node.kind = stamped ? attrs.kind : media.kind;
+					node.kind = (stamped && MEDIA_KINDS.indexOf(attrs.kind) !== -1) ? attrs.kind : media.kind;
 				}
 			}
 
@@ -933,15 +936,17 @@
 
 			if (stamped) {
 				node.kind = attrs.kind;
-				if (MEDIA_KINDS.indexOf(attrs.kind) === -1) {
+				if (EXPLICIT_KINDS.indexOf(attrs.kind) === -1) {
 					report('error', 'attribute-value',
-						`kind "${attrs.kind}" is not one of ${MEDIA_KINDS.join(' | ')}`, node.line);
+						`kind "${attrs.kind}" is not one of ${EXPLICIT_KINDS.join(' | ')}`, node.line);
+				} else if (attrs.kind === 'prose' || attrs.kind === 'narration') {
+					// Explicit prose and narration blocks carry Markdown bodies, not media.
 				} else if (!media) {
 					report('error', 'kind-media-class',
 						`stamped kind="${attrs.kind}" but the block's first node is neither an image nor a link — ` +
 						'a stamp pins the media class, so this is a change of kind, not a text block',
 						node.line, { expected: 'a lone image or a lone link as the first node' });
-				} else {
+				} else if (attrs.kind !== 'media') {
 					const stampClass = attrs.kind === 'image' ? 'image' : 'link';
 					if (media.shape !== stampClass) {
 						report('error', 'kind-media-class',
@@ -972,13 +977,24 @@
 		}
 
 		function validateAttributes(kind, attrs, lineNo) {
+			if (attrs.role !== undefined && SEMANTIC_ROLES.indexOf(attrs.role) === -1) {
+				report('error', 'role-invalid', `role "${attrs.role}" is not one of ${SEMANTIC_ROLES.join(' | ')}`, lineNo,
+					{ expected: SEMANTIC_ROLES.join(' | ') });
+			}
 			if (kind !== 'block') return;
 			if (attrs.repeat !== undefined && attrs.repeat !== 'header' && attrs.repeat !== 'footer') {
 				report('error', 'repeat-invalid', `repeat "${attrs.repeat}" is not header or footer`, lineNo,
 					{ expected: 'header | footer' });
 			}
 			const preset = presetParts(attrs.preset);
-			const narration = !!preset && preset.family === 'narration';
+			const narration = attrs.kind === 'narration' || (!!preset && preset.family === 'narration');
+			if (attrs.speaker !== undefined) {
+				if (!narration) {
+					report('error', 'speaker-without-narration', 'speaker= is valid only on a narration block', lineNo);
+				} else if (String(attrs.speaker) === '') {
+					report('error', 'empty-speaker', 'speaker= needs an identifier', lineNo);
+				}
+			}
 			if (attrs.audio !== undefined) {
 				if (!narration) {
 					report('error', 'audio-without-narration', 'audio= is valid only on a narration block', lineNo);
@@ -994,7 +1010,7 @@
 				} else if (String(attrs.name) === '') {
 					report('error', 'empty-name', 'name= needs a value', lineNo);
 				} else {
-					const id = preset.modifier || '';
+					const id = attrs.speaker || (preset && preset.modifier) || '';
 					const previous = speakers.get(id);
 					if (previous && previous.name !== attrs.name) {
 						report('error', 'speaker-name-conflict',

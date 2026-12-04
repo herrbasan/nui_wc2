@@ -17,6 +17,7 @@
 // module loading and take the whole library down.
 
 import './md-blocks.js';
+import { KNOWN_PRESET_FAMILIES as MB_KNOWN_PRESET_FAMILIES } from './md-blocks-registry.js';
 
 // The parser publishes its API on the global. Reading it here is the one place the
 // renderer depends on the parser, so a missing or broken module fails loudly instead of
@@ -785,10 +786,10 @@ function mbParsePreset(value) {
 		parts
 	};
 }
-// Families the renderer knows how to treat. Anything else renders plain — valid
-// syntax, but the degradation contract (spec §5: "visible renderer diagnostic")
-// requires the unknown token to be reported, so each one warns once per session.
-const MB_KNOWN_PRESET_FAMILIES = new Set(['card', 'image', 'gallery', 'link', 'list', 'table', 'page-break', 'band', 'cover', 'lead', 'note', 'warning', 'cta', 'player', 'narration', 'section', 'center', 'top', 'bottom']);
+// Families the renderer knows how to treat live in ./md-blocks-registry.js.
+// Anything else renders plain — valid syntax, but the degradation contract
+// (spec §5: "visible renderer diagnostic") requires the unknown token to be
+// reported, so each one warns once per session.
 const mbUnknownPresetSeen = new Set();
 // Source-map attribute. The path is the location of the node in the parseBlocks tree:
 //   m<main> / s<section> / n<node>
@@ -826,9 +827,17 @@ function mbOpenTag(tag, base, attrs, extra, extraAttrs, path) {
 			if (p.variant === 'small' || p.variant === 'large') cls.push('nui-size-' + p.variant);
 		}
 	}
+	const role = attrs && (attrs.role === 'note' || attrs.role === 'warning') ? attrs.role : null;
+	if (role) cls.push('nui-role-' + role);
+	const isKindNarration = attrs && attrs.kind === 'narration';
+	if (isKindNarration && (!p || p.family !== 'narration')) cls.push('nui-preset-narration');
 	const id = attrs && attrs.id ? ` id="${fmEscape(attrs.id)}"` : '';
+	const roleAttr = role ? ` data-role="${role}"` : '';
+	const kindAttr = isKindNarration ? ' data-kind="narration"' : '';
+	const speakerAttr = attrs && attrs.speaker ? ` data-speaker="${fmEscape(attrs.speaker)}"` : '';
+	const audioAttr = attrs && attrs.audio ? ` data-audio="${fmEscape(attrs.audio)}"` : '';
 	const x = extraAttrs ? ` ${extraAttrs}` : '';
-	return `<${tag} class="${cls.join(' ')}"${id}${x}${mbPathAttr(path)}`;
+	return `<${tag} class="${cls.join(' ')}"${id}${roleAttr}${kindAttr}${speakerAttr}${audioAttr}${x}${mbPathAttr(path)}`;
 }
 // A refused media destination leaves a MARKER in the output, not just a line in the
 // console. Dropping the destination and rendering the alt text — which is what this
@@ -996,7 +1005,19 @@ function mbRenderBlock(block, path) {
 
 	let tag = 'div';
 	let extraAttrs = '';
-	if (p) {
+	const semanticRole = block.attrs && (block.attrs.role === 'note' || block.attrs.role === 'warning')
+		? block.attrs.role
+		: null;
+	const isNarration = (block.attrs && block.attrs.kind === 'narration') || (p && p.family === 'narration');
+	if (isNarration) {
+		// Delivery text (spec §5.2): spoken, not shown. Authored as ordinary Markdown,
+		// mapped to an <aside> and classed so a surface profile can withhold it while a
+		// delivery function finds its words without a descriptor.
+		tag = 'aside';
+	} else if (semanticRole) {
+		tag = 'aside';
+		extraAttrs = 'role="note"';
+	} else if (p) {
 		if (p.family === 'card') {
 			if (p.modifier === 'note' || p.modifier === 'warning') {
 				tag = 'aside';
@@ -1009,11 +1030,6 @@ function mbRenderBlock(block, path) {
 			extraAttrs = 'role="note"';
 		} else if (p.family === 'link' || p.family === 'cta') {
 			tag = 'nav';
-		} else if (p.family === 'narration') {
-			// Delivery text (spec §5.2): spoken, not shown. Authored as ordinary Markdown,
-			// mapped to an <aside> and classed so a surface profile can withhold it while a
-			// delivery function finds its words without a descriptor.
-			tag = 'aside';
 		}
 	}
 

@@ -22,6 +22,7 @@
 // its own — load/serialize is the whole storage contract.
 
 import { nui } from '../../nui.js';
+import { presetsFor } from '../../md-blocks-registry.js';
 import './nui-code-editor.js';
 import './nui-list.js';
 import './nui-media-player.js';
@@ -2907,37 +2908,13 @@ function initBlocksEditor(element, nui) {
 	}
 
 	// Styles are scoped by block TYPE: the select only offers presets whose
-	// authored shape (spec §5.1) matches the body editor. `image:icon` is a
-	// prose style — its body IS prose; the icon lives in the `icon=` attribute.
-	const LEAF_PRESETS = [
-		{ value: '', label: 'Standard Prose' },
-		{ value: 'lead', label: 'Lead Paragraph' },
-		{ value: 'narration', label: 'Narration (Delivery Text)' },
-		{ value: 'card', label: 'Card' },
-		{ value: 'card:scrim', label: 'Card: Scrim' },
-		{ value: 'card:scrim:bottom', label: 'Card: Scrim (Bottom Overlay)' },
-		{ value: 'card:scrim:bottom-left', label: 'Card: Scrim (Bottom-Left Overlay)' },
-		{ value: 'card:scrim:top-left', label: 'Card: Scrim (Top-Left Overlay)' },
-		{ value: 'card:note', label: 'Card: Note' },
-		{ value: 'card:warning', label: 'Card: Warning' },
-		{ value: 'card:stat', label: 'Card: Stat' },
-		{ value: 'card:quote', label: 'Card: Quote' },
-		{ value: 'card:good', label: 'Card: Good' },
-		{ value: 'card:danger', label: 'Card: Danger' },
-		{ value: 'list:steps', label: 'List: Steps' },
-		{ value: 'image:icon', label: 'Icon Badge' }
-	];
+	// Preset lists are derived from the canonical MD-Blocks capability registry
+	// (NUI/md-blocks-registry.js) so renderer, Doc Studio, and Blocks Editor never drift.
+	const LEAF_PRESETS = presetsFor('block', { defaultLabel: 'Standard Prose' });
 
-	// Link blocks: the body is exactly one Markdown link, so the style is the
-	// link's treatment — a call-to-action button or a download affordance.
-	const LINK_PRESETS = [
-		{ value: 'link:cta', label: 'Link: CTA' },
-		{ value: 'link:download', label: 'Link: Download' }
-	];
+	const LINK_PRESETS = presetsFor('link').filter((p) => p.value !== '');
 
-	const PLAYER_PRESETS = [
-		{ value: 'player', label: 'Player: Auto' }
-	];
+	const PLAYER_PRESETS = presetsFor('player').filter((p) => p.value !== '');
 
 	// Code blocks carry no style: the format has no `code` preset family, so the
 	// select offers only the unset state plus the custom hatch every style select
@@ -2963,44 +2940,11 @@ function initBlocksEditor(element, nui) {
 		{ value: 'json', label: 'JSON' }
 	];
 
-	// Table blocks: the body is one pipe table; the style is the table's
-	// presentation (renderer variants in nui-theme.css). '' is the default
-	// full spreadsheet grid. `fit` only exists as clean:fit — column sizing by
-	// data cells is a clean-table concern.
-	const TABLE_PRESETS = [
-		{ value: '', label: 'Table: Default Grid' },
-		{ value: 'table:clean', label: 'Table: Clean' },
-		{ value: 'table:clean:fit', label: 'Table: Clean + Data-fit' },
-		{ value: 'table:specs', label: 'Table: Spec Sheet' }
-	];
+	const TABLE_PRESETS = presetsFor('table', { defaultLabel: 'Table: Default Grid' });
 
-	// Column slots carry their own treatment (`mb:col preset=`): the stat metrics
-	// row in the demo doc is col presets, not card blocks inside plain cols.
-	const COL_PRESETS = [
-		{ value: '', label: 'Plain' },
-		{ value: 'card', label: 'Card' },
-		{ value: 'card:stat', label: 'Card: Stat' },
-		{ value: 'card:good', label: 'Card: Good' },
-		{ value: 'card:danger', label: 'Card: Danger' }
-	];
+	const COL_PRESETS = presetsFor('col', { defaultLabel: 'Plain' });
 
-	// Gallery presets come from the MD-Blocks demo document; the lead image is the
-	// prominent plate in every one of them, which is why the strip can promote.
-	// The float presets wrap subsequent prose around the figure (magazine-style);
-	// slideshow is the rotating multi-plate treatment (auto in cover sections).
-	const MEDIA_PRESETS = [
-		{ value: '', label: 'Media: Figure' },
-		{ value: 'image:left', label: 'Media: Float Left' },
-		{ value: 'image:right', label: 'Media: Float Right' },
-		{ value: 'image:left:small', label: 'Media: Float Left (Small)' },
-		{ value: 'image:hero', label: 'Media: Hero' },
-		{ value: 'image:hero:bleed', label: 'Media: Hero (Bleed)' },
-		{ value: 'gallery', label: 'Gallery: Grid' },
-		{ value: 'gallery:featured', label: 'Gallery: Featured' },
-		{ value: 'gallery:row', label: 'Gallery: Row' },
-		{ value: 'gallery:mosaic', label: 'Gallery: Mosaic' },
-		{ value: 'gallery:slideshow', label: 'Gallery: Slideshow' }
-	];
+	const MEDIA_PRESETS = presetsFor('media', { defaultLabel: 'Media: Figure' });
 
 	// Block option sets are scoped by the section template: in a hero, the media
 	// block's preset is the cover's ARRANGEMENT, nothing else. Auto = the
