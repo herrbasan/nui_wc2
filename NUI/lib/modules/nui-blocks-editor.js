@@ -13,6 +13,9 @@
 //   loadUrl(url)                — fetch a markdown document and load it; its relative
 //                                  paths resolve against that URL in every preview
 //   serialize()                — document as md-blocks text
+//   diagnose(profile = 'web')  — projection health of the current document
+//                                  ('web' | 'print' | 'slides'); an unknown profile
+//                                  throws the diagnostics engine's RangeError
 //   destroy()                  — release window listeners / preview window
 // Events:
 //   nui-change (bubbles) — detail { doc, markdown }, fired on every edit sync
@@ -22,7 +25,8 @@
 // its own — load/serialize is the whole storage contract.
 
 import { nui } from '../../nui.js';
-import { presetsFor } from '../../md-blocks-registry.js';
+import { presetsFor, PRESETS } from '../../md-blocks-registry.js';
+import { diagnoseDocument } from '../../md-blocks-diagnostics.js';
 import './nui-code-editor.js';
 import './nui-list.js';
 import './nui-media-player.js';
@@ -47,6 +51,9 @@ const WORKSPACE_MARKUP = (cfg) => `
 					<nui-button data-preview="window"><button type="button">Own Window</button></nui-button>
 				</nui-button-container>`}
 				<div class="editor-actions">
+					<nui-button variant="outline" size="small" data-be="health">
+						<button type="button" aria-label="Projection diagnostics" title="Projection diagnostics"><nui-icon name="check_circle"></nui-icon><span data-be="health-label">Health</span></button>
+					</nui-button>
 					<nui-button variant="primary" size="small" data-be="copy-md">
 						<button type="button">Copy Markdown</button>
 					</nui-button>
@@ -202,6 +209,11 @@ function initBlocksEditor(element, nui) {
 	// Normalize unannotated markdown runs into explicit blocks for visual editing
 	function normalizeDoc(doc) {
 		if (!doc || !doc.mains) return doc;
+		const fm = doc.frontmatter;
+		if (fm && typeof fm.raw === 'string' && fm.data && typeof fm.data === 'object' && !Array.isArray(fm.data)
+			&& Number.isInteger(fm.line) && Number.isInteger(fm.endLine)) {
+			doc.frontmatter = fm.data;
+		}
 		for (const main of doc.mains) {
 			for (const sec of main.sections || []) {
 				const newNodes = [];
@@ -1190,7 +1202,7 @@ function initBlocksEditor(element, nui) {
 		// toolbar tool, because an empty table block has no rows to infer a shape from.
 		if (bType === 'table') {
 			nodeCard.classList.add('editor-table-card');
-			renderLeafBlockNode(nodeCard, node, parentContainer, nodeIdx, TABLE_PRESETS, 'Insert a table from the toolbar, or type a header row.');
+			renderLeafBlockNode(nodeCard, node, parentContainer, nodeIdx, tablePresets, 'Insert a table from the toolbar, or type a header row.');
 			return nodeCard;
 		}
 
@@ -1229,23 +1241,69 @@ function initBlocksEditor(element, nui) {
 		return { token: parts.map(p => p.toLowerCase()).join(':') };
 	}
 
+	// ── Narration ─────────────────────────────────────────────────────────────
+	// Narration is a KIND (`kind=narration`), not a preset: the body is spoken
+	// Markdown and `speaker=` names who says it. Documents written before that split
+	// carry `preset=narration` or `preset=narration:<speaker>`, and both must open —
+	// so the reader accepts either form, and the WRITER emits only the clean one, on
+	// the first edit of such a card. Nothing is rewritten on load: a document is
+	// opened as authored, and only an author's own change migrates it.
+
+	function isNarrationBlock(node) {
+		const attrs = node?.attrs || {};
+		if (attrs.kind === 'narration') return true;
+		return String(attrs.preset || '').toLowerCase().split(':')[0] === 'narration';
+	}
+
+	// `speaker=` wins; the legacy modifier is the fallback. The preset is read through
+	// the renderer's own casing rule (segments are lowercased), so `narration:David`
+	// and `narration:david` name the same speaker.
+	function narrationSpeaker(node) {
+		const attrs = node?.attrs || {};
+		if (attrs.speaker !== undefined && attrs.speaker !== null && String(attrs.speaker) !== '') {
+			return String(attrs.speaker);
+		}
+		const parts = String(attrs.preset || '').toLowerCase().split(':');
+		return parts[0] === 'narration' && parts[1] ? parts[1] : '';
+	}
+
+	// The clean form: kind=narration, speaker= when there is one, and no
+	// preset=narration* left behind. `name=` and `audio=` belong to the author and are
+	// never touched here.
+	function cleanNarrationAttrs(node, speaker) {
+		node.attrs = node.attrs || {};
+		node.attrs.kind = 'narration';
+		const id = String(speaker ?? narrationSpeaker(node)).trim();
+		if (id) node.attrs.speaker = id;
+		else delete node.attrs.speaker;
+		if (String(node.attrs.preset || '').toLowerCase().split(':')[0] === 'narration') {
+			delete node.attrs.preset;
+		}
+	}
+
 	// One implementation of the style control, shared by block cards and column slots
 	// (both had the same curated-list-with-display-only-unknowns shape). `labelEl` is
 	// the "Style:" span beside it: a refused token repurposes that span for its
 	// message, so saying WHY nothing was saved costs no new layout. `onCommit(token)`
 	// writes the value — `''` means no preset — and is called only with a token that
 	// passed the grammar, so no caller has to re-validate.
+	//
+	// `presets` may be an ARRAY or a FUNCTION returning one. A function is how a card
+	// whose shape decides its vocabulary (a media block is single-image or gallery by
+	// how many plates it holds) and every card that must see a runtime registration
+	// get their list resolved at PAINT time rather than frozen at build time.
 	function mountPresetControl({ container, presets, value, labelEl, ariaLabel, onCommit }) {
 		const customOption = { value: CUSTOM_PRESET, label: 'Custom preset…' };
+		const list = () => (typeof presets === 'function' ? presets() : presets);
 
 		// Unset is not custom. Some lists (link, player) offer no empty option, so one
 		// is prepended to give "no style" somewhere to sit — never a fabricated token.
 		const listFor = () => [
-			...(presets.some(p => p.value === '') ? [] : [{ value: '', label: '' }]),
-			...presets,
+			...(list().some(p => p.value === '') ? [] : [{ value: '', label: '' }]),
+			...list(),
 			customOption
 		];
-		const known = (token) => presets.some(p => p.value === token);
+		const known = (token) => list().some(p => p.value === token);
 
 		let current = value;
 		// A custom token is shown THROUGH the hatch, never as a fabricated option in the
@@ -1258,10 +1316,20 @@ function initBlocksEditor(element, nui) {
 
 		const selectWrap = document.createElement('nui-select');
 		selectWrap.setAttribute('size', 'small');
+		// Options are BUILT, never interpolated: a label is adopter input (registerPreset
+		// takes it verbatim), and an option whose text came from an innerHTML string
+		// would be markup an adopter's label could smuggle into the page.
 		const nativeSelect = document.createElement('select');
-		nativeSelect.innerHTML = listFor().map(({ value: v, label }) =>
-			`<option value="${v}" ${selectValue() === v ? 'selected' : ''}>${label}</option>`
-		).join('');
+		const painted = listFor().map(({ value: v, label }) => {
+			const option = document.createElement('option');
+			option.value = v;
+			option.textContent = label;
+			nativeSelect.appendChild(option);
+			return { option, value: v };
+		});
+		const wanted = selectValue();
+		const selectedOption = painted.find(({ value: v }) => v === wanted);
+		if (selectedOption) selectedOption.option.selected = true;
 		selectWrap.appendChild(nativeSelect);
 		container.appendChild(selectWrap);
 
@@ -1279,11 +1347,22 @@ function initBlocksEditor(element, nui) {
 
 		// The first paint above goes through the slotted-`<option>` fallback because the
 		// header is detached at build time and nui-select builds its state in
-		// connectedCallback. paint() runs from user actions, so the card IS connected —
-		// the entry API, which renders from state rather than the slotted DOM.
+		// connectedCallback. The entry API therefore only exists once the card is in the
+		// document, and a detached repaint (a card building itself, a media block
+		// repainting its rail before it is inserted) must fall back to what is already
+		// slotted rather than reach for a method that is not there yet. Programmatic
+		// rebuilds can emit intermediate nui-change events; they repaint chrome only
+		// and must never commit a transient empty value into the document.
+		let painting = false;
 		const paint = () => {
-			selectWrap.setItems(listFor().map(({ value: v, label }) => ({ value: v, label })));
-			selectWrap.setValue(selectValue());
+			if (!selectWrap.isConnected) return;
+			painting = true;
+			try {
+				selectWrap.setItems(listFor().map(({ value: v, label }) => ({ value: v, label })));
+				selectWrap.setValue(selectValue());
+			} finally {
+				painting = false;
+			}
 		};
 
 		const clearError = () => {
@@ -1347,6 +1426,7 @@ function initBlocksEditor(element, nui) {
 		});
 
 		selectWrap.addEventListener('nui-change', (e) => {
+			if (painting) return;
 			const val = e.detail?.values?.[0] ?? '';
 			// The sentinel is a STATE the select can already be in (a custom style),
 			// not an action to re-run — re-picking the highlighted row, or a dropdown
@@ -1363,14 +1443,17 @@ function initBlocksEditor(element, nui) {
 			settle();
 		});
 
-		return { refresh: paint, open };
+		return { refresh: settle, open };
 	}
 
 	// Shared by every block card. `presets` is the style table for the preset
 	// select — filtered by block type, since the type is fixed at creation and
-	// only styles matching its shape are offered. `onToggleRaw` is omitted for
-	// blocks with no raw mode; `onPresetChange` lets a type react to a style
-	// change (e.g. prose revealing the icon picker for image:icon).
+	// only styles matching its shape are offered; it may be a function, resolved on
+	// every paint. `onToggleRaw` is omitted for blocks with no raw mode;
+	// `onPresetChange` lets a type react to a style change (e.g. prose revealing
+	// the icon picker for image:icon). The mounted control rides on the returned
+	// header as `presetControl` so a card whose vocabulary depends on its own state
+	// (media: one plate or many) can re-resolve it.
 	function buildBlockHeader(node, parentContainer, nodeIdx, presets, onToggleRaw, onPresetChange) {
 		const header = document.createElement('div');
 		header.className = 'block-card-header';
@@ -1383,7 +1466,7 @@ function initBlocksEditor(element, nui) {
 			<span class="block-style-label">Style:</span>
 		`;
 
-		mountPresetControl({
+		header.presetControl = mountPresetControl({
 			container: left,
 			presets,
 			value: node.attrs?.preset || '',
@@ -1484,7 +1567,14 @@ function initBlocksEditor(element, nui) {
 		captionBlock.appendChild(rawTextArea);
 		body.appendChild(captionBlock);
 
-		nodeCard.appendChild(buildBlockHeader(node, parentContainer, nodeIdx, inHeroContext(parentContainer) ? HERO_MEDIA_PRESETS : MEDIA_PRESETS, toggleRaw));
+		// The vocabulary depends on how many plates the block holds (one = figure,
+		// several = gallery) and on whether the section is a hero, so it is resolved
+		// per paint rather than captured here; `paint()` re-resolves it after every
+		// change to the image set.
+		const mediaHeader = buildBlockHeader(node, parentContainer, nodeIdx,
+			() => (inHeroContext(parentContainer) ? heroMediaPresets() : mediaPresets(images.length)),
+			toggleRaw);
+		nodeCard.appendChild(mediaHeader);
 		nodeCard.appendChild(body);
 
 		richTextEl.setMarkdown(captionLines.join('\n'));
@@ -1618,6 +1708,9 @@ function initBlocksEditor(element, nui) {
 		}
 
 		function paint() {
+			// One plate is a figure and several are a gallery, so the style list is
+			// re-resolved whenever the image set changes — not just at build time.
+			mediaHeader.presetControl?.refresh();
 			const lead = images[0];
 			frame.innerHTML = lead
 				? ''
@@ -1757,7 +1850,7 @@ function initBlocksEditor(element, nui) {
 		captionBlock.appendChild(rawTextArea);
 		body.appendChild(captionBlock);
 
-		nodeCard.appendChild(buildBlockHeader(node, parentContainer, nodeIdx, PLAYER_PRESETS, toggleRaw));
+		nodeCard.appendChild(buildBlockHeader(node, parentContainer, nodeIdx, playerPresets, toggleRaw));
 		nodeCard.appendChild(body);
 
 		richTextEl.setMarkdown(captionLines.join('\n'));
@@ -1954,21 +2047,37 @@ function initBlocksEditor(element, nui) {
 	};
 
 	function leafHint(node) {
+		if (isNarrationBlock(node)) return 'The words to speak, verbatim…';
 		const preset = String(node.attrs?.preset || '').toLowerCase();
 		const [family, modifier] = preset.split(':');
 		if (family === 'card') return CARD_HINTS[modifier] || 'Card text…';
 		if (family === 'list') return 'One step per line…';
 		if (family === 'image') return 'Text beside the icon…';
 		if (family === 'lead') return 'The one line that says what this is…';
-		if (family === 'narration') return 'The words to speak, verbatim…';
 		return 'Write, or paste Markdown…';
 	}
 
-	function renderLeafBlockNode(nodeCard, node, parentContainer, nodeIdx, presets = LEAF_PRESETS, placeholder) {
+	// The semantic role control. `role=` is a block ATTRIBUTE (note | warning), not a
+	// preset: it says what the content IS, where `card:note` says how it is dressed.
+	// Both may be on one block, so this is its own control and never a style.
+	const ROLE_OPTIONS = [
+		{ value: '', label: 'Default' },
+		{ value: 'note', label: 'Note' },
+		{ value: 'warning', label: 'Warning' }
+	];
+
+	function renderLeafBlockNode(nodeCard, node, parentContainer, nodeIdx, presets = leafPresets, placeholder) {
 		// Toggle raw markdown / rich text mode
 		let isRawMode = false;
 
-		nodeCard.appendChild(buildBlockHeader(node, parentContainer, nodeIdx, presets, () => {
+		// The speaker this card is showing. Read ONCE here, from whichever form the
+		// document uses: an explicit `speaker=`, or the legacy `preset=narration:<id>`
+		// modifier. Kept in the card rather than re-read from the node, because a style
+		// change rewrites `preset` and would otherwise take the legacy token with it.
+		const narrationOnBuild = isNarrationBlock(node);
+		let speakerValue = narrationSpeaker(node);
+
+		const header = buildBlockHeader(node, parentContainer, nodeIdx, presets, () => {
 			isRawMode = !isRawMode;
 			if (isRawMode) {
 				richTextEl.style.display = 'none';
@@ -1979,7 +2088,16 @@ function initBlocksEditor(element, nui) {
 				richTextEl.style.display = 'block';
 				richTextEl.setMarkdown(getBlockText(node));
 			}
-		}, onPresetChange));
+		}, onPresetChange);
+
+		// Narration is a KIND, and the mic is its switch: a prose block becomes delivery
+		// text, and back. Without it a block created as narration could never be prose
+		// again, and `speaker=` / `name=` / `audio=` would be stranded on a block the
+		// parser rejects them on.
+		const narrationBtn = createNuiIconButton('mic', 'Narration — delivery text (spoken, not shown)', toggleNarration);
+		if (isNarrationBlock(node)) narrationBtn.setAttribute('state', 'active');
+		header.querySelector('.block-header-right').insertBefore(narrationBtn, header.querySelector('.block-header-right').firstChild);
+		nodeCard.appendChild(header);
 
 		// Body editor (nui-rich-text + textarea fallback)
 		const body = document.createElement('div');
@@ -2002,7 +2120,7 @@ function initBlocksEditor(element, nui) {
 			node.attrs = node.attrs || {};
 			node.attrs.icon = entry.src;
 			paintIconRow();
-			syncToOutputs();
+			commitEdit();
 		}));
 
 		const iconAlt = document.createElement('input');
@@ -2013,7 +2131,7 @@ function initBlocksEditor(element, nui) {
 			node.attrs = node.attrs || {};
 			if (iconAlt.value) node.attrs.alt = iconAlt.value;
 			else delete node.attrs.alt;
-			syncToOutputs();
+			commitEdit();
 		});
 		iconRow.appendChild(iconAlt);
 
@@ -2035,10 +2153,39 @@ function initBlocksEditor(element, nui) {
 		// will not be, because nothing in the text itself hints at it and an author who
 		// does not know the family would expect it to appear.
 		function syncDeliveryNote() {
-			const active = String(node.attrs?.preset || '').toLowerCase().split(':')[0] === 'narration';
+			const active = isNarrationBlock(node);
 			deliveryNote.style.display = active ? '' : 'none';
+			speakerField.style.display = active ? '' : 'none';
 			if (active) nodeCard.dataset.delivery = 'true';
 			else delete nodeCard.dataset.delivery;
+			if (active) narrationBtn.setAttribute('state', 'active');
+			else narrationBtn.removeAttribute('state');
+		}
+
+		// Every edit this card makes leaves through here, so a narration block is
+		// rewritten to the clean form the moment anything about it changes — and a
+		// non-narration block never grows a speaker.
+		function commitEdit() {
+			if (isNarrationBlock(node)) cleanNarrationAttrs(node, speakerValue);
+			syncToOutputs();
+		}
+
+		function toggleNarration() {
+			node.attrs = node.attrs || {};
+			if (isNarrationBlock(node)) {
+				// Leaving narration drops every narration-only attribute: the parser
+				// reports speaker= / name= / audio= on a non-narration block as an error.
+				if (node.attrs.kind === 'narration') delete node.attrs.kind;
+				if (String(node.attrs.preset || '').toLowerCase().split(':')[0] === 'narration') delete node.attrs.preset;
+				delete node.attrs.speaker;
+				delete node.attrs.name;
+				delete node.attrs.audio;
+				speakerValue = '';
+			} else {
+				node.attrs.kind = 'narration';
+			}
+			renderVisualEditor();
+			syncToOutputs();
 		}
 
 		// icon=/alt= only mean something on the image:icon preset (§4.2). Leaving
@@ -2048,6 +2195,9 @@ function initBlocksEditor(element, nui) {
 				delete node.attrs.icon;
 				delete node.attrs.alt;
 			}
+			// buildBlockHeader has already replaced preset=, so the legacy narration
+			// state comes from render time rather than the new token.
+			if (narrationOnBuild || isNarrationBlock(node)) cleanNarrationAttrs(node, speakerValue);
 			syncIconRow();
 			syncDeliveryNote();
 		}
@@ -2063,13 +2213,93 @@ function initBlocksEditor(element, nui) {
 		deliveryNote.innerHTML = '<nui-icon name="mic"></nui-icon><span>Delivery text — spoken, not shown on the slide</span>';
 		deliveryNote.style.display = 'none';
 
+		// Block attributes that are not body content. One row, so a card's chrome stays
+		// a single strip above the prose: the role every prose/card block may carry, and
+		// the speaker that only a narration block has.
+		const attrsRow = document.createElement('div');
+		attrsRow.className = 'block-attrs-row';
+
+		const roleLabel = document.createElement('span');
+		roleLabel.className = 'block-style-label';
+		roleLabel.textContent = 'Role:';
+		attrsRow.appendChild(roleLabel);
+
+		const roleWrap = document.createElement('nui-select');
+		roleWrap.setAttribute('size', 'small');
+		roleWrap.setAttribute('aria-label', 'Semantic role');
+		roleWrap.className = 'block-role-select';
+		// A document may carry a role this list does not curate — the parser reports it
+		// as an error and the editor must still open the file without rewriting it. So
+		// the document's own value joins the list, exactly as an unknown code language
+		// does.
+		const roleItems = () => {
+			const current = node.attrs?.role;
+			const items = ROLE_OPTIONS.map(({ value, label }) => ({ value, label }));
+			if (current !== undefined && current !== null && !items.some((item) => item.value === String(current))) {
+				items.push({ value: String(current), label: String(current) });
+			}
+			return items;
+		};
+		const roleFallback = document.createElement('select');
+		// Built, not interpolated: a role the document carries is author input.
+		const rolePainted = roleItems().map(({ value, label }) => {
+			const option = document.createElement('option');
+			option.value = value;
+			option.textContent = label;
+			roleFallback.appendChild(option);
+			return { option, value };
+		});
+		const roleWanted = String(node.attrs?.role ?? '');
+		const roleSelected = rolePainted.find(({ value }) => value === roleWanted);
+		if (roleSelected) roleSelected.option.selected = true;
+		roleWrap.appendChild(roleFallback);
+		customElements.upgrade(roleWrap);
+		attrsRow.appendChild(roleWrap);
+
+		let roleCurrent = String(node.attrs?.role ?? '');
+		roleWrap.addEventListener('nui-change', (e) => {
+			const val = e.detail?.values?.[0] ?? '';
+			// nui-select fires nui-change even when setValue() writes the value it
+			// already holds; without this guard the repaint below recurses.
+			if (val === roleCurrent) return;
+			roleCurrent = val;
+			node.attrs = node.attrs || {};
+			if (val) node.attrs.role = val;
+			else delete node.attrs.role;
+			commitEdit();
+		});
+
+		const speakerField = document.createElement('label');
+		speakerField.className = 'block-speaker-field';
+		const speakerLabel = document.createElement('span');
+		speakerLabel.className = 'block-style-label';
+		speakerLabel.textContent = 'Speaker:';
+		const speakerInput = document.createElement('input');
+		speakerInput.type = 'text';
+		speakerInput.className = 'nui-native-input block-speaker-input';
+		speakerInput.placeholder = 'speaker id, e.g. david';
+		speakerInput.spellcheck = false;
+		speakerInput.value = speakerValue;
+		speakerInput.addEventListener('input', () => {
+			speakerValue = speakerInput.value.trim();
+			commitEdit();
+		});
+		speakerField.append(speakerLabel, speakerInput);
+		attrsRow.appendChild(speakerField);
+
 		body.appendChild(deliveryNote);
+		body.appendChild(attrsRow);
 		body.appendChild(iconRow);
 		body.appendChild(richTextEl);
 		body.appendChild(rawTextArea);
 		nodeCard.appendChild(body);
 		syncIconRow();
 		syncDeliveryNote();
+		// The role select is painted from its slotted <option>s, not from setItems():
+		// the card is still detached here (renderVisualEditor appends it after this
+		// returns) and nui-select builds its state in connectedCallback. The list is
+		// fixed — Default / Note / Warning plus whatever the document already carries —
+		// so the fallback markup is the whole contract.
 
 		const initialContent = getBlockText(node);
 		rawTextArea.value = initialContent;
@@ -2080,13 +2310,13 @@ function initBlocksEditor(element, nui) {
 			if (isRawMode) return;
 			const md = richTextEl.markdown || richTextEl.getMarkdown?.() || '';
 			setBlockText(node, md);
-			syncToOutputs();
+			commitEdit();
 		});
 
 		rawTextArea.addEventListener('input', () => {
 			if (!isRawMode) return;
 			setBlockText(node, rawTextArea.value);
-			syncToOutputs();
+			commitEdit();
 		});
 	}
 
@@ -2094,7 +2324,7 @@ function initBlocksEditor(element, nui) {
 	// therefore two fields, not an RTE — the text and the destination ARE the
 	// content, and the preset (cta/download) is the treatment.
 	function renderLinkBlockNode(nodeCard, node, parentContainer, nodeIdx) {
-		nodeCard.appendChild(buildBlockHeader(node, parentContainer, nodeIdx, LINK_PRESETS));
+		nodeCard.appendChild(buildBlockHeader(node, parentContainer, nodeIdx, linkPresets));
 
 		const body = document.createElement('div');
 		body.className = 'block-card-body link-block-body';
@@ -2227,6 +2457,23 @@ function initBlocksEditor(element, nui) {
 
 		const right = document.createElement('div');
 		right.className = 'block-header-right';
+		const styleLabel = document.createElement('span');
+		styleLabel.className = 'block-style-label';
+		styleLabel.textContent = 'Style:';
+		right.appendChild(styleLabel);
+		mountPresetControl({
+			container: right,
+			presets: columnsPresets,
+			value: node.attrs?.preset || '',
+			labelEl: styleLabel,
+			ariaLabel: 'Columns style preset',
+			onCommit: (token) => {
+				node.attrs = node.attrs || {};
+				if (token) node.attrs.preset = token;
+				else delete node.attrs.preset;
+				syncToOutputs();
+			}
+		});
 		right.appendChild(createNuiIconButton('close', 'Delete', () => deleteNode(parentContainer, nodeIdx)));
 
 		header.appendChild(left);
@@ -2253,7 +2500,7 @@ function initBlocksEditor(element, nui) {
 
 			mountPresetControl({
 				container: styleRow,
-				presets: COL_PRESETS,
+				presets: colPresets,
 				value: col.attrs?.preset || '',
 				labelEl: styleLab,
 				ariaLabel: 'Column style preset',
@@ -2677,6 +2924,12 @@ function initBlocksEditor(element, nui) {
 		// exactly the broken state this rule exists to prevent, and it must not be
 		// frozen in by a type derived while the body was still empty.
 		if (isHeroMediaBlock(node, container)) node._type = 'media';
+		// Narration is prose BY DECLARATION: kind=narration says the body is spoken
+		// Markdown, so a narration block whose body happens to be one link or one fence
+		// is still a narration card — and must keep its speaker, which the link/code
+		// cards have no control for. Resolved before the cache for the same reason the
+		// hero is: narration is an attribute the author can toggle, not a body shape.
+		if (isNarrationBlock(node)) node._type = 'prose';
 		if (node._type) return node._type;
 		if (isPlayerBlock(node)) node._type = 'player';
 		else {
@@ -2907,14 +3160,63 @@ function initBlocksEditor(element, nui) {
 		return el;
 	}
 
-	// Styles are scoped by block TYPE: the select only offers presets whose
-	// Preset lists are derived from the canonical MD-Blocks capability registry
-	// (NUI/md-blocks-registry.js) so renderer, Doc Studio, and Blocks Editor never drift.
-	const LEAF_PRESETS = presetsFor('block', { defaultLabel: 'Standard Prose' });
+	// ── Style menus ────────────────────────────────────────────────────────────
+	// Styles are scoped by block TYPE: the select only offers presets that suit the
+	// shape. Every list is derived from the canonical MD-Blocks capability registry
+	// (NUI/md-blocks-registry.js) so renderer, Doc Studio and Blocks Editor never
+	// drift — and it is derived ON EVERY CALL, never frozen at module load: the
+	// registry grows and shrinks through registerPreset()/unregisterPreset(), and a
+	// menu that cached its options would need a module reimport to show a preset an
+	// adopter registered a second ago.
+	//
+	// The CURATED sets below are the working vocabulary — the same ones Doc Studio
+	// offers, so the two editors never disagree about what a style does. A built-in
+	// outside its set is deliberately not offered (`lead` changes nothing in the
+	// canvas; the rest are arrangements this editor has no control for). A loaded
+	// document's own token still displays and round-trips through the custom hatch
+	// on every style select, and anything REGISTERED at runtime is appended whatever
+	// the set says — an adopter's preset is theirs to offer.
+	const SHIPPED_PRESETS = new Map(PRESETS.map((entry) => [entry.value, entry]));
 
-	const LINK_PRESETS = presetsFor('link').filter((p) => p.value !== '');
+	const CURATED = {
+		block: ['card', 'card:note', 'card:warning', 'list:steps'],
+		columns: ['card', 'band'],
+		col: ['card', 'card:note', 'card:warning'],
+		table: ['table:clean', 'table:clean:fit', 'table:specs'],
+		link: ['link:cta', 'link:download'],
+		player: ['player'],
+		mediaSingle: ['image:hero:bleed', 'image:left', 'image:right', 'image:left:small', 'image:right:small'],
+		mediaGallery: ['gallery', 'gallery:featured', 'gallery:mosaic', 'gallery:row', 'gallery:masonry']
+	};
 
-	const PLAYER_PRESETS = presetsFor('player').filter((p) => p.value !== '');
+	// Identity, not value: a runtime registration replaces the descriptor object the
+	// registry hands out, so `SHIPPED_PRESETS.get(value) !== entry` is what tells an
+	// override of a built-in apart from the built-in itself.
+	function isRuntimeEntry(entry) {
+		return entry.value !== '' && SHIPPED_PRESETS.get(entry.value) !== entry;
+	}
+
+	function styleOptions(scope, allowed, defaultLabel, { withDefault = true } = {}) {
+		const allow = new Set(allowed);
+		return presetsFor(scope, { defaultLabel })
+			.filter((entry) => entry.value === ''
+				? withDefault
+				: allow.has(entry.value) || isRuntimeEntry(entry))
+			.map(({ value, label }) => ({ value, label }));
+	}
+
+	const leafPresets = () => styleOptions('block', CURATED.block, 'Standard Prose');
+	const columnsPresets = () => styleOptions('columns', CURATED.columns, 'Default');
+	const tablePresets = () => styleOptions('table', CURATED.table, 'Table: Default Grid');
+	const colPresets = () => styleOptions('col', CURATED.col, 'Plain');
+	const linkPresets = () => styleOptions('link', CURATED.link, 'Plain Link', { withDefault: false });
+	const playerPresets = () => styleOptions('player', CURATED.player, 'Auto', { withDefault: false });
+
+	// A media block's vocabulary follows its own shape: one plate is a figure, several
+	// are a gallery. Resolved per paint, so adding a second image re-offers the list.
+	const mediaPresets = (imageCount) => (imageCount > 1
+		? styleOptions('media', CURATED.mediaGallery, 'Media: Gallery')
+		: styleOptions('media', CURATED.mediaSingle, 'Media: Figure'));
 
 	// Code blocks carry no style: the format has no `code` preset family, so the
 	// select offers only the unset state plus the custom hatch every style select
@@ -2940,20 +3242,24 @@ function initBlocksEditor(element, nui) {
 		{ value: 'json', label: 'JSON' }
 	];
 
-	const TABLE_PRESETS = presetsFor('table', { defaultLabel: 'Table: Default Grid' });
-
-	const COL_PRESETS = presetsFor('col', { defaultLabel: 'Plain' });
-
-	const MEDIA_PRESETS = presetsFor('media', { defaultLabel: 'Media: Figure' });
-
 	// Block option sets are scoped by the section template: in a hero, the media
 	// block's preset is the cover's ARRANGEMENT, nothing else. Auto = the
 	// enhanced-renderer's default: a single plate fills, multiple plates ROTATE
 	// (slideshow, 5s crossfade, pausable). Row pins the static even split.
-	const HERO_MEDIA_PRESETS = [
-		{ value: '', label: 'Auto' },
-		{ value: 'gallery:row', label: 'Row (static, even split)' }
-	];
+	//
+	// It still goes through the shared resolver, with an empty curated set: a hero's
+	// media block IS a media block, so a preset an adopter registered for `media` is
+	// theirs to offer here too — and an override of `gallery:row` replaces this
+	// editor's own row instead of standing beside it as a duplicate.
+	const heroMediaPresets = () => {
+		const base = [
+			{ value: '', label: 'Auto' },
+			{ value: 'gallery:row', label: 'Row (static, even split)' }
+		];
+		const registered = styleOptions('media', [], 'Auto', { withDefault: false });
+		const overridden = new Set(registered.map((option) => option.value));
+		return base.filter((option) => !overridden.has(option.value)).concat(registered);
+	};
 
 	// Drag-reorder commit: the sortable already arranged the DOM; mirror that
 	// order into the data and re-render (the add-strips between cards are
@@ -3014,7 +3320,7 @@ function initBlocksEditor(element, nui) {
 						<div class="palette-icon"><nui-icon name="mic"></nui-icon></div>
 						<div class="palette-text">
 							<strong>Narration</strong>
-							<span>Spoken delivery text — not shown on the slide (preset=narration)</span>
+							<span>Spoken delivery text — not shown on the slide (kind=narration)</span>
 						</div>
 					</div>
 					<div class="palette-item" data-type="card-note">
@@ -3162,11 +3468,12 @@ function initBlocksEditor(element, nui) {
 				nodes: emptyBody()
 			};
 		} else if (type === 'narration') {
-			// Prose-shaped body, delivery role. The preset is the whole difference, so
-			// the palette creates a prose block wearing it rather than a new type.
+			// Prose-shaped body, delivery role. Narration is a KIND, not a preset — the
+			// palette writes the clean form, and a legacy `preset=narration` document is
+			// migrated to it on that block's first edit.
 			newNode = {
 				type: 'block',
-				attrs: { id: generateId('b'), preset: 'narration' },
+				attrs: { id: generateId('b'), kind: 'narration' },
 				nodes: emptyBody()
 			};
 		} else if (type === 'card-note') {
@@ -3326,7 +3633,14 @@ function initBlocksEditor(element, nui) {
 		if (opts.placement === 'cover') {
 			return 'cover' + (opts.ratio && opts.ratio !== 'wide' ? ':' + opts.ratio : '') + tail;
 		}
-		if (opts.band) return 'band' + (opts.bleed ? ':bleed' : '') + (opts.inverted ? ':inverted' : '') + tail;
+		if (opts.band) {
+			// The registry's canonical token is `band:inverted:bleed`, so the modifier
+			// before the variant. The renderer maps modifier and variant to independent
+			// classes, so both orders paint the same — but only this one is a token the
+			// registry knows, and a section authored as `band:inverted:bleed` must come
+			// back byte-identical after an unrelated option change.
+			return 'band' + (opts.inverted ? ':inverted' : '') + (opts.bleed ? ':bleed' : '') + tail;
+		}
 		return '';
 	}
 
@@ -3552,6 +3866,120 @@ function initBlocksEditor(element, nui) {
 	btnAddSecTop?.addEventListener('click', () => openSectionTemplateDialog(0));
 	btnAddSecBottom?.addEventListener('click', () => openSectionTemplateDialog());
 
+	// ── Projection health ─────────────────────────────────────────────────────
+	// The same engine Doc Studio's topbar uses (NUI/md-blocks-diagnostics.js), over
+	// the document as it would be saved. The badge is refreshed from syncToOutputs(),
+	// so it always describes what serialize() returns right now — never a stale
+	// snapshot from the last time somebody opened the dialog.
+	const DIAG_PROFILES = [
+		{ id: 'web', label: 'Web' },
+		{ id: 'print', label: 'Print' },
+		{ id: 'slides', label: 'Slides' }
+	];
+	let diagProfile = 'web';
+
+	function diagnose(targetProfile = diagProfile, markdown = util.serializeBlocks(currentDoc)) {
+		return diagnoseDocument(markdown, { profile: targetProfile });
+	}
+
+	function refreshHealthBadge(markdown) {
+		const host = be('health');
+		if (!host) return;
+		const report = diagnose(diagProfile, markdown);
+		const issues = report.summary.errors + report.summary.warnings;
+		host.querySelector('nui-icon')?.setAttribute('name', issues > 0 ? 'warning' : 'check_circle');
+		const label = host.querySelector('[data-be="health-label"]');
+		if (label) label.textContent = issues > 0 ? `${issues} issue${issues === 1 ? '' : 's'}` : 'Healthy';
+		host.classList.toggle('is-warn', issues > 0);
+		const title = `Projection diagnostics (${diagProfile}) — ${report.summary.errors} errors, `
+			+ `${report.summary.warnings} warnings, ${report.summary.info} notes`;
+		const inner = host.querySelector('button');
+		if (inner) {
+			inner.setAttribute('title', title);
+			inner.setAttribute('aria-label', title);
+		}
+		host.dataset.beHealth = String(issues);
+	}
+
+	async function openDiagnosticsDialog() {
+		const { dialog, main, result } = await nui.components.dialog.page('Projection diagnostics', '', {
+			buttons: [{ label: 'Close', value: 'close', type: 'primary' }]
+		});
+		dialog.el('dialog')?.classList.add('be-diag-dialog');
+
+		const container = document.createElement('div');
+		container.className = 'be-diag';
+
+		const targets = document.createElement('nui-button-container');
+		targets.setAttribute('variant', 'segmented');
+		targets.setAttribute('role', 'group');
+		targets.setAttribute('aria-label', 'Projection target');
+		const targetButtons = DIAG_PROFILES.map((spec) => {
+			const host = document.createElement('nui-button');
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.textContent = spec.label;
+			button.dataset.profile = spec.id;
+			host.appendChild(button);
+			host.addEventListener('click', () => {
+				diagProfile = spec.id;
+				paint();
+			});
+			targets.appendChild(host);
+			return { spec, host };
+		});
+		container.appendChild(targets);
+
+		const body = document.createElement('div');
+		body.className = 'be-diag-body';
+		container.appendChild(body);
+		(main || dialog).appendChild(container);
+
+		function paint() {
+			for (const { spec, host } of targetButtons) {
+				if (spec.id === diagProfile) host.setAttribute('state', 'active');
+				else host.removeAttribute('state');
+			}
+			const report = diagnose(diagProfile);
+			body.textContent = '';
+
+			const summary = document.createElement('p');
+			summary.className = 'be-diag-summary';
+			summary.textContent = `${diagProfile.toUpperCase()} projection — ${report.summary.errors} errors, `
+				+ `${report.summary.warnings} warnings, ${report.summary.info} notes.`;
+			body.appendChild(summary);
+
+			if (!report.items.length) {
+				const clean = document.createElement('p');
+				clean.className = 'be-diag-empty';
+				clean.textContent = 'No issues found for this projection target.';
+				body.appendChild(clean);
+			} else {
+				const list = document.createElement('ul');
+				list.className = 'be-diag-list';
+				for (const item of report.items) {
+					const li = document.createElement('li');
+					li.className = `be-diag-item is-${item.severity}`;
+					const badge = document.createElement('span');
+					badge.className = 'be-diag-badge';
+					badge.textContent = item.code;
+					const message = document.createElement('span');
+					message.className = 'be-diag-msg';
+					message.textContent = item.message;
+					li.append(badge, message);
+					list.appendChild(li);
+				}
+				body.appendChild(list);
+			}
+			refreshHealthBadge();
+		}
+
+		paint();
+		await result;
+	}
+
+	be('health')?.addEventListener('click', () => openDiagnosticsDialog());
+
 	// ── Two-Way Sync ──
 	function syncToOutputs({ emit = true } = {}) {
 		if (isSyncing) return;
@@ -3573,6 +4001,7 @@ function initBlocksEditor(element, nui) {
 				util.enhanceNarration?.(livePreview);
 			}
 			renderPreviewWindow(html);
+			refreshHealthBadge(md);
 			// load() syncs outputs (preview, window) but does NOT announce a
 			// change: loading a document is not editing it. Hosts debounce
 			// nui-change into autosave — a load echo would mark files dirty.
@@ -4027,6 +4456,10 @@ function initBlocksEditor(element, nui) {
 	};
 	element.loadUrl = (url) => loadDocument(url);
 	element.serialize = () => util.serializeBlocks(currentDoc);
+	// The projection health of the document as it would be saved. An unknown profile
+	// is the diagnostics engine's own RangeError — this is a passthrough, not a second
+	// opinion about what a profile is.
+	element.diagnose = (profile = 'web') => diagnoseDocument(element.serialize(), { profile });
 	element.destroy = () => {
 		window.removeEventListener('focus', revertIfPreviewWindowGone);
 		resizeObserver?.disconnect();

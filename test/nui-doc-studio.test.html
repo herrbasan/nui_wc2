@@ -38,6 +38,7 @@ import '../NUI/nui.js';
 import '../NUI/lib/modules/nui-doc-studio.js';
 import { createSourceContext } from '../NUI/lib/modules/nui-doc-layout.js';
 import { describeStudioNode, canMoveNode, moveNodeInTree, insertIntoContainer } from '../NUI/lib/modules/nui-doc-studio-tree.js';
+import { registerPreset, unregisterPreset } from '../NUI/md-blocks-registry.js';
 
 const results = [];
 const pendingChecks = [];
@@ -1508,6 +1509,34 @@ const DESCRIBE_DOC = [
 		if (!diagBtn) return 'diagnostics topbar button missing';
 		if (Number(diagBtn.dataset.ndsDiagCount) < 2) return `expected >= 2 issues on print badge, got ${diagBtn.dataset.ndsDiagCount}`;
 		return null;
+	});
+
+	check('runtime preset registrations appear in section and block inspector menus', () => {
+		const host = mount(DOC);
+		registerPreset({
+			value: 'cms:callout',
+			label: 'CMS Callout',
+			tier: 'style',
+			appliesTo: ['section', 'block'],
+			targets: { web: 'native', print: 'native', slides: 'native' }
+		});
+		try {
+			const section = surfaceOf(host).querySelector('.nui-blocks-section');
+			host.selectNode({ kind: 'frontmatter' });
+			host.selectNode({ element: section });
+			const sectionOptions = [...inspectorOf(host).querySelectorAll('select[aria-label="Section style preset"] option')];
+			if (!sectionOptions.some(option => option.value === 'cms:callout' && option.textContent === 'CMS Callout')) {
+				return 'runtime section preset missing from inspector';
+			}
+			host.selectNode({ element: cardOf(surfaceOf(host)) });
+			const blockOptions = [...inspectorOf(host).querySelectorAll('select[aria-label="Block style preset"] option')];
+			if (!blockOptions.some(option => option.value === 'cms:callout' && option.textContent === 'CMS Callout')) {
+				return 'runtime block preset missing from inspector';
+			}
+			return null;
+		} finally {
+			unregisterPreset('cms:callout');
+		}
 	});
 
 	for (const pending of pendingChecks) {

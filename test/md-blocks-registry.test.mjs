@@ -14,9 +14,12 @@ import {
 	KNOWN_PRESET_FAMILIES,
 	presetsFor,
 	describePreset,
-	isKnownPresetFamily
+	isKnownPresetFamily,
+	registerPreset,
+	unregisterPreset
 } from '../NUI/md-blocks-registry.js';
 import { parseBlocks, markdownToHtml } from '../NUI/markdown.js';
+import { diagnoseDocument } from '../NUI/md-blocks-diagnostics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -60,6 +63,116 @@ check('describePreset resolves exact tokens and family fallbacks', () => {
 	assert.equal(describePreset('unknown:thing'), null);
 	assert.equal(isKnownPresetFamily('card'), true);
 	assert.equal(isKnownPresetFamily('nonexistent'), false);
+});
+
+const NATIVE_TARGETS = Object.freeze({ web: 'native', print: 'native', slides: 'native' });
+const customEntry = (value = 'cms:callout') => ({
+	value,
+	label: 'CMS Callout',
+	tier: TIERS.STYLE,
+	appliesTo: ['block', 'section'],
+	targets: NATIVE_TARGETS
+});
+
+check('runtime registration updates menus, renderer families, and diagnostics immediately', () => {
+	const md = '<!-- mb:block preset=cms:callout -->\nCustom content.\n<!-- mb:/block -->\n';
+	const warnings = [];
+	const originalWarn = console.warn;
+	console.warn = (...args) => warnings.push(args.join(' '));
+	try {
+		const stored = registerPreset({
+			...customEntry(),
+			fields: [{
+				attribute: 'data:tone',
+				label: 'Tone',
+				control: 'select',
+				options: [{ value: 'calm', label: 'Calm' }]
+			}]
+		});
+		assert.equal(describePreset('CMS:CALLOUT'), stored);
+		assert.equal(isKnownPresetFamily('cms'), true);
+		assert.ok(presetsFor('block').some((entry) => entry === stored));
+		assert.ok(presetsFor('section').some((entry) => entry === stored));
+		assert.ok(!presetsFor('media').some((entry) => entry.value === 'cms:callout'));
+		assert.ok(Object.isFrozen(stored.fields) && Object.isFrozen(stored.fields[0].options));
+		assert.equal(stored.fields[0].attribute, 'data:tone');
+
+		markdownToHtml(md);
+		assert.ok(!warnings.some((line) => line.includes('cms:callout')), warnings.join('\n'));
+		const report = diagnoseDocument(md);
+		assert.ok(!report.items.some((item) => item.code === 'unknown-preset'), JSON.stringify(report.items));
+	} finally {
+		console.warn = originalWarn;
+		if (describePreset('cms:callout')) unregisterPreset('cms:callout');
+	}
+	assert.equal(isKnownPresetFamily('cms'), false);
+});
+
+check('registration rejects invalid descriptors without mutating the registry', () => {
+	const base = customEntry('cms:invalid');
+	const invalid = [
+		null,
+		{ ...base, value: 'Not Canonical' },
+		{ ...base, label: '' },
+		{ ...base, tier: 'theme' },
+		{ ...base, appliesTo: ['unknown'] },
+		{ ...base, targets: { web: 'native', print: 'native' } },
+		{ ...base, fields: [{ attribute: 'tone', label: 'Tone', control: 'text' }] },
+		{ ...base, extra: true }
+	];
+	for (const entry of invalid) assert.throws(() => registerPreset(entry));
+	assert.equal(describePreset('cms:invalid'), null);
+	assert.equal(isKnownPresetFamily('cms'), false);
+});
+
+check('duplicate registration requires override and unregister restores one layer', () => {
+	registerPreset(customEntry());
+	try {
+		assert.throws(() => registerPreset(customEntry()), /already registered/);
+		const replacement = registerPreset({ ...customEntry(), label: 'Replacement', override: true });
+		assert.equal(describePreset('cms:callout'), replacement);
+		assert.equal(unregisterPreset('cms:callout'), replacement);
+		assert.equal(describePreset('cms:callout').label, 'CMS Callout');
+	} finally {
+		if (describePreset('cms:callout')) unregisterPreset('cms:callout');
+	}
+	assert.equal(describePreset('cms:callout'), null);
+	assert.equal(isKnownPresetFamily('cms'), false);
+	assert.throws(() => unregisterPreset('cms:callout'), /not registered/);
+});
+
+check('overrides restore shipped descriptors and unregister can restrict a built-in', () => {
+	const original = describePreset('card');
+	const override = registerPreset({ ...original, label: 'CMS Card', override: true });
+	assert.equal(describePreset('card'), override);
+	assert.equal(unregisterPreset('card'), override);
+	assert.equal(describePreset('card'), original);
+
+	const removed = unregisterPreset('card');
+	assert.equal(removed, original);
+	try {
+		assert.equal(describePreset('card'), null);
+		assert.ok(!presetsFor('block').some((entry) => entry.value === 'card'));
+		assert.equal(describePreset('card:note').value, 'card:note');
+	} finally {
+		registerPreset(original);
+	}
+	assert.equal(describePreset('card').label, original.label);
+});
+
+check('unregistering a modified preset prevents family fallback until re-registered', () => {
+	const original = describePreset('card:note');
+	unregisterPreset('card:note');
+	try {
+		assert.equal(describePreset('card:note'), null);
+		assert.equal(describePreset('card:warning').value, 'card:warning');
+		const md = '<!-- mb:block preset=card:note -->\nText.\n<!-- mb:/block -->\n';
+		assert.ok(diagnoseDocument(md).items.some((item) => item.code === 'unknown-preset'));
+	} finally {
+		registerPreset(original);
+	}
+	assert.equal(describePreset('card:note').label, original.label);
+	assert.equal(describePreset('narration:david').value, 'narration');
 });
 
 check('full-featured md-blocks-demo.md has zero unregistered presets', () => {

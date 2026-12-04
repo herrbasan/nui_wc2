@@ -11,7 +11,7 @@
 // <option> elements are populated BEFORE the <nui-select> reaches the document,
 // because its connectedCallback reads them exactly once.
 
-import { presetsFor, describePreset } from '../../md-blocks-registry.js';
+import { PRESETS, presetsFor, describePreset } from '../../md-blocks-registry.js';
 
 const KNOWN_KINDS = new Set([
 	'frontmatter', 'section', 'columns', 'col', 'block', 'media', 'pre',
@@ -21,25 +21,26 @@ const KNOWN_KINDS = new Set([
 
 const LEAF_KINDS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'hr']);
 
+const SHIPPED_PRESETS = new Set(PRESETS);
+
 function pickPresets(scope, allowedValues, defaultLabel) {
 	const allowed = new Set(allowedValues);
 	return presetsFor(scope, { defaultLabel })
-		.filter(opt => opt.value === '' || allowed.has(opt.value))
+		.filter(opt => opt.value === '' || allowed.has(opt.value) || !SHIPPED_PRESETS.has(opt))
 		.map(({ value, label }) => ({ value, label }));
 }
 
-// Keep every inspector menu short, flat, and strictly limited to presets that
-// produce an immediate visible effect on the selected element. Loaded documents
-// using other presets still surface their value verbatim in makeSelect().
-const SECTION_PRESETS = pickPresets('section', ['band', 'band:bleed', 'band:inverted', 'band:inverted:bleed'], 'Default');
-const COL_PRESETS = pickPresets('col', ['card', 'card:note', 'card:warning'], 'Default');
-const BLOCK_PRESETS = pickPresets('block', ['card', 'card:note', 'card:warning'], 'Plain');
-const COLUMNS_PRESETS = pickPresets('columns', ['card', 'band'], 'Default');
-const TABLE_PRESETS = pickPresets('table', ['table:clean', 'table:clean:fit', 'table:specs'], 'Default Grid');
-const OL_PRESETS = pickPresets('list', ['list:steps'], 'Default List');
-const SINGLE_IMAGE_PRESETS = pickPresets('media', ['image:hero:bleed', 'image:left', 'image:right', 'image:left:small', 'image:right:small'], 'Default');
-const GALLERY_PRESETS = pickPresets('media', ['gallery', 'gallery:featured', 'gallery:mosaic', 'gallery:row', 'gallery:masonry'], 'Default Grid');
-const PLAYABLE_PRESETS = pickPresets('media', ['player'], 'Plain Link');
+// Resolve at render time: curated shipped presets stay short, while runtime
+// registrations and overrides join the next inspector render.
+const sectionPresets = () => pickPresets('section', ['band', 'band:bleed', 'band:inverted', 'band:inverted:bleed'], 'Default');
+const colPresets = () => pickPresets('col', ['card', 'card:note', 'card:warning'], 'Default');
+const blockPresets = () => pickPresets('block', ['card', 'card:note', 'card:warning'], 'Plain');
+const columnsPresets = () => pickPresets('columns', ['card', 'band'], 'Default');
+const tablePresets = () => pickPresets('table', ['table:clean', 'table:clean:fit', 'table:specs'], 'Default Grid');
+const olPresets = () => pickPresets('list', ['list:steps'], 'Default List');
+const singleImagePresets = () => pickPresets('media', ['image:hero:bleed', 'image:left', 'image:right', 'image:left:small', 'image:right:small'], 'Default');
+const galleryPresets = () => pickPresets('media', ['gallery', 'gallery:featured', 'gallery:mosaic', 'gallery:row', 'gallery:masonry'], 'Default Grid');
+const playablePresets = () => pickPresets('media', ['player'], 'Plain Link');
 
 const LEAF_TYPES = [
 	{ value: 'p', label: 'Paragraph' },
@@ -527,7 +528,7 @@ function renderSection(doc, selection, callbacks) {
 
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: currentPreset(selection),
-		options: SECTION_PRESETS,
+		options: sectionPresets(),
 		ariaLabel: 'Section style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
@@ -605,7 +606,7 @@ function renderColumns(doc, selection, callbacks) {
 
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: currentPreset(selection),
-		options: COLUMNS_PRESETS,
+		options: columnsPresets(),
 		ariaLabel: 'Columns style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
@@ -648,7 +649,7 @@ function renderCol(doc, selection, callbacks) {
 
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: currentPreset(selection),
-		options: COL_PRESETS,
+		options: colPresets(),
 		ariaLabel: 'Column style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
@@ -686,8 +687,8 @@ function renderCol(doc, selection, callbacks) {
 function renderBlock(doc, selection, callbacks) {
 	const group = makeGroup(doc, 'Block');
 	const options = selection.blockContentKind === 'table'
-		? TABLE_PRESETS
-		: (selection.blockContentKind === 'ol' ? OL_PRESETS : BLOCK_PRESETS);
+		? tablePresets()
+		: (selection.blockContentKind === 'ol' ? olPresets() : blockPresets());
 
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: currentPreset(selection),
@@ -786,8 +787,8 @@ function renderMedia(doc, selection, callbacks) {
 	})));
 
 	const mediaOptions = mediaType === 'video' || mediaType === 'audio'
-		? PLAYABLE_PRESETS
-		: (isCollection ? GALLERY_PRESETS : SINGLE_IMAGE_PRESETS);
+		? playablePresets()
+		: (isCollection ? galleryPresets() : singleImagePresets());
 
 	group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 		value: state.preset,
@@ -869,7 +870,7 @@ function renderTable(doc, selection, callbacks) {
 	if ((selection.canPromoteToBlock || selection.tablePreset !== undefined) && typeof callbacks.onPreset === 'function') {
 		group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 			value: selection.tablePreset !== undefined ? selection.tablePreset : currentPreset(selection),
-			options: TABLE_PRESETS,
+			options: tablePresets(),
 			ariaLabel: 'Table style preset',
 			onChange: value => callbacks.onPreset(value)
 		})));
@@ -930,8 +931,8 @@ function renderLeaf(doc, selection, callbacks) {
 		})));
 		if (selection.canPromoteToBlock && typeof callbacks.onPreset === 'function') {
 			const leafStyleOptions = selection.kind === 'ol'
-				? OL_PRESETS
-				: BLOCK_PRESETS;
+				? olPresets()
+				: blockPresets();
 			group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
 				value: currentPreset(selection),
 				options: leafStyleOptions,

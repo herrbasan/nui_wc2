@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NUI — nui-blocks-editor narration, role, runtime presets, projection health</title>
+<link rel="stylesheet" href="../NUI/css/nui-theme.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-blocks-editor.css">
+<style>
+	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 2rem 4rem; }
+	h1 { font-size: 1.2rem; }
+	#summary { padding: .75rem 1rem; border-radius: .5rem; margin: 1rem 0; font-weight: 600; }
+	#summary.pass { background: #e6f4ea; color: #14532d; }
+	#summary.fail { background: #fdecea; color: #7f1d1d; }
+	ol { padding-left: 1.5rem; }
+	li { margin: .35rem 0; }
+	li.pass::marker { color: #16a34a; }
+	li.fail { color: #b91c1c; }
+	code { background: #f1f3f4; padding: .1rem .3rem; border-radius: .25rem; }
+	/* The editor lays out for real (nui-select measures its popup, dialogs open in the
+	   top layer), so the stage stays in flow at full size but is painted out of the
+	   reading flow. */
+	#stage { position: fixed; left: 0; top: 0; width: 1100px; height: 800px; opacity: 0; pointer-events: none; z-index: -1; overflow: hidden; }
+</style>
+</head>
+<body>
+<h1>nui-blocks-editor — narration, role, runtime presets, projection health</h1>
+<p>The real component against the real registry and diagnostics engine. Each check states the
+one thing it expects. Open through the dev server:
+<code>http://127.0.0.1:5500/test/nui-blocks-editor.test.html</code></p>
+<div id="summary">running…</div>
+<ol id="results"></ol>
+<div id="stage"></div>
+
+<script type="module">
+import '../NUI/nui.js';
+import '../NUI/lib/modules/nui-blocks-editor.js';
+import { registerPreset, unregisterPreset } from '../NUI/md-blocks-registry.js';
+
+const results = [];
+window.addEventListener('error', e => results.push({ name: 'uncaught error', ok: false, detail: e.message }));
+
+async function checkAsync(name, fn) {
+	try {
+		const problem = await fn();
+		results.push({ name, ok: !problem, detail: problem || '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+const stage = document.getElementById('stage');
+let editor = null;
+
+const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitFor(predicate, what) {
+	for (let i = 0; i < 200; i++) {
+		if (predicate()) return;
+		await tick(25);
+	}
+	throw new Error(`timed out waiting for ${what}`);
+}
+
+// A fresh editor per check: the component keeps document state across renders, and a
+// check that reuses a previous document is a check that can pass for the wrong reason.
+async function mount(markdown) {
+	if (editor) editor.remove();
+	const el = document.createElement('nui-blocks-editor');
+	el.setAttribute('no-preview', '');
+	stage.appendChild(el);
+	await waitFor(() => typeof el.serialize === 'function', 'the editor to initialise');
+	if (markdown !== undefined) el.load(markdown);
+	editor = el;
+	return el;
+}
+
+const card = () => editor.querySelector('.editor-block-card');
+const serialize = () => editor.serialize();
+const blockLine = (md) => md.split('\n').find(line => line.startsWith('<!-- mb:block')) || '';
+
+// The header buttons are found by their icon, not their title: a title is prose and
+// prose gets reworded, an icon name is the control's identity.
+const headerButton = (icon) => [...card().querySelectorAll('.block-header-right nui-button')]
+	.find(host => host.querySelector('nui-icon')?.getAttribute('name') === icon);
+
+// Raw mode is the deterministic edit path: the textarea's `input` handler is the same
+// commit the rich-text editor makes, without depending on the RTE's own DOM.
+function editBody(text) {
+	headerButton('code').click();
+	const area = card().querySelector('.block-raw-textarea');
+	area.value = text;
+	area.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function setSpeaker(value) {
+	const input = card().querySelector('.block-speaker-input');
+	input.value = value;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const roleSelect = () => card().querySelector('nui-select.block-role-select');
+const styleValues = () => [...card().querySelector('.block-card-header nui-select select').options].map(o => o.value);
+
+const LEGACY_NARRATION = [
+	'<!-- mb:block preset=narration:david -->',
+	'Speak this aloud.',
+	'<!-- mb:/block -->'
+].join('\n');
+
+const NATIVE_NARRATION = [
+	'<!-- mb:block kind=narration speaker=ada name="Ada" audio=ada.mp3 -->',
+	'Speak this aloud.',
+	'<!-- mb:/block -->'
+].join('\n');
+
+const PLAIN = [
+	'<!-- mb:block -->',
+	'Just prose.',
+	'<!-- mb:/block -->'
+].join('\n');
+
+const COLUMNS = [
+	'<!-- mb:columns preset=card weights=[1,1] -->',
+	'<!-- mb:col -->',
+	'Left.',
+	'<!-- mb:col -->',
+	'Right.',
+	'<!-- mb:/columns -->'
+].join('\n');
+
+// One media block alone in a section IS a hero (the cover/contain rule is structural),
+// so its style list is the hero arrangement set, not the media one. The plate is a real
+// repo asset: a path that does not exist would fire a 404 (a console error that has
+// nothing to do with what is being tested), and a data: URL is refused by the renderer.
+const HERO = [
+	'<!-- mb:block -->',
+	'![Plate](../NUI/assets/pattern_1.png)',
+	'<!-- mb:/block -->'
+].join('\n');
+
+const MEDIA_SINGLE = [
+	'<!-- mb:block preset=image:left -->',
+	'![Plate](../NUI/assets/pattern_1.png)',
+	'<!-- mb:/block -->',
+	'',
+	'<!-- mb:block -->',
+	'Companion prose keeps this from becoming a hero section.',
+	'<!-- mb:/block -->'
+].join('\n');
+
+// ── frontmatter: the parser envelope is not document data ──────────────────
+await checkAsync('parsed frontmatter normalizes once and round-trips without metadata leakage', async () => {
+	const source = [
+		'---',
+		'title: Demo',
+		'tags:',
+		'  - one',
+		'  - two',
+		'---',
+		'',
+		'# Heading',
+		''
+	].join('\n');
+	await mount(source);
+	if (editor.querySelector('[data-meta-title]')?.textContent !== 'Demo') return 'the parsed title did not reach the visible metadata summary';
+	const once = serialize();
+	if (/^raw:|^line:|^endLine:/m.test(once)) return `parser metadata leaked into frontmatter: ${once.split('---')[1]}`;
+	editor.load(once);
+	const twice = serialize();
+	if (once !== twice) return `the second load changed the document:\n${once}\n≠\n${twice}`;
+	return null;
+});
+
+// ── narration: the legacy form opens, and the first edit cleans it ──────────
+await checkAsync('a legacy preset=narration:<speaker> block loads as delivery text with its speaker', async () => {
+	await mount(LEGACY_NARRATION);
+	if (card().dataset.delivery !== 'true') return 'the card does not carry the delivery state';
+	const note = card().querySelector('.block-delivery-note');
+	if (!note || note.style.display === 'none') return 'the delivery note is hidden';
+	const input = card().querySelector('.block-speaker-input');
+	if (!input || input.value !== 'david') return `expected the speaker "david", got ${JSON.stringify(input && input.value)}`;
+	return null;
+});
+
+await checkAsync('loading alone rewrites nothing — the legacy token survives until an edit', async () => {
+	await mount(LEGACY_NARRATION);
+	const line = blockLine(serialize());
+	if (!line.includes('preset=narration:david')) return `the loaded token was rewritten: ${line}`;
+	if (line.includes('kind=narration')) return `the loaded document gained a kind: ${line}`;
+	return null;
+});
+
+await checkAsync('the first edit of a legacy narration block writes the clean form', async () => {
+	await mount(LEGACY_NARRATION);
+	editBody('Speak this aloud, revised.');
+	const line = blockLine(serialize());
+	if (!line.includes('kind=narration')) return `no kind=narration in ${line}`;
+	if (!line.includes('speaker=david')) return `the legacy speaker was lost in ${line}`;
+	if (line.includes('preset=narration')) return `the legacy preset survived the edit: ${line}`;
+	return null;
+});
+
+await checkAsync('styling legacy narration keeps delivery, speaker, name and audio valid', async () => {
+	await mount([
+		'<!-- mb:block preset=narration:david name=David audio=david.mp3 -->',
+		'Speak this aloud.',
+		'<!-- mb:/block -->'
+	].join('\n'));
+	card().querySelector('.block-card-header nui-select').setValue('card');
+	const line = blockLine(serialize());
+	for (const token of ['kind=narration', 'speaker=david', 'preset=card', 'name=David', 'audio=david.mp3']) {
+		if (!line.includes(token)) return `expected ${token} in ${line}`;
+	}
+	const errors = editor.diagnose('web').items.filter(item => item.severity === 'error');
+	if (errors.length) return `the style edit produced invalid attributes: ${JSON.stringify(errors)}`;
+	return null;
+});
+
+// ── narration: the clean form round-trips ───────────────────────────────────
+await checkAsync('kind=narration + speaker= round-trips, and keeps name= and audio=', async () => {
+	await mount(NATIVE_NARRATION);
+	editBody('Speak this aloud, revised.');
+	const line = blockLine(serialize());
+	// `name=Ada` unquoted: mbFormatAttrs writes a bare token bare, so the assertion is
+	// on the attribute and its value, not on the quoting the source happened to use.
+	for (const token of ['kind=narration', 'speaker=ada', 'name=Ada', 'audio=ada.mp3']) {
+		if (!line.includes(token)) return `expected ${token} in ${line}`;
+	}
+	if (line.includes('preset=narration')) return `a legacy preset was written: ${line}`;
+	return null;
+});
+
+await checkAsync('editing the speaker field writes speaker= and no preset', async () => {
+	await mount(NATIVE_NARRATION);
+	setSpeaker('grace');
+	const line = blockLine(serialize());
+	if (!line.includes('speaker=grace')) return `expected speaker=grace in ${line}`;
+	if (!line.includes('kind=narration')) return `expected kind=narration in ${line}`;
+	if (line.includes('preset=narration')) return `a legacy preset was written: ${line}`;
+	return null;
+});
+
+await checkAsync('a non-narration block shows no speaker field and never writes speaker=', async () => {
+	await mount(PLAIN);
+	const field = card().querySelector('.block-speaker-field');
+	if (!field || field.style.display !== 'none') return 'the speaker field is offered on a prose block';
+	editBody('Just prose, revised.');
+	if (serialize().includes('speaker=')) return `a speaker was written onto a prose block: ${blockLine(serialize())}`;
+	return null;
+});
+
+await checkAsync('turning narration off drops kind, speaker, name and audio', async () => {
+	await mount(NATIVE_NARRATION);
+	headerButton('mic').click();
+	const line = blockLine(serialize());
+	for (const token of ['kind=narration', 'speaker=', 'name=', 'audio=']) {
+		if (line.includes(token)) return `${token} survived leaving narration: ${line}`;
+	}
+	return null;
+});
+
+await checkAsync('the palette creates narration as kind=narration, not preset=narration', async () => {
+	await mount(PLAIN);
+	card().closest('.section-content-body').querySelector('.editor-add-strip .add-icon-btn').click();
+	await waitFor(() => document.querySelector('nui-dialog .palette-item[data-type="narration"]'), 'the insert palette');
+	document.querySelector('nui-dialog .palette-item[data-type="narration"]').click();
+	await tick();
+	const markdown = serialize();
+	if (!markdown.includes('kind=narration')) return `no kind=narration in ${markdown}`;
+	if (markdown.includes('preset=narration')) return `the palette wrote the legacy form: ${markdown}`;
+	return null;
+});
+
+// ── role ────────────────────────────────────────────────────────────────────
+await checkAsync('a loaded role= shows in the role control and survives an unrelated edit', async () => {
+	await mount(['<!-- mb:block role=note -->', 'A note.', '<!-- mb:/block -->'].join('\n'));
+	if (roleSelect().getValue() !== 'note') return `expected the role "note", got ${JSON.stringify(roleSelect().getValue())}`;
+	editBody('A note, revised.');
+	if (!blockLine(serialize()).includes('role=note')) return `role= was dropped: ${blockLine(serialize())}`;
+	return null;
+});
+
+await checkAsync('the role control writes role=warning, and Default removes the attribute', async () => {
+	await mount(['<!-- mb:block role=note -->', 'A note.', '<!-- mb:/block -->'].join('\n'));
+	roleSelect().setValue('warning');
+	if (!blockLine(serialize()).includes('role=warning')) return `expected role=warning, got ${blockLine(serialize())}`;
+	roleSelect().setValue('');
+	if (serialize().includes('role=')) return `role= survived the Default choice: ${blockLine(serialize())}`;
+	return null;
+});
+
+await checkAsync('role and preset are independent — both survive an edit', async () => {
+	await mount(['<!-- mb:block preset=card:note role=warning -->', 'Both.', '<!-- mb:/block -->'].join('\n'));
+	editBody('Both, revised.');
+	const line = blockLine(serialize());
+	if (!line.includes('preset=card:note')) return `the preset was dropped: ${line}`;
+	if (!line.includes('role=warning')) return `the role was dropped: ${line}`;
+	return null;
+});
+
+// ── style menus ─────────────────────────────────────────────────────────────
+await checkAsync('the block style menu offers the curated set and no no-op options', async () => {
+	await mount(PLAIN);
+	const values = styleValues();
+	for (const wanted of ['', 'card', 'card:note', 'card:warning', 'list:steps']) {
+		if (!values.includes(wanted)) return `expected ${JSON.stringify(wanted)} in ${JSON.stringify(values)}`;
+	}
+	for (const unwanted of ['lead', 'narration', 'card:stat', 'page-break']) {
+		if (values.includes(unwanted)) return `${JSON.stringify(unwanted)} is still offered: ${JSON.stringify(values)}`;
+	}
+	return null;
+});
+
+await checkAsync('columns expose curated and runtime container styles and serialize their preset', async () => {
+	await mount(COLUMNS);
+	registerPreset({
+		value: 'cms:layout',
+		label: 'CMS Layout',
+		tier: 'style',
+		appliesTo: ['columns'],
+		targets: { web: 'native', print: 'native', slides: 'native' }
+	});
+	try {
+		editor.load(COLUMNS);
+		const select = card().querySelector('.columns-header nui-select');
+		const values = [...select.querySelector('select').options].map(option => option.value);
+		for (const wanted of ['', 'card', 'band', 'cms:layout']) {
+			if (!values.includes(wanted)) return `expected ${wanted} in ${JSON.stringify(values)}`;
+		}
+		select.setValue('band');
+		let line = serialize().split('\n').find(candidate => candidate.startsWith('<!-- mb:columns'));
+		if (!line?.includes('preset=band')) return `the built-in columns style was not serialized: ${line}`;
+		select.setValue('cms:layout');
+		line = serialize().split('\n').find(candidate => candidate.startsWith('<!-- mb:columns'));
+		if (!line?.includes('preset=cms:layout')) return `the runtime columns style was not serialized: ${line}`;
+		return null;
+	} finally {
+		try { unregisterPreset('cms:layout'); } catch { /* already removed by the check */ }
+	}
+});
+
+await checkAsync('changing media shape preserves the current preset through the custom hatch', async () => {
+	await mount(MEDIA_SINGLE);
+	editor.openMediaLibrary = async () => [{ src: '../NUI/assets/pattern_1.png', label: 'Second' }];
+	const browse = [...card().querySelectorAll('.media-controls nui-button')]
+		.find(host => host.querySelector('nui-icon')?.getAttribute('name') === 'folder');
+	if (!browse) return 'the media library button is missing';
+	browse.click();
+	await waitFor(() => card().querySelectorAll('.media-thumb').length === 2, 'the second media plate');
+	const line = blockLine(serialize());
+	if (!line.includes('preset=image:left')) return `the media shape refresh discarded the preset: ${line}`;
+	const custom = card().querySelector('.block-preset-input');
+	if (!custom || custom.value !== 'image:left' || custom.style.display === 'none') {
+		return 'the preserved preset is not visible in the custom preset field';
+	}
+	return null;
+});
+
+await checkAsync('a preset registered at runtime appears on the next render, and unregistering removes it', async () => {
+	await mount(PLAIN);
+	registerPreset({
+		value: 'cms:callout',
+		label: 'CMS Callout',
+		tier: 'style',
+		group: 'CMS',
+		appliesTo: ['block'],
+		targets: { web: 'native', print: 'native', slides: 'native' }
+	});
+	try {
+		editor.load(PLAIN);
+		if (!styleValues().includes('cms:callout')) return `the registered preset is missing: ${JSON.stringify(styleValues())}`;
+		unregisterPreset('cms:callout');
+		editor.load(PLAIN);
+		if (styleValues().includes('cms:callout')) return 'the unregistered preset is still offered';
+		return null;
+	} finally {
+		try { unregisterPreset('cms:callout'); } catch { /* already removed by the check */ }
+	}
+});
+
+await checkAsync('a hero media block offers runtime media registrations beside its own arrangements', async () => {
+	await mount(HERO);
+	registerPreset({
+		value: 'cms:hero-frame',
+		label: 'CMS Hero Frame',
+		tier: 'style',
+		appliesTo: ['media'],
+		targets: { web: 'native', print: 'native', slides: 'native' }
+	});
+	try {
+		editor.load(HERO);
+		const values = styleValues();
+		if (!values.includes('cms:hero-frame')) return `the registered media preset is missing: ${JSON.stringify(values)}`;
+		if (!values.includes('gallery:row')) return `the hero's own arrangement is gone: ${JSON.stringify(values)}`;
+		return null;
+	} finally {
+		try { unregisterPreset('cms:hero-frame'); } catch { /* already removed by the check */ }
+	}
+});
+
+await checkAsync('a runtime preset label is inserted as text, never as markup', async () => {
+	await mount(PLAIN);
+	const label = '<img src="x" onerror="globalThis.__bePwned = true">';
+	registerPreset({
+		value: 'cms:label',
+		label,
+		tier: 'style',
+		appliesTo: ['block'],
+		targets: { web: 'native', print: 'native', slides: 'native' }
+	});
+	try {
+		editor.load(PLAIN);
+		const select = card().querySelector('.block-card-header nui-select select');
+		const option = [...select.options].find(o => o.value === 'cms:label');
+		if (!option) return `the preset is missing: ${JSON.stringify([...select.options].map(o => o.value))}`;
+		if (option.textContent !== label) return `the label was altered: ${JSON.stringify(option.textContent)}`;
+		if (select.querySelector('img')) return 'the label was parsed as markup';
+		if (globalThis.__bePwned) return 'the label executed';
+		return null;
+	} finally {
+		try { unregisterPreset('cms:label'); } catch { /* already removed by the check */ }
+	}
+});
+
+// ── projection health ───────────────────────────────────────────────────────
+await checkAsync('diagnose() reports the current document for a valid profile', async () => {
+	await mount(['<!-- mb:block preset=cms:unknown -->', 'Text.', '<!-- mb:/block -->'].join('\n'));
+	const report = editor.diagnose('web');
+	if (report.profile !== 'web') return `expected profile "web", got ${JSON.stringify(report.profile)}`;
+	if (!report.summary || typeof report.summary.errors !== 'number') return 'the report has no numeric summary';
+	if (!Array.isArray(report.items) || report.items.length === 0) return 'the unknown preset produced no items';
+	if (!report.items.some(item => item.code === 'unknown-preset')) return `no unknown-preset item: ${JSON.stringify(report.items.map(i => i.code))}`;
+	return null;
+});
+
+await checkAsync('diagnose() with an unknown profile surfaces the engine RangeError', async () => {
+	await mount(PLAIN);
+	let threw = null;
+	try { editor.diagnose('pdf'); } catch (err) { threw = err; }
+	if (!(threw instanceof RangeError)) return `expected a RangeError, got ${threw && threw.name}`;
+	return null;
+});
+
+await checkAsync('the health badge follows the document', async () => {
+	await mount(PLAIN);
+	const badge = editor.querySelector('[data-be="health"]');
+	if (!badge) return 'the health badge is missing';
+	if (badge.classList.contains('is-warn')) return 'a clean document shows a warning badge';
+	if (badge.dataset.beHealth !== '0') return `expected a count of 0, got ${badge.dataset.beHealth}`;
+	editor.load(['<!-- mb:block preset=cms:unknown -->', 'Text.', '<!-- mb:/block -->'].join('\n'));
+	const after = editor.querySelector('[data-be="health"]');
+	if (!after.classList.contains('is-warn')) return 'a document with an unknown preset shows no warning badge';
+	if (!(Number(after.dataset.beHealth) > 0)) return `expected a positive count, got ${after.dataset.beHealth}`;
+	return null;
+});
+
+await checkAsync('the diagnostics dialog lists codes and messages, switches target, and states a clean document', async () => {
+	await mount(['<!-- mb:block preset=cms:unknown -->', 'Text.', '<!-- mb:/block -->'].join('\n'));
+	editor.querySelector('[data-be="health"] button').click();
+	await waitFor(() => document.querySelector('nui-dialog .be-diag-summary'), 'the diagnostics dialog');
+	const summary = document.querySelector('nui-dialog .be-diag-summary').textContent;
+	if (!summary.includes('WEB')) return `expected the web summary, got ${JSON.stringify(summary)}`;
+	const badges = [...document.querySelectorAll('nui-dialog .be-diag-badge')].map(el => el.textContent);
+	if (!badges.includes('unknown-preset')) return `expected an unknown-preset badge, got ${JSON.stringify(badges)}`;
+	if (!document.querySelector('nui-dialog .be-diag-msg')?.textContent) return 'the items carry no message';
+
+	const slides = [...document.querySelectorAll('nui-dialog nui-button button')].find(button => button.textContent.trim() === 'Slides');
+	if (!slides) return 'the dialog has no Slides target';
+	slides.click();
+	await tick();
+	const next = document.querySelector('nui-dialog .be-diag-summary').textContent;
+	if (!next.includes('SLIDES')) return `the target did not switch: ${JSON.stringify(next)}`;
+
+	const dialog = document.querySelector('nui-dialog');
+	dialog.close('close');
+	await tick(500);
+
+	editor.load(PLAIN);
+	editor.querySelector('[data-be="health"] button').click();
+	await waitFor(() => document.querySelector('nui-dialog .be-diag-empty'), 'the clean state');
+	if (!document.querySelector('nui-dialog .be-diag-empty').textContent) return 'the clean state carries no text';
+	document.querySelector('nui-dialog').close('close');
+	await tick(500);
+	return null;
+});
+
+// ── report ──────────────────────────────────────────────────────────────────
+const list = document.getElementById('results');
+for (const r of results) {
+	const li = document.createElement('li');
+	li.className = r.ok ? 'pass' : 'fail';
+	li.textContent = r.name + (r.detail ? ' — ' + r.detail : '');
+	list.appendChild(li);
+}
+const failed = results.filter(r => !r.ok).length;
+const summary = document.getElementById('summary');
+summary.textContent = failed
+	? `${failed} of ${results.length} checks FAILED`
+	: `all ${results.length} checks passed`;
+summary.className = failed ? 'fail' : 'pass';
+document.documentElement.dataset.result = failed ? 'fail' : 'pass';
+document.documentElement.dataset.total = String(results.length);
+document.documentElement.dataset.failed = String(failed);
+globalThis.__regression = { total: results.length, failed, results };
+</script>
+</body>
+</html>

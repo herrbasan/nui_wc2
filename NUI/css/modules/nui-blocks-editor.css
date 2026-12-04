@@ -1840,3 +1840,122 @@ nui-blocks-editor .var-raw.invalid {
 nui-blocks-editor .var-scalar-input {
 	font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
+
+/* ── Block attributes that are not body content ─────────────────────────────
+   One strip above the prose: the semantic role every prose/card block may carry
+   (role= is an attribute, not a style — it can sit beside preset=card:note), and
+   the speaker a narration block adds. The speaker field is hidden by the card when
+   the block is not narration, so the strip never grows a control the block cannot
+   use. */
+nui-blocks-editor .block-attrs-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--nui-space-quarter) var(--nui-space-half);
+	margin-bottom: var(--nui-space-half);
+}
+
+nui-blocks-editor .block-attrs-row nui-select.block-role-select {
+	flex: 0 0 auto;
+	min-width: 8rem;
+}
+
+nui-blocks-editor .block-speaker-field {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+
+nui-blocks-editor .block-speaker-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+	font-size: var(--font-size-xsmall);
+}
+
+/* The mic in a leaf card's header is the narration switch; active is the delivery
+   state, so the control and the card's accent edge say the same thing. */
+nui-blocks-editor .block-header-right nui-button[state="active"] {
+	color: var(--color-highlight);
+}
+
+/* ── Projection health ───────────────────────────────────────────────────────
+   The badge sits with the other document actions and reads the current target.
+   A warning state is a colour and an icon, never the only signal — the count is in
+   the label. */
+nui-blocks-editor [data-be="health"] nui-icon {
+	width: 1rem;
+	height: 1rem;
+}
+
+nui-blocks-editor [data-be="health"].is-warn {
+	color: var(--palette-mark);
+	border-color: var(--palette-mark);
+}
+
+/* The diagnostics dialog lives on document.body (nui.components.dialog.page), so
+   its rules are scoped to its own class, not to nui-blocks-editor. */
+.be-diag-dialog {
+	width: min(720px, 94vw);
+}
+
+.be-diag {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-half);
+}
+
+.be-diag-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+}
+
+.be-diag-summary {
+	margin: 0;
+	color: var(--text-color-dim);
+	font-size: var(--font-size-small);
+}
+
+.be-diag-empty {
+	margin: 0;
+	padding: var(--nui-space);
+	text-align: center;
+	color: var(--text-color-dim);
+}
+
+.be-diag-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+}
+
+.be-diag-item {
+	display: flex;
+	align-items: baseline;
+	gap: var(--nui-space-half);
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	background: var(--color-shade1);
+	border-left: 3px solid var(--border-shade3);
+	border-radius: var(--border-radius1);
+}
+
+.be-diag-item.is-error { border-left-color: var(--palette-alert); }
+.be-diag-item.is-warning { border-left-color: var(--palette-mark); }
+.be-diag-item.is-info { border-left-color: var(--palette-gray); }
+
+.be-diag-badge {
+	flex: none;
+	font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.be-diag-msg {
+	min-width: 0;
+}

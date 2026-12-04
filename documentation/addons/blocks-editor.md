@@ -80,10 +80,17 @@ editor.load('# Hello\n\nmd-blocks text');   // load from markdown text
 editor.load(docModel);                       // or a parsed doc model (cloned)
 editor.loadUrl(url)                         // fetch + load (host decides sources)
 const md = editor.serialize();               // document as md-blocks text
+const report = editor.diagnose('web');       // projection health — 'web' | 'print' | 'slides'
 editor.openMediaLibrary = pickerFn;          // optional: host media browse (see Media)
 editor.resolveThumb = thumbFn;              // optional: (src, size) -> URL, size = 'thumb' | 'full'
 editor.destroy();                            // release window listeners / preview window
 ```
+
+`diagnose(profile)` runs the document **as `serialize()` returns it** through
+`NUI/md-blocks-diagnostics.js` and returns `{ profile, summary: { errors, warnings, info }, items }`.
+An unknown profile throws that engine's `RangeError` — the editor does not second-guess
+what a profile is. The header's health badge shows the same report for the selected
+target and refreshes on every change.
 
 ### Media paths are relative to the document, never to the page
 
@@ -140,19 +147,54 @@ for hosts that have a file store and want the dialog for free — see
   band/bleed/inverted). Unmodelled profile presets are preserved verbatim, never rewritten.
 - **Blocks** — insert palette fixes a block's type at creation (prose, narration, cards,
   media figure, media player, link/CTA, table, code, columns, var). Types are derived
-  structurally on load and never converted. Every block carries a style select
+  structurally on load and body edits never retype them; only the explicit narration mic
+  changes that declared kind. Every block carries a style select
   with an escape hatch (`Custom preset…`) validating against the spec grammar
   `family[:modifier[:variant]]`, so documents carrying profile tokens open without loss.
   A hero section is the one case where the type is not read off the block alone: a
   `preset=cover` section types its own sole block as media, because a fresh hero
   has no media yet and an empty body would otherwise derive as prose. The signal
   is the section's own preset, so it survives a reload (`_type` is session-only).
-- **Narration** — a `preset=narration` block is delivery text (MD-Blocks spec §5.2):
-  spoken, not shown. It is prose-shaped, so the palette creates a Prose block wearing
-  the preset rather than a new type. The style select offers it, the empty hint reads
-  "The words to speak, verbatim…", and the card marks itself — a left accent edge and
-  a `Delivery text — spoken, not shown on the slide` line — because nothing in the
-  words themselves says the slide will withhold them. Several narrations per section
+- **Style menus are curated, and resolved at render time.** Every list is read from
+  `NUI/md-blocks-registry.js` when a card is built — never frozen at module load — so a
+  preset an adopter registers with `registerPreset()` appears on the next render, with no
+  module reimport, and `unregisterPreset()` takes it away again. The offered sets are the
+  same working sets Doc Studio offers: columns containers `card` / `band`, block and column
+  `card` / `card:note` /
+  `card:warning` (plus `list:steps` for a prose block), table `table:clean` /
+  `table:clean:fit` / `table:specs`, link `link:cta` / `link:download`, player `player`,
+  and for media the single-image set (`image:hero:bleed` and the floats) or the gallery
+  set (`gallery` / `gallery:featured` / `gallery:mosaic` / `gallery:row` /
+  `gallery:masonry`) depending on how many plates the block holds. A hero's media block
+  offers its cover arrangements (`Auto`, `gallery:row`) **plus** every runtime
+  registration applicable to `media` — a hero's block is still a media block, and an
+  override of `gallery:row` replaces that row rather than duplicating it. A built-in
+  outside its set is deliberately not offered — `lead` changes nothing here. Two things
+  are never hidden by the curation: a token the loaded document already carries (it shows
+  through the custom hatch, editable), and anything registered at runtime (appended
+  whatever the set says). Section options compose the canonical band tokens
+  (`band`, `band:bleed`, `band:inverted`, `band:inverted:bleed`).
+- **Role** — `role=note|warning` is a block attribute, not a preset: it says what the
+  content IS, where `card:note` says how it is dressed, and the two may sit on one block.
+  Prose/card cards carry a Default / Note / Warning control; choosing Default removes the
+  attribute rather than writing `role=""`. A `role=` on a media, player, link or code
+  block is preserved verbatim through every edit (those cards have no role control). A
+  value outside the two legal ones still opens — it joins the list so the document is
+  shown as authored, and the diagnostics badge reports it.
+- **Narration** — delivery text (MD-Blocks spec §5.2): spoken, not shown. The clean form
+  is `kind=narration` plus `speaker=<id>`; the legacy `preset=narration` and
+  `preset=narration:<speaker>` forms still open, and the **first edit of such a card**
+  rewrites it to the clean form (kind, speaker, no `preset=narration*`; `name=` and
+  `audio=` are the author's and are never touched). Loading alone rewrites nothing. The
+  palette creates `kind=narration`, never the legacy preset, and the style menus do not
+  offer `narration` as a style — it is a kind, toggled by the mic in the card header. A
+  narration card always renders as prose (its body shape never retypes it), shows the
+  delivery state for either form, and carries a **Speaker** field that writes `speaker=`.
+  Turning the mic off removes `kind`, `speaker`, `name` and `audio` — the parser reports
+  those on a non-narration block as an error, so they cannot be left behind. The empty
+  hint reads "The words to speak, verbatim…", and the card marks itself — a left accent
+  edge and a `Delivery text — spoken, not shown on the slide` line — because nothing in
+  the words themselves says the slide will withhold them. Several narrations per section
   are legal (§5.2): source order is delivery order, and the editor does not “fix” them
   to one per section. `nui-slides` reads them via `narration()` and
   `nui-slide-change.detail.narration`.
@@ -228,6 +270,12 @@ for hosts that have a file store and want the dialog for free — see
   to `src`.
 - **Frontmatter** — shape-driven structured editor (strings, dates, numbers,
   booleans, tag lists, maps, entry tables) plus a raw YAML mode with round-trip parsing.
+- **Projection health** — a health button beside *Copy Markdown* runs
+  `diagnoseDocument()` over the current document for the selected target (Web / Print /
+  Slides) and shows the count; the dialog lists every item with its code and message, and
+  says so plainly when a target is clean. The badge refreshes on every change, so it
+  always describes what `serialize()` would return right now. The same report is
+  available programmatically as `editor.diagnose(profile)`.
 - **Preview** — inline split (draggable divider, keyboard resizable), hidden, or
   a separate browser window kept in sync on every change.
 
