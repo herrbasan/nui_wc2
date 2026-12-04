@@ -992,6 +992,7 @@ nui-doc-studio nui-button[size="small"] button {
    but a document sheet wider than ~54rem produces unreadable line lengths. */
 nui-doc-studio[data-nds-profile="web"] .nds-surface {
 	box-sizing: border-box;
+	--nui-md-bleed: var(--nui-space-triple);
 	max-width: min(var(--nui-md-content-maxwidth, var(--space-page-maxwidth)), 54rem);
 	padding: var(--nui-space-double) var(--nui-space-triple) var(--nui-space-triple);
 	background: light-dark(var(--color-base), var(--color-shade1));
@@ -1305,6 +1306,7 @@ nui-doc-studio[data-nds-profile="print"] .nds-canvas-wrap {
 
 nui-doc-studio[data-nds-profile="print"] .nds-surface {
 	--nui-md-content-maxwidth: 44rem;
+	--nui-md-bleed: var(--nui-space-double);
 	background: var(--color-shade1);
 	padding: var(--nui-space-double);
 	border: var(--border-thickness) solid var(--border-shade2);
@@ -1329,6 +1331,7 @@ nui-doc-studio[data-nds-profile="slides"] .nds-surface {
 nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section {
 	counter-increment: nds-slide;
 	container: nds-slide / inline-size;
+	--nui-md-bleed: var(--nui-space-double);
 	min-height: 56.25cqw;
 	/* border-box, so the padding is inside the 16:9 box: content-box would add
 	   the padding on top of the min-height and stretch the card out of ratio. */
