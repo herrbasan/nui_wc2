@@ -686,8 +686,18 @@ function serializeDocumentDetailed(surface, context) {
 	}
 
 	if (!isStructuredDocument(context.doc) && !surface.querySelector('.nui-blocks-main')) {
-		const body = normalizeEol(domToMarkdown(surface), context.eol);
-		return { markdown: withFrontmatter(context, body), edited: true, losses: [] };
+		if (!surface.querySelector('.nui-blocks-section, .nui-blocks-columns, .nui-blocks-block, .nui-blocks-var')) {
+			const body = normalizeEol(domToMarkdown(surface), context.eol);
+			return { markdown: withFrontmatter(context, body), edited: true, losses: [] };
+		}
+		const losses = [];
+		const elements = context.indexElements(surface);
+		const entries = collectDomEntries(surface, context);
+		const parts = entries
+			.map(item => serializeDomEntry(item, 'm0/s0', surface, context, elements, losses))
+			.filter(Boolean);
+		const body = parts.join(context.eol + context.eol);
+		return { markdown: withFrontmatter(context, body), edited: true, losses };
 	}
 
 	const losses = [];

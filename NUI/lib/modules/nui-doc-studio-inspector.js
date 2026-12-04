@@ -26,6 +26,7 @@ const COL_PRESETS = presetsFor('col');
 const BLOCK_PRESETS = presetsFor('block');
 const MEDIA_PRESETS = presetsFor('media');
 const COLUMNS_PRESETS = presetsFor('columns');
+const TABLE_PRESETS = presetsFor('table');
 
 const ROLE_OPTIONS = [
 	{ value: '', label: 'None' },
@@ -897,6 +898,15 @@ function renderTable(doc, selection, callbacks) {
 	}));
 	group.appendChild(actions);
 
+	if (selection.canPromoteToBlock && typeof callbacks.onPreset === 'function') {
+		group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
+			value: currentPreset(selection),
+			options: TABLE_PRESETS,
+			ariaLabel: 'Table style preset',
+			onChange: value => callbacks.onPreset(value)
+		})));
+	}
+
 	return group;
 }
 
@@ -950,6 +960,22 @@ function renderLeaf(doc, selection, callbacks) {
 			ariaLabel: 'Block type',
 			onChange: value => callbacks.onConvert(value)
 		})));
+		if (selection.canPromoteToBlock && typeof callbacks.onPreset === 'function') {
+			group.appendChild(makeField(doc, 'Style', makeSelect(doc, {
+				value: currentPreset(selection),
+				options: BLOCK_PRESETS,
+				ariaLabel: 'Block style preset',
+				onChange: value => callbacks.onPreset(value)
+			})));
+		}
+		if (selection.canPromoteToBlock && typeof callbacks.onAttr === 'function') {
+			group.appendChild(makeField(doc, 'Role', makeSelect(doc, {
+				value: attrValue(selection, 'role'),
+				options: ROLE_OPTIONS,
+				ariaLabel: 'Block semantic role',
+				onChange: value => callbacks.onAttr('role', value)
+			})));
+		}
 	} else {
 		group.appendChild(makeNote(doc, 'A divider has no type of its own.'));
 	}

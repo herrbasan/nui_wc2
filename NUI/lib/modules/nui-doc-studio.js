@@ -1488,6 +1488,10 @@ function setupStudio(host) {
 		if (kind === 'table') selection.tableInfo = readTableInfo(element);
 		if (kind === 'var') selection.varInfo = readVarInfo(element);
 		if (kind === 'pre') selection.codeLang = readCodeLang(element);
+		if ((kind === 'table' || kind === 'p' || /^h[1-6]$/.test(kind) || kind === 'ul' || kind === 'ol' || kind === 'blockquote')
+			&& !element.closest('.nui-blocks-block')) {
+			selection.canPromoteToBlock = true;
+		}
 		if (kind !== 'section' && kind !== 'columns' && kind !== 'var' && kind !== 'pre') {
 			const links = readLinksInfo(element);
 			if (links.length) selection.links = links;
@@ -2420,18 +2424,61 @@ function setupStudio(host) {
 		emitChange('delete');
 	}
 
+	function promoteLeafToBlock(element) {
+		const wrapper = doc.createElement('div');
+		wrapper.className = 'nui-blocks-block';
+		wrapper.setAttribute('data-nde-kind', 'block');
+		element.removeAttribute('data-mb-path');
+		element.removeAttribute('data-nde-object-selected');
+		element.removeAttribute('data-nde-hover-target');
+		element.parentElement.insertBefore(wrapper, element);
+		wrapper.appendChild(element);
+		return wrapper;
+	}
+
+	function isBarePromotableLeaf(element) {
+		const kind = classifyStudioNode(element);
+		return Boolean(kind
+			&& (kind === 'table' || kind === 'p' || /^h[1-6]$/.test(kind) || kind === 'ul' || kind === 'ol' || kind === 'blockquote')
+			&& !element.closest('.nui-blocks-block'));
+	}
+
 	const inspectorCallbacks = {
 		onPreset(value) {
-			const element = requireSelectedElement();
+			let element = requireSelectedElement();
 			flushInput();
+			let promoted = false;
+			if (value && isBarePromotableLeaf(element)) {
+				element = promoteLeafToBlock(element);
+				promoted = true;
+			}
 			applyNodePreset(element, value, sourceContext);
-			commitMutation('preset');
+			if (promoted) {
+				pushHistory();
+				selectNode({ element });
+				paintSelection();
+				emitChange('preset');
+			} else {
+				commitMutation('preset');
+			}
 		},
 		onAttr(key, value) {
-			const element = requireSelectedElement();
+			let element = requireSelectedElement();
 			flushInput();
+			let promoted = false;
+			if (value && isBarePromotableLeaf(element)) {
+				element = promoteLeafToBlock(element);
+				promoted = true;
+			}
 			applyNodeAttr(element, key, value, sourceContext);
-			commitMutation('attr');
+			if (promoted) {
+				pushHistory();
+				selectNode({ element });
+				paintSelection();
+				emitChange('attr');
+			} else {
+				commitMutation('attr');
+			}
 		},
 		onColumns(options) {
 			const element = requireSelectedElement('columns');

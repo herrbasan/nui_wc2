@@ -1408,6 +1408,32 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	check('applying a style or role to a bare prose paragraph promotes it to an explicit mb:block and undoes cleanly', () => {
+		const raw = 'First bare paragraph.\n\nSecond bare paragraph.\n';
+		const host = mount(raw);
+		const surface = surfaceOf(host);
+		const first = [...surface.querySelectorAll('p')].find(p => p.textContent.includes('First bare'));
+		if (!first) return 'first bare paragraph not found';
+		host.selectNode({ element: first });
+		const insp = inspectorOf(host);
+		const roleSelect = insp.querySelector('select[aria-label="Block semantic role"]');
+		if (!roleSelect) return 'bare prose inspector did not offer Block semantic role';
+		roleSelect.value = 'warning';
+		roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+		const promotedMd = host.serializeDetailed().markdown;
+		if (!promotedMd.includes('<!-- mb:block role=warning -->')) {
+			return `expected promoted mb:block with role=warning, got:\n${promotedMd}`;
+		}
+		if (!promotedMd.includes('Second bare paragraph.')) {
+			return `sibling bare paragraph lost after promotion:\n${promotedMd}`;
+		}
+		host.undo();
+		const undoneMd = host.serializeDetailed().markdown;
+		if (undoneMd.includes('mb:block')) return `undo did not restore bare prose:\n${undoneMd}`;
+		return null;
+	});
+
 	for (const pending of pendingChecks) {
 		try {
 			const problem = await pending.fn();
