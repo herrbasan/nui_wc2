@@ -120,6 +120,8 @@ There is currently **no shared registry**. Five places each maintain a different
 
 ## 5. Recommended Execution Order
 
+> **Editor parity policy (2026-12-04):** `nui-blocks-editor` (structured card editor, used by `nMarkdownViewer`) and `nui-doc-studio` (WYSIWYG canvas) are developed **in sync** against `NUI/md-blocks-registry.js` and `NUI/md-blocks-diagnostics.js`. The first canvas attempt (`nui-doc-editor`) is approved for retirement (shared core modules `nui-doc-layout.js`, `nui-doc-inline.js`, and `nui-doc-commands.js` remain).
+
 1. **Define the canonical capability registry** (one machine-readable module/JSON in `NUI/` describing core kinds, roles, core preset, workflow extensions, style extensions, and Web/Print/Slides fallbacks).
 2. **Wire Doc Studio + renderer + conformance tests to the registry** so drift becomes impossible and both editors stop hardcoding lists.
 3. **Apply minimal additive spec cleanup** (explicit `kind=media` / `kind=narration`, `role=note|warning`, speaker out of `preset`) while keeping legacy readers compatible.
