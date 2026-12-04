@@ -37,7 +37,7 @@ const BLOCK_PRESETS = pickPresets('block', ['card', 'card:note', 'card:warning',
 const COLUMNS_PRESETS = pickPresets('columns', ['card', 'band'], 'Default');
 const TABLE_PRESETS = pickPresets('table', ['table:clean', 'table:clean:fit', 'table:specs'], 'Default Grid');
 const OL_PRESETS = pickPresets('list', ['list:steps'], 'Default List');
-const SINGLE_IMAGE_PRESETS = pickPresets('media', ['image:hero', 'image:contain', 'image:left', 'image:right'], 'Default');
+const SINGLE_IMAGE_PRESETS = pickPresets('media', ['image:left', 'image:right', 'image:left:small', 'image:right:small'], 'Default');
 const GALLERY_PRESETS = pickPresets('media', ['gallery', 'gallery:featured', 'gallery:mosaic', 'gallery:row', 'gallery:masonry'], 'Default Grid');
 const PLAYABLE_PRESETS = pickPresets('media', ['player'], 'Plain Link');
 

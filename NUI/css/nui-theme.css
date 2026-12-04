@@ -7650,7 +7650,7 @@ nui-markdown :is(h1, h2, h3, h4, h5, h6) img {
 	font-size: var(--font-size-base);
 	line-height: 1.6;
 }
-@container doc (max-width: 40rem) {
+@container doc (max-width: 30rem) {
 	.nui-blocks-media:is(.nui-variant-left, .nui-variant-right) > :first-child {
 		float: none;
 		width: 100%;
