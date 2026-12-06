@@ -1342,7 +1342,7 @@ function markdownCore(md) {
 			const cells = splitCells(row).map((c, i) => `<td${alignAttr(i)}>${c}</td>`).join('');
 			return `<tr>${cells}</tr>`;
 		}).join('');
-		return `<table class="nui-table"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+		return `<table class="nui-table"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table>\n`;
 	});
 
 	// Inline code spans -> tokens so the emphasis/bold/strike regexes below cannot
