@@ -40,6 +40,7 @@ import {
 	buildStudioTree,
 	canMoveNode,
 	classifyStudioNode,
+	createMediaPlaceholder,
 	deleteNode,
 	describeStudioNode,
 	duplicateNode,
@@ -89,6 +90,31 @@ const TOGGLE_COMMANDS = ['strong', 'em', 'del', 'code'];
 // means the same node everywhere a document can be inserted into. The picker
 // module owns the list; this is the studio's name for it.
 const INSERT_ITEMS = STUDIO_LIBRARY;
+
+// A slide is a canvas, not a stretchy box: content is laid out at a fixed logical
+// size and the whole canvas is scaled to fit, so a slide keeps its proportions and
+// its composition at every pane width. Same logical size the `nui-slides` deck uses.
+const SLIDE_CANVAS = Object.freeze({ w: 1280, h: 720 });
+
+// Print sheets, in millimetres, portrait. Orientation swaps them.
+const PAPER_SIZES = Object.freeze({
+	a3: Object.freeze({ label: 'A3', w: 297, h: 420 }),
+	a4: Object.freeze({ label: 'A4', w: 210, h: 297 }),
+	a5: Object.freeze({ label: 'A5', w: 148, h: 210 }),
+	letter: Object.freeze({ label: 'Letter', w: 215.9, h: 279.4 }),
+	legal: Object.freeze({ label: 'Legal', w: 215.9, h: 355.6 }),
+	tabloid: Object.freeze({ label: 'Tabloid', w: 279.4, h: 431.8 })
+});
+
+// Room the structure gutter needs beside the surface, so a scaled-to-fit sheet never
+// covers the lanes.
+const PROFILE_LANE = 118;
+
+// How far the selection ring stands off the block. The sides get more than the
+// top and bottom because text starts at the block's own edge: a ring at the same
+// distance all round reads as touching the first and last glyph.
+const RING_PAD_X = 10;
+const RING_PAD_Y = 4;
 
 const elementKeys = new WeakMap();
 let elementKeySeq = 0;
@@ -163,9 +189,20 @@ function setupStudio(host) {
 	let lastLossSignature = '';
 	let destroyed = false;
 	let resizeState = null;
-	let settings = { fixedWidth: false, docWidth: 54 };
+	let settings = {
+		fixedWidth: false,
+		docWidth: 54,
+		insertLine: true,
+		selectionRing: true,
+		structureGutter: true,
+		paper: 'a4',
+		orientation: 'portrait',
+		zoom: 'fit-width'
+	};
+	let surfaceScale = 1;
 	let settingsSeq = 0;
 	let activeGap = null;
+	let ringReveal = null;
 	let gapFrame = 0;
 	let gapPointerEvent = null;
 	let gutterBars = [];
@@ -258,6 +295,82 @@ function setupStudio(host) {
 	const diagButton = iconButton('check_circle', 'Projection diagnostics', () => openDiagnosticsDialog());
 	diagButton.button.classList.add('nds-diag-btn');
 
+	// Everything about how the sheet is shown lives in one popover rather than in the bar:
+	// a zoom dropdown in the bar stretched across it and pushed the other controls out.
+	// Web is fluid and has nothing to configure, so the trigger is hidden there.
+	const viewButton = doc.createElement('nui-button');
+	viewButton.setAttribute('size', 'small');
+	viewButton.setAttribute('variant', 'icon');
+	viewButton.className = 'nds-view-trigger';
+	const viewTrigger = doc.createElement('button');
+	viewTrigger.type = 'button';
+	viewTrigger.className = 'nds-icon-btn';
+	viewTrigger.setAttribute('aria-label', 'View options');
+	viewTrigger.setAttribute('title', 'View options');
+	viewTrigger.appendChild(icon(doc, 'aspect_ratio'));
+	viewButton.appendChild(viewTrigger);
+
+	const viewPopover = doc.createElement('nui-popover');
+	viewPopover.className = 'nds-view-popover';
+	viewPopover.setAttribute('aria-label', 'View options');
+	viewPopover.setAttribute('placement', 'bottom');
+
+	function viewSelect(ariaLabel, entries) {
+		const wrap = doc.createElement('nui-select');
+		wrap.setAttribute('size', 'small');
+		const select = doc.createElement('select');
+		select.setAttribute('aria-label', ariaLabel);
+		for (const [value, text] of entries) {
+			const option = doc.createElement('option');
+			option.value = value;
+			option.textContent = text;
+			select.appendChild(option);
+		}
+		wrap.appendChild(select);
+		return { wrap, select };
+	}
+
+	function viewRow(label, control) {
+		const row = make(doc, 'div', 'nds-view-row');
+		const lab = doc.createElement('label');
+		lab.className = 'nds-view-label';
+		lab.textContent = label;
+		row.append(lab, control);
+		return row;
+	}
+
+	const zoomControl = viewSelect('Zoom', [
+		['fit-width', 'Fit width'],
+		['fit-height', 'Fit height'],
+		['50', '50%'],
+		['75', '75%'],
+		['100', '100%'],
+		['125', '125%'],
+		['150', '150%'],
+		['200', '200%']
+	]);
+	const paperControl = viewSelect('Paper size', Object.entries(PAPER_SIZES)
+		.map(([key, size]) => [key, `${size.label} · ${size.w}×${size.h}`]));
+	const orientationControl = viewSelect('Orientation', [['portrait', 'Portrait'], ['landscape', 'Landscape']]);
+
+	viewPopover.append(
+		viewRow('Zoom', zoomControl.wrap),
+		viewRow('Paper size', paperControl.wrap),
+		viewRow('Orientation', orientationControl.wrap)
+	);
+
+	// The popover's own controls must not reach the host, where the embedding page reads
+	// them as document edits — the same leak the settings dialog stops.
+	on(viewPopover, 'nui-change', event => event.stopPropagation());
+	on(viewPopover, 'change', event => event.stopPropagation());
+
+	const zoomWrap = zoomControl.wrap;
+	const zoomSelect = zoomControl.select;
+	const paperWrap = paperControl.wrap;
+	const paperSelect = paperControl.select;
+	const orientationWrap = orientationControl.wrap;
+	const orientationSelect = orientationControl.select;
+
 	const sourceToggle = iconButton('code', 'Edit Markdown source', () => setSourceMode(!sourceMode));
 	sourceToggle.button.setAttribute('aria-pressed', 'false');
 
@@ -275,7 +388,7 @@ function setupStudio(host) {
 	});
 	inspectorToggle.button.setAttribute('aria-pressed', 'true');
 
-	topbarRight.append(profileGroup, diagButton.wrap, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap, topbarDivider3, settingsButton.wrap);
+	topbarRight.append(profileGroup, viewButton, viewPopover, diagButton.wrap, topbarDivider2, sourceToggle.wrap, inspectorToggle.wrap, topbarDivider3, settingsButton.wrap);
 
 	const workspace = make(doc, 'div', 'nds-workspace');
 
@@ -362,6 +475,14 @@ function setupStudio(host) {
 	surface.setAttribute('spellcheck', 'true');
 	surface.setAttribute('aria-label', 'Document');
 	overlayHost.appendChild(surface);
+	// Selection and hover rings live beside the surface, not on its nodes — see paintRings().
+	const rings = make(doc, 'div', 'nds-rings');
+	rings.setAttribute('data-nde-chrome', '');
+	rings.setAttribute('aria-hidden', 'true');
+	rings.style.setProperty('--nds-ring-pad-x', `${RING_PAD_X}px`);
+	rings.style.setProperty('--nds-ring-pad-y', `${RING_PAD_Y}px`);
+	overlayHost.appendChild(rings);
+	const ringNodes = [];
 	canvasWrap.appendChild(overlayHost);
 
 	const gapLine = make(doc, 'div', 'nds-gap-line');
@@ -409,6 +530,80 @@ function setupStudio(host) {
 	sourceEditor.hidden = true;
 	canvasWrap.appendChild(sourceEditor);
 
+	// ── media placeholder ──────────────────────────────────────────────────
+	//
+	// A media block is inserted empty, so it shows a placeholder with the two ways to
+	// fill it. The library is a host hook, exactly as `nui-blocks-editor` defines it:
+	// `studio.openMediaLibrary = async ({ multiple, filterType }) => [{ src, label }]`.
+	// Nothing is persisted by the studio — the src is written verbatim into the markdown.
+
+	function fillMediaPlaceholder(placeholder, { src, alt, local = false }) {
+		const figure = placeholder.closest('figure');
+		const plate = placeholder.parentElement;
+		if (!figure || !plate || !src) return;
+		const img = doc.createElement('img');
+		img.setAttribute('src', src);
+		img.setAttribute('alt', alt || '');
+		img.setAttribute('loading', 'lazy');
+		placeholder.remove();
+		plate.appendChild(img);
+		flushInput();
+		enhanceTables();
+		ensureTrailingSpace();
+		pushHistory();
+		selectNode({ element: figure });
+		paintSelection();
+		emitChange('insert');
+		if (local) showNotice('An uploaded image is session-only — its path will not survive a reload.');
+	}
+
+	function pickMediaFromDisk(placeholder) {
+		const input = doc.createElement('input');
+		input.type = 'file';
+		input.accept = 'image/*';
+		input.addEventListener('change', () => {
+			const file = input.files && input.files[0];
+			if (file) fillMediaPlaceholder(placeholder, { src: URL.createObjectURL(file), alt: file.name, local: true });
+		});
+		input.click();
+	}
+
+	function pickMediaFromLibrary(placeholder) {
+		if (typeof host.openMediaLibrary !== 'function') {
+			showNotice('No media library is wired — assign studio.openMediaLibrary to browse one.');
+			return;
+		}
+		Promise.resolve(host.openMediaLibrary({ multiple: false, filterType: 'image', title: 'Choose Image' }))
+			.then(entries => {
+				const entry = Array.isArray(entries) ? entries[0] : null;
+				if (entry && entry.src) fillMediaPlaceholder(placeholder, { src: entry.src, alt: entry.label || '' });
+			})
+			.catch(error => showNotice(`The media library failed: ${error && error.message ? error.message : error}`));
+	}
+
+	// A media block can arrive with an image that has no source — a document authored
+	// with `![alt]()`, or one inserted before this placeholder existed. Those become
+	// placeholders too, so the block is never a broken image.
+	function ensureMediaPlaceholders() {
+		for (const img of [...surface.querySelectorAll('figure.nui-blocks-media img')]) {
+			const src = img.getAttribute('src');
+			if (src && src.trim()) continue;
+			const placeholder = createMediaPlaceholder(doc);
+			img.replaceWith(placeholder);
+		}
+	}
+
+	on(surface, 'click', event => {
+		const button = event.target && event.target.closest && event.target.closest('[data-nds-media-action]');
+		if (!button || !surface.contains(button)) return;
+		const placeholder = button.closest('.nds-media-empty');
+		if (!placeholder) return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (button.getAttribute('data-nds-media-action') === 'upload') pickMediaFromDisk(placeholder);
+		else pickMediaFromLibrary(placeholder);
+	});
+
 	// ── settings dialog ─────────────────────────────────────────────────────
 	// An nui-dialog in page mode: the component builds the header (title +
 	// close), the scrollable main and the footer buttons from `data-buttons`,
@@ -424,6 +619,26 @@ function setupStudio(host) {
 	]));
 
 	const settingsBody = make(doc, 'div', 'nds-settings-body');
+
+	function settingsSwitch(label, key) {
+		const row = make(doc, 'div', 'nds-settings-row');
+		const wrap = doc.createElement('nui-checkbox');
+		wrap.setAttribute('variant', 'switch');
+		const input = doc.createElement('input');
+		input.type = 'checkbox';
+		input.id = `nds-${key}-${++settingsSeq}`;
+		const lab = doc.createElement('label');
+		lab.setAttribute('for', input.id);
+		lab.textContent = label;
+		wrap.append(input, lab);
+		row.appendChild(wrap);
+		on(input, 'change', () => {
+			settings[key] = input.checked;
+			applySettings();
+			syncSettingsControls();
+		});
+		return { row, input };
+	}
 
 	const fixedRow = make(doc, 'div', 'nds-settings-row');
 	const fixedSwitch = doc.createElement('nui-checkbox');
@@ -466,7 +681,36 @@ function setupStudio(host) {
 	resetButton.appendChild(resetInner);
 	resetRow.appendChild(resetButton);
 
-	settingsBody.append(fixedRow, fixedNote, widthRow, resetRow);
+	// The three canvas aids are what the eye has to parse while writing. Each one
+	// can go, and the document stays fully editable without it: the Object Path +
+	// and the slash menu both insert at the selection.
+	const aidsHeading = make(doc, 'p', 'nds-settings-heading');
+	aidsHeading.textContent = 'Canvas aids';
+
+	const insertLineSwitch = settingsSwitch('Hover insert line', 'insertLine');
+	const insertLineNote = make(doc, 'p', 'nds-settings-note');
+	insertLineNote.textContent = 'The + that appears under the block you point at. Off, the Object Path + and the slash menu still insert.';
+
+	const ringSwitch = settingsSwitch('Selection border', 'selectionRing');
+	const ringNote = make(doc, 'p', 'nds-settings-note');
+	ringNote.textContent = 'The grey ring around the selected object. Off, the Object Path and the inspector still name it.';
+
+	const gutterSwitch = settingsSwitch('Structure bars', 'structureGutter');
+	const gutterNote = make(doc, 'p', 'nds-settings-note');
+	gutterNote.textContent = 'The colour-coded lanes beside the canvas. Off, the outline tree still carries the structure.';
+
+	const printHeading = make(doc, 'p', 'nds-settings-heading');
+	printHeading.textContent = 'Print';
+
+	const printNote = make(doc, 'p', 'nds-settings-note');
+	printNote.textContent = 'Paper size and orientation live in the View options popover beside the profile switcher — next to the zoom they belong to.';
+
+	settingsBody.append(
+		fixedRow, fixedNote, widthRow,
+		aidsHeading, insertLineSwitch.row, insertLineNote, ringSwitch.row, ringNote, gutterSwitch.row, gutterNote,
+		printHeading, printNote,
+		resetRow
+	);
 	settingsDialogEl.appendChild(settingsBody);
 	host.appendChild(settingsDialogEl);
 
@@ -505,19 +749,129 @@ function setupStudio(host) {
 	on(pickerDialog, 'input', event => event.stopPropagation());
 	on(pickerDialog, 'nui-dialog-close', () => closePicker({ restoreCaret: true }));
 
+	let syncingControls = false;
+
+	// `nui-select` renders its own control, so writing the inner `select.value` leaves the
+	// visible button stale. setValue() updates both — and emits, hence the guard: a
+	// programmatic sync must not be read back as a user choice.
+	function setSelectValue(wrap, select, value) {
+		if (typeof wrap.setValue === 'function') wrap.setValue(value);
+		else select.value = value;
+	}
+
 	function syncSettingsControls() {
-		fixedInput.checked = settings.fixedWidth;
-		widthInput.value = String(settings.docWidth);
-		widthWrap.classList.toggle('is-disabled', !settings.fixedWidth);
-		widthInput.disabled = !settings.fixedWidth;
-		widthLabel.classList.toggle('is-disabled', !settings.fixedWidth);
+		syncingControls = true;
+		try {
+			fixedInput.checked = settings.fixedWidth;
+			widthInput.value = String(settings.docWidth);
+			widthWrap.classList.toggle('is-disabled', !settings.fixedWidth);
+			widthInput.disabled = !settings.fixedWidth;
+			widthLabel.classList.toggle('is-disabled', !settings.fixedWidth);
+			insertLineSwitch.input.checked = settings.insertLine;
+			ringSwitch.input.checked = settings.selectionRing;
+			gutterSwitch.input.checked = settings.structureGutter;
+			setSelectValue(paperWrap, paperSelect, settings.paper);
+			setSelectValue(orientationWrap, orientationSelect, settings.orientation);
+			setSelectValue(zoomWrap, zoomSelect, String(settings.zoom));
+		} finally {
+			syncingControls = false;
+		}
+	}
+
+	function paperBox() {
+		const size = PAPER_SIZES[settings.paper];
+		const landscape = settings.orientation === 'landscape';
+		return landscape ? { w: size.h, h: size.w } : { w: size.w, h: size.h };
+	}
+
+	// The logical width the current profile lays out at, in CSS px. 0 means the
+	// profile is fluid and must not be scaled.
+	function logicalWidth() {
+		if (profile === 'slides') return SLIDE_CANVAS.w;
+		if (profile === 'print') return (paperBox().w * 96) / 25.4;
+		return 0;
+	}
+
+	// The logical height one page or one slide occupies, in CSS px. 0 for a fluid profile.
+	function logicalHeight() {
+		if (profile === 'slides') return SLIDE_CANVAS.h;
+		if (profile === 'print') return (paperBox().h * 96) / 25.4;
+		return 0;
+	}
+
+	// A fixed-size profile lays out at its true size and is scaled to fit the canvas —
+	// down or up, because "fit" means fill the viewport. `zoom` (not `transform`) because
+	// it shrinks the layout box too, so the canvas never scrolls sideways.
+	// `getBoundingClientRect` reports the scaled rect while `getComputedStyle` still
+	// reports unscaled lengths, hence `cssPx`.
+	function applySurfaceScale() {
+		const logicalW = logicalWidth();
+		const logicalH = logicalHeight();
+		if (!logicalW) {
+			surfaceScale = 1;
+			surface.style.removeProperty('zoom');
+			surface.style.removeProperty('margin-left');
+			surface.style.removeProperty('margin-right');
+			return;
+		}
+		const wrapRect = canvasWrap.getBoundingClientRect();
+		let left = wrapRect.left;
+		let right = wrapRect.right;
+		// A rail can be a drawer laid OVER the canvas rather than beside it, so the free
+		// region is the wrap minus whatever the rails actually cover.
+		for (const pane of [rail, inspectorRail]) {
+			const rect = pane.getBoundingClientRect();
+			if (!rect.width) continue;
+			if (rect.right <= wrapRect.left || rect.left >= wrapRect.right) continue;
+			if (rect.left <= wrapRect.left + 1) left = Math.max(left, rect.right);
+			else if (rect.right >= wrapRect.right - 1) right = Math.min(right, rect.left);
+		}
+		const room = Math.max(160, right - left - PROFILE_LANE - 24);
+		const roomH = Math.max(120, canvasWrap.clientHeight - 32);
+		let scale;
+		if (settings.zoom === 'fit-width') scale = room / logicalW;
+		else if (settings.zoom === 'fit-height') scale = roomH / logicalH;
+		else scale = settings.zoom / 100;
+		surfaceScale = Math.min(3, Math.max(0.1, scale));
+		surface.style.setProperty('zoom', String(surfaceScale));
+		// Centre the sheet in the free region. The offset is taken in the wrap's own content
+		// space, NOT against the overlay host's rect: the host moves with the scroll, so a
+		// host-relative margin would be rewritten on every scroll event and the sheet would
+		// fight the scrollbar. Margins are written in the surface's unzoomed space, so the
+		// visual offsets are divided by the scale.
+		const wrapPad = parseFloat(view.getComputedStyle(canvasWrap).paddingLeft) || 0;
+		const visual = logicalW * surfaceScale;
+		const marginLeft = (left - wrapRect.left - wrapPad) + PROFILE_LANE + Math.max(0, (room - visual) / 2);
+		surface.style.setProperty('margin-left', `${marginLeft / surfaceScale}px`);
+		surface.style.setProperty('margin-right', '0px');
+	}
+
+	// A length read from computed style, expressed in the surface's scaled space so it
+	// can be mixed with `getBoundingClientRect` values.
+	function cssPx(el, prop) {
+		return (parseFloat(view.getComputedStyle(el)[prop]) || 0) * surfaceScale;
 	}
 
 	function applySettings() {
 		host.dataset.ndsFixedWidth = String(settings.fixedWidth);
+		host.dataset.ndsInsertLine = String(settings.insertLine);
+		host.dataset.ndsSelectionRing = String(settings.selectionRing);
+		host.dataset.ndsStructureGutter = String(settings.structureGutter);
+		host.dataset.ndsOrientation = settings.orientation;
+		const paper = paperBox();
+		host.style.setProperty('--nds-paper-w', `${paper.w}mm`);
+		host.style.setProperty('--nds-paper-h', `${paper.h}mm`);
+		host.style.setProperty('--nds-slide-w', `${SLIDE_CANVAS.w}px`);
+		host.style.setProperty('--nds-slide-h', `${SLIDE_CANVAS.h}px`);
 		if (settings.fixedWidth) host.style.setProperty('--nds-doc-width', `${settings.docWidth}rem`);
 		else host.style.removeProperty('--nds-doc-width');
+		if (!settings.insertLine) hideGapLine();
+		applySurfaceScale();
+		paintRings();
 		scheduleGutterRefresh();
+		// The zoom control lives in the top bar, not in the dialog, so it goes stale the
+		// moment settings change through the API.
+		syncSettingsControls();
 		host.dispatchEvent(new CustomEvent('nui-doc-settings', { detail: { ...settings }, bubbles: true }));
 	}
 
@@ -610,10 +964,43 @@ function setupStudio(host) {
 		applySettings();
 	});
 
-	on(resetInner, 'click', () => {
-		settings = { fixedWidth: false, docWidth: 54 };
+	on(paperSelect, 'change', () => {
+		if (syncingControls) return;
+		settings.paper = paperSelect.value;
 		applySettings();
-		syncSettingsControls();
+	});
+
+	on(orientationSelect, 'change', () => {
+		if (syncingControls) return;
+		settings.orientation = orientationSelect.value;
+		applySettings();
+	});
+
+	on(zoomSelect, 'change', () => {
+		if (syncingControls) return;
+		settings.zoom = zoomSelect.value === 'fit-width' || zoomSelect.value === 'fit-height'
+			? zoomSelect.value
+			: Number(zoomSelect.value);
+		applySettings();
+	});
+
+	// The zoom control sits in the top bar, outside the settings dialog, so its own
+	// `nui-change` would otherwise reach the host and read as a document edit.
+	on(zoomWrap, 'nui-change', event => event.stopPropagation());
+	on(zoomWrap, 'change', event => event.stopPropagation());
+
+	on(resetInner, 'click', () => {
+		settings = {
+			fixedWidth: false,
+			docWidth: 54,
+			insertLine: true,
+			selectionRing: true,
+			structureGutter: true,
+			paper: 'a4',
+			orientation: 'portrait',
+			zoom: 'fit-width'
+		};
+		applySettings();
 	});
 
 	function makeSplitter(which, label) {
@@ -676,6 +1063,7 @@ function setupStudio(host) {
 	function clearHoverTarget() {
 		if (hoverElement) hoverElement.removeAttribute('data-nde-hover-target');
 		hoverElement = null;
+		paintRings();
 	}
 
 	function setHoverTarget(element) {
@@ -684,24 +1072,71 @@ function setupStudio(host) {
 		if (!element || !surface.contains(element)) return;
 		element.setAttribute('data-nde-hover-target', '');
 		hoverElement = element;
+		paintRings();
 	}
 
-	// Selection is paint-only and grey: an outline, no shade, no marker over the
-	// text. A tinted wash was the more intrusive of the two, and a name chip is the
-	// marker the first attempt was abandoned for — the gutter, the Object Path and
-	// the inspector already name the object.
+	function selectedElements() {
+		if (multiSelectionBlocks.length > 1) {
+			return multiSelectionBlocks.filter(block => block && surface.contains(block));
+		}
+		const element = selectedTarget && selectedTarget.element;
+		return element && surface.contains(element) ? [element] : [];
+	}
+
+	// A breadcrumb or a structure bar reveals the ring even when the selection border
+	// is switched off, so the pick is visible on the canvas. It lasts until the
+	// selection moves to another object — not until the next repaint, so scrolling,
+	// resizing and editing inside the same object all keep it.
+	function syncRingReveal() {
+		if (!ringReveal) return;
+		if (!selectedElements().includes(ringReveal)) ringReveal = null;
+	}
+
+	// The ring is painted in the overlay host, not on the document node.
+	// `outline-offset` takes a single length, so an outline cannot sit further from
+	// the text on the sides than it does above and below. An overlay rect can — and
+	// it never touches the document: no positioning lands on the node, so nothing
+	// becomes a containing block for the absolutely positioned children a block may
+	// already own (narration controls, separators, slide numbers, cover plates).
+	function paintRings() {
+		if (destroyed) return;
+		syncRingReveal();
+		const wanted = [];
+		if (hoverElement && surface.contains(hoverElement)) wanted.push([hoverElement, true]);
+		if (settings.selectionRing || ringReveal) {
+			for (const element of selectedElements()) wanted.push([element, false]);
+		}
+		while (ringNodes.length > wanted.length) ringNodes.pop().remove();
+		while (ringNodes.length < wanted.length) {
+			const node = make(doc, 'div', 'nds-ring');
+			node.setAttribute('data-nde-chrome', '');
+			node.setAttribute('aria-hidden', 'true');
+			rings.appendChild(node);
+			ringNodes.push(node);
+		}
+		const hostRect = overlayHost.getBoundingClientRect();
+		wanted.forEach(([element, hover], index) => {
+			const node = ringNodes[index];
+			const rect = element.getBoundingClientRect();
+			node.className = hover ? 'nds-ring is-hover' : 'nds-ring';
+			node.hidden = sourceMode || (!rect.width && !rect.height);
+			node.style.top = `${Math.round(rect.top - hostRect.top - RING_PAD_Y)}px`;
+			node.style.left = `${Math.round(rect.left - hostRect.left - RING_PAD_X)}px`;
+			node.style.width = `${Math.round(rect.width + RING_PAD_X * 2)}px`;
+			node.style.height = `${Math.round(rect.height + RING_PAD_Y * 2)}px`;
+		});
+	}
+
+	// Selection is paint-only and grey: a ring, no shade, no marker over the text.
+	// A tinted wash was the more intrusive of the two, and a name chip is the marker
+	// the first attempt was abandoned for — the gutter, the Object Path and the
+	// inspector already name the object.
 	function paintSelection() {
 		for (const node of surface.querySelectorAll('[data-nde-object-selected]')) {
 			node.removeAttribute('data-nde-object-selected');
 		}
-		if (multiSelectionBlocks.length > 1) {
-			for (const block of multiSelectionBlocks) {
-				if (block && surface.contains(block)) block.setAttribute('data-nde-object-selected', '');
-			}
-			return;
-		}
-		const element = selectedTarget && selectedTarget.element;
-		if (element && surface.contains(element)) element.setAttribute('data-nde-object-selected', '');
+		for (const element of selectedElements()) element.setAttribute('data-nde-object-selected', '');
+		paintRings();
 	}
 
 	function showNotice(message) {
@@ -777,6 +1212,7 @@ function setupStudio(host) {
 		host.dataset.ndsProfile = next;
 		for (const [id, button] of profileButtons) button.setAttribute('aria-pressed', id === next ? 'true' : 'false');
 		for (const api of tableEditors) api.position();
+		applySurfaceScale();
 		host.dispatchEvent(new CustomEvent('nui-profile-change', { bubbles: true, detail: { profile: next } }));
 		syncInspector(true);
 		refreshDiagnosticsBadge();
@@ -790,6 +1226,7 @@ function setupStudio(host) {
 		railToggle.button.setAttribute('aria-label', open ? 'Hide outline' : 'Show outline');
 		railToggle.button.setAttribute('title', open ? 'Hide outline' : 'Show outline');
 		hideGapLine();
+		applySurfaceScale();
 		scheduleGutterRefresh();
 	}
 
@@ -826,6 +1263,7 @@ function setupStudio(host) {
 		inspectorToggle.button.setAttribute('aria-label', open ? 'Hide inspector' : 'Show inspector');
 		inspectorToggle.button.setAttribute('title', open ? 'Hide inspector' : 'Show inspector');
 		hideGapLine();
+		applySurfaceScale();
 		scheduleGutterRefresh();
 	}
 
@@ -1309,9 +1747,32 @@ function setupStudio(host) {
 			const crumb = makeCrumb(node, index === path.length - 1);
 			crumb.addEventListener('mouseenter', () => setHoverTarget(node.element));
 			crumb.addEventListener('mouseleave', () => clearHoverTarget());
-			crumb.addEventListener('click', () => selectNode({ element: node.element }));
+			crumb.addEventListener('click', () => selectNode({ element: node.element }, { reveal: true }));
 			breadcrumbs.appendChild(crumb);
 		});
+		// The path ends where the selection ends, so the + belongs at its end: it
+		// inserts after the selected object. That is the whole insertion surface when
+		// the hover insert line is switched off, and a keyboard-reachable one either way.
+		const entries = libraryEntriesForSelection();
+		if (!entries.length || sourceMode) return;
+		const separator = make(doc, 'span', 'nds-crumb-sep');
+		separator.appendChild(icon(doc, 'chevron_right'));
+		breadcrumbs.appendChild(separator);
+		const add = doc.createElement('button');
+		add.type = 'button';
+		add.className = 'nds-crumb nds-crumb-add';
+		add.setAttribute('aria-label', `Insert after ${path[path.length - 1].label}`);
+		add.setAttribute('title', 'Insert here');
+		add.appendChild(icon(doc, 'add'));
+		add.addEventListener('click', () => {
+			if (pickerContext) {
+				closePicker();
+				return;
+			}
+			hideGapLine();
+			openPicker({ mode: 'library', entries: libraryEntriesForSelection(), query: '' });
+		});
+		breadcrumbs.appendChild(add);
 	}
 
 	// ── selection & inspector ───────────────────────────────────────────────
@@ -1349,6 +1810,7 @@ function setupStudio(host) {
 		if (target.element) {
 			multiSelectionBlocks = [];
 			selectedTarget = { element: target.element };
+			if (options.reveal) ringReveal = target.element;
 			expandAncestors(target.element);
 			if (options.scroll) ensureElementVisible(target.element);
 		} else {
@@ -1803,7 +2265,7 @@ function setupStudio(host) {
 	}
 
 	function isGapBlocked() {
-		return sourceMode || isResizing() || Boolean(pickerContext) || Boolean(libraryDrag) || Boolean(toolbar.open);
+		return !settings.insertLine || sourceMode || isResizing() || Boolean(pickerContext) || Boolean(libraryDrag) || Boolean(toolbar.open);
 	}
 
 	const GAP_CONTAINER_SELECTOR = '.nui-blocks-col, .nui-blocks-block:not(.nui-blocks-media), .nui-blocks-section, .nui-blocks-main';
@@ -1821,9 +2283,8 @@ function setupStudio(host) {
 	function gapGeometry(containerEl) {
 		const hostRect = overlayHost.getBoundingClientRect();
 		const rect = containerEl.getBoundingClientRect();
-		const style = view.getComputedStyle(containerEl);
-		const padLeft = parseFloat(style.paddingLeft) || 0;
-		const padRight = parseFloat(style.paddingRight) || 0;
+		const padLeft = cssPx(containerEl, 'paddingLeft');
+		const padRight = cssPx(containerEl, 'paddingRight');
 		return {
 			originTop: hostRect.top,
 			originLeft: hostRect.left,
@@ -1840,6 +2301,19 @@ function setupStudio(host) {
 			node = node.parentElement;
 		}
 		return depth;
+	}
+
+	// A section's last child and the section itself end in the same place, so the
+	// pointer would find two affordances stacked in one spot: one offering to
+	// append a block into the section, one offering to split a section after it.
+	// The section owns both — its picker already carries a block (into the
+	// section) and a section (after it) — so the last child's band folds into the
+	// section's own bottom edge and only one line is ever drawn there.
+	function sectionEdgeBand(container, childRect) {
+		if (!container.classList.contains('nui-blocks-section')) return null;
+		const rect = container.getBoundingClientRect();
+		const gap = cssPx(container, 'marginBlockEnd');
+		return { bottom: rect.bottom + Math.max(18, gap), y: rect.bottom + gap / 2 };
 	}
 
 	// One affordance per block, at its bottom edge: the pointer just below a block
@@ -1864,13 +2338,14 @@ function setupStudio(host) {
 				// The line sits in the middle of the block's own bottom margin, which
 				// the normalized rhythm guarantees — so the affordance uses the space
 				// the document already reserves instead of overlapping the block.
-				const gap = parseFloat(view.getComputedStyle(child).marginBlockEnd) || 0;
-				if (y < childRect.bottom - 4 || y > childRect.bottom + Math.max(18, gap)) continue;
+				const gap = cssPx(child, 'marginBlockEnd');
+				const edge = i === children.length - 1 ? sectionEdgeBand(container, childRect) : null;
+				if (y < childRect.bottom - 4 || y > (edge ? edge.bottom : childRect.bottom + Math.max(18, gap))) continue;
 				// Depth in the tree, not rect.top: a column that starts where its
 				// section starts must still win over the section.
 				const depth = containerDepth(container);
 				if (!best || depth > best.depth) {
-					best = { container, beforeEl: children[i + 1] || null, depth, y: childRect.bottom + gap / 2 };
+					best = { container, beforeEl: children[i + 1] || null, depth, y: edge ? edge.y : childRect.bottom + gap / 2 };
 				}
 				break;
 			}
@@ -2051,7 +2526,7 @@ function setupStudio(host) {
 	function refreshGutter() {
 		if (destroyed) return;
 		if (gutterDrag) return;
-		if (sourceMode) {
+		if (sourceMode || !settings.structureGutter) {
 			clearGutterBars();
 			gutter.hidden = true;
 			hideGutterTip();
@@ -2330,7 +2805,7 @@ function setupStudio(host) {
 		const entry = drag.entry;
 		finishGutterDrag();
 		if (!wasDragging) {
-			selectNode({ element: entry.element });
+			selectNode({ element: entry.element }, { reveal: true });
 			return;
 		}
 		if (!slot) return;
@@ -2854,6 +3329,7 @@ function setupStudio(host) {
 		if (!context) return;
 		closePicker();
 		if (context.mode === 'slash') commitSlashCommand(command, context);
+		else if (context.mode === 'library') insertFromLibrary(command);
 		else pickInsert(command, context);
 	}
 
@@ -2999,6 +3475,12 @@ function setupStudio(host) {
 			return false;
 		}
 		return insertNode(command, target.containerEl, { beforeEl: target.beforeEl, changeType: 'structure' });
+	}
+
+	// What the Object Path + may offer: every catalogue entry the current selection
+	// can actually take, resolved the same way the pick will resolve it.
+	function libraryEntriesForSelection() {
+		return STUDIO_LIBRARY.filter(entry => Boolean(resolveLibraryTarget(entry.command)));
 	}
 
 	function beginLibraryDrag(command) {
@@ -3598,7 +4080,9 @@ function setupStudio(host) {
 	function onViewportChange() {
 		if (toolbar.open) positionInlineBar();
 		for (const api of tableEditors) api.position();
+		applySurfaceScale();
 		scheduleGutterRefresh();
+		paintRings();
 	}
 
 	// ── source mode ─────────────────────────────────────────────────────────
@@ -3628,6 +4112,7 @@ function setupStudio(host) {
 			sourceToggle.button.setAttribute('title', 'Return to visual editor');
 			sourceEditor.focus({ preventScroll: true });
 			scheduleGutterRefresh();
+			paintRings();
 			return;
 		}
 		const nextSource = sourceEditorValue();
@@ -3645,6 +4130,7 @@ function setupStudio(host) {
 			surface.focus({ preventScroll: true });
 			for (const api of tableEditors) api.position();
 			scheduleGutterRefresh();
+			paintRings();
 		}
 	}
 
@@ -3704,6 +4190,7 @@ function setupStudio(host) {
 		sourceEditor.value = markdown;
 		sourceBeforeEdit = markdown;
 		enhanceTables();
+		ensureMediaPlaceholders();
 		stampCodeSpellcheck();
 		lastLossSignature = '';
 
@@ -3832,6 +4319,9 @@ function setupStudio(host) {
 	if (resizeObserver) {
 		resizeObserver.observe(host);
 		resizeObserver.observe(canvasWrap);
+		// The surface's height is the document's, so a late image or a rewrapped
+		// paragraph moves the selection ring off its block without any event firing.
+		resizeObserver.observe(surface);
 	}
 
 	// ── public surface ──────────────────────────────────────────────────────
@@ -3874,6 +4364,9 @@ function setupStudio(host) {
 		host.textContent = '';
 	}
 
+	// The paper and slide tokens are derived from the settings, so they are written
+	// once here rather than waiting for the first settings change.
+	applySettings();
 	load('');
 
 	return {
@@ -3895,6 +4388,31 @@ function setupStudio(host) {
 		setSettings(next) {
 			if (!next || typeof next !== 'object') throw new TypeError('setSettings needs an object');
 			if (next.fixedWidth !== undefined) settings.fixedWidth = Boolean(next.fixedWidth);
+			if (next.insertLine !== undefined) settings.insertLine = Boolean(next.insertLine);
+			if (next.selectionRing !== undefined) settings.selectionRing = Boolean(next.selectionRing);
+			if (next.structureGutter !== undefined) settings.structureGutter = Boolean(next.structureGutter);
+			if (next.paper !== undefined) {
+				if (!PAPER_SIZES[next.paper]) {
+					throw new RangeError(`paper must be one of ${Object.keys(PAPER_SIZES).join(', ')} — got ${JSON.stringify(next.paper)}`);
+				}
+				settings.paper = next.paper;
+			}
+			if (next.orientation !== undefined) {
+				if (next.orientation !== 'portrait' && next.orientation !== 'landscape') {
+					throw new RangeError(`orientation must be "portrait" or "landscape" — got ${JSON.stringify(next.orientation)}`);
+				}
+				settings.orientation = next.orientation;
+			}
+			if (next.zoom !== undefined) {
+				const zoom = next.zoom === 'fit-width' || next.zoom === 'fit-height' ? next.zoom : Number(next.zoom);
+				if (typeof zoom === 'number' && (!Number.isFinite(zoom) || zoom < 10 || zoom > 300)) {
+					throw new RangeError(`zoom must be "fit-width", "fit-height" or a percentage between 10 and 300 — got ${JSON.stringify(next.zoom)}`);
+				}
+				if (typeof zoom === 'number' && Number.isNaN(zoom)) {
+					throw new RangeError(`zoom must be "fit-width", "fit-height" or a percentage — got ${JSON.stringify(next.zoom)}`);
+				}
+				settings.zoom = zoom;
+			}
 			if (next.docWidth !== undefined) {
 				const parsed = Number(next.docWidth);
 				if (Number.isNaN(parsed)) throw new TypeError('docWidth must be a number (rem)');

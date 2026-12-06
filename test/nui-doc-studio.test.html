@@ -849,7 +849,7 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
-	checkAsync('a section bottom edge appends a block to the section and splits a new section after it', async () => {
+	checkAsync('the bottom of a section is one affordance that offers both a block and a section', async () => {
 		const host = mount(['## One', '', 'First body.', '', '---', '', '## Two', '', 'Second body.', ''].join('\n'));
 		const surface = surfaceOf(host);
 		const main = surface.querySelector('.nui-blocks-main');
@@ -865,8 +865,8 @@ const DESCRIBE_DOC = [
 		const x = childRect.left + 40;
 		const y = childRect.bottom + 6;
 
-		// The affordance sits at the bottom edge of the block the pointer is below:
-		// here the section's last child, so the picker belongs to the section.
+		// Below the section's last child the slot belongs to the section, and the
+		// line sits in the SECTION's bottom margin — not in the child's.
 		s0.dispatchEvent(new PointerEvent('pointermove', {
 			bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, buttons: 0
 		}));
@@ -874,6 +874,21 @@ const DESCRIBE_DOC = [
 
 		const gapLine = host.querySelector('.nds-gap-line');
 		if (!gapLine || gapLine.hidden) return 'the gap line did not appear below the section content';
+		const overlayRect = host.querySelector('.nds-overlay-host').getBoundingClientRect();
+		const lineTop = overlayRect.top + parseFloat(gapLine.style.top);
+		const sectionMargin = parseFloat(getComputedStyle(s0).marginBlockEnd) || 0;
+		const expected = s0.getBoundingClientRect().bottom + sectionMargin / 2;
+		if (Math.abs(lineTop - expected) > 3) return `the gap line sits at ${lineTop}, expected the section's bottom margin ${expected}`;
+
+		// Below the section itself there is no second affordance — the same line.
+		const yb = s0.getBoundingClientRect().bottom + 6;
+		main.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: x, clientY: yb, pointerId: 1, buttons: 0
+		}));
+		await nextFrame();
+		if (gapLine.hidden) return 'the gap line disappeared below the section edge';
+		const edgeTop = overlayRect.top + parseFloat(gapLine.style.top);
+		if (Math.abs(edgeTop - lineTop) > 1) return `a second affordance appeared below the section: ${lineTop} then ${edgeTop}`;
 
 		// Click the line itself (far left, NOT the centered '+' button)
 		gapLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
@@ -883,23 +898,24 @@ const DESCRIBE_DOC = [
 		if (!inner || !inner.open) return 'clicking the gap line outside the + button did not open the picker';
 		const commands = [...dialog.querySelectorAll('.nds-tile')].map(el => el.dataset.command);
 		if (!commands.includes('p')) return `the section picker lacks a paragraph command: ${commands.join(', ')}`;
+		if (!commands.includes('section')) return `the section picker lacks a Section tile: ${commands.join(', ')}`;
 
 		const pCountBefore = s0.children.length;
 		dialog.querySelector('.nds-tile[data-command="p"]').click();
 		if (s0.children.length !== pCountBefore + 1) return 'picking a block did not append it to the section';
 		if (getSections().length !== initialSections.length) return 'picking a block unexpectedly changed the section count';
 
-		// Below the section itself the slot belongs to its parent, and Section is offered.
-		const sectionRect = s0.getBoundingClientRect();
-		const yb = sectionRect.bottom + 6;
-		main.dispatchEvent(new PointerEvent('pointermove', {
-			bubbles: true, cancelable: true, clientX: x, clientY: yb, pointerId: 1, buttons: 0
+		// The same affordance splits a section after this one.
+		const y2 = s0.getBoundingClientRect().bottom + 6;
+		s0.dispatchEvent(new PointerEvent('pointermove', {
+			bubbles: true, cancelable: true, clientX: x, clientY: y2, pointerId: 1, buttons: 0
 		}));
 		await nextFrame();
-		if (gapLine.hidden) return 'the gap line did not reappear below the section';
-		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: yb }));
+		if (gapLine.hidden) return 'the gap line did not reappear after the block insert';
+		gapLine.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y2 }));
+		gapLine.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y2 }));
 		const edgeCommands = [...dialog.querySelectorAll('.nds-tile')].map(el => el.dataset.command);
-		if (!edgeCommands.includes('section')) return `the section-edge picker has no Section tile: ${edgeCommands.join(', ')}`;
+		if (!edgeCommands.includes('section')) return `the picker has no Section tile: ${edgeCommands.join(', ')}`;
 		dialog.querySelector('.nds-tile[data-command="section"]').click();
 
 		const afterSections = getSections();
@@ -907,7 +923,7 @@ const DESCRIBE_DOC = [
 		if (afterSections[0] !== s0 || afterSections[2] !== s1) return 'the new section did not land between section 0 and section 1';
 
 		const detail = host.serializeDetailed();
-		if (detail.losses.length) return `the section-edge inserts reported ${detail.losses.length} losses`;
+		if (detail.losses.length) return `the section inserts reported ${detail.losses.length} losses`;
 		return null;
 	});
 
@@ -1302,7 +1318,7 @@ const DESCRIBE_DOC = [
 
 	// ── 11. selection highlight language ────────────────────────────────────
 
-	check('selection paints a grey outline — no shade, no marker, nothing serialized', () => {
+	check('selection paints a subtle grey ring with more side padding — no shade, no marker, nothing serialized', () => {
 		const host = mount(DOC);
 		const surface = surfaceOf(host);
 		const before = host.serializeDetailed().markdown;
@@ -1312,18 +1328,249 @@ const DESCRIBE_DOC = [
 
 		if (!target.hasAttribute('data-nde-object-selected')) return 'the selected node carries no selection attribute';
 		const style = getComputedStyle(target);
-		if (style.outlineStyle !== 'solid') return `the selection outline is "${style.outlineStyle}", expected solid`;
+		if (style.outlineStyle !== 'none') return `the selection still paints an outline on the node ("${style.outlineStyle}")`;
 		if (style.boxShadow !== 'none') return `the selection still paints a shade (${style.boxShadow})`;
 		if (host.querySelector('.nds-selection-chip')) return 'a selection marker chip is still mounted over the document';
 
-		const channels = (style.outlineColor.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
-		if (channels.length !== 3) return `the outline colour "${style.outlineColor}" could not be read`;
+		const rings = [...host.querySelectorAll('.nds-ring')].filter(node => !node.hidden && !node.classList.contains('is-hover'));
+		if (rings.length !== 1) return `expected one selection ring, got ${rings.length}`;
+		const ring = rings[0];
+		if (getComputedStyle(ring).borderStyle !== 'solid') return `the selection ring border is "${getComputedStyle(ring).borderStyle}", expected solid`;
+
+		// The ring stands further off the block on the sides than above and below.
+		const rect = target.getBoundingClientRect();
+		const ringRect = ring.getBoundingClientRect();
+		const padX = rect.left - ringRect.left;
+		const padY = rect.top - ringRect.top;
+		if (padX < padY + 4) return `the ring stands off ${padX}px on the sides and ${padY}px above — the sides need more`;
+		if (Math.abs((ringRect.bottom - rect.bottom) - padY) > 1) return 'the ring is not symmetric vertically';
+		if (Math.abs((ringRect.right - rect.right) - padX) > 1) return 'the ring is not symmetric horizontally';
+
+		const channels = (getComputedStyle(ring).borderTopColor.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+		if (channels.length !== 3) return `the ring colour "${getComputedStyle(ring).borderTopColor}" could not be read`;
 		const spread = Math.max(...channels) - Math.min(...channels);
-		if (spread > 6) return `the selection outline is tinted (${style.outlineColor}), expected a neutral grey`;
+		if (spread > 6) return `the selection ring is tinted (${getComputedStyle(ring).borderTopColor}), expected a neutral grey`;
 
 		const detail = host.serializeDetailed();
 		if (detail.losses.length) return `the highlight reported ${detail.losses.length} losses`;
 		if (detail.markdown !== before) return 'the highlight changed the serialized document';
+		return null;
+	});
+
+	// ── 11b. canvas aids & the Object Path + ────────────────────────────────
+
+	check('the Object Path ends in a + that offers what the selection accepts', () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const target = [...surface.querySelectorAll('.nui-blocks-col p')].find(el => el.textContent.includes('Left side'));
+		if (!target) return 'the column paragraph was not found';
+		host.selectNode({ element: target });
+
+		const add = host.querySelector('.nds-crumb-add');
+		if (!add) return 'the Object Path has no + after the last crumb';
+		const label = add.getAttribute('aria-label') || '';
+		if (!label.includes('Insert after')) return `the + is labelled "${label}"`;
+		const crumbs = [...host.querySelectorAll('.nds-crumb')];
+		if (crumbs[crumbs.length - 1] !== add) return 'the + is not the last step of the path';
+
+		add.click();
+		const picker = host.querySelector('nui-dialog.nds-picker-dialog');
+		const inner = picker && picker.querySelector('dialog');
+		if (!inner || !inner.open) return 'the + did not open the picker';
+		const commands = [...picker.querySelectorAll('.nds-tile')].map(el => el.dataset.command);
+		if (!commands.includes('p')) return `the + offers no paragraph: ${commands.join(', ')}`;
+		if (commands.includes('col')) return 'the + offered a column outside a columns container';
+		return null;
+	});
+
+	checkAsync('the three canvas aids switch off and the document still takes an insert', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const section = surface.querySelector('.nui-blocks-section');
+		const target = [...surface.querySelectorAll('.nui-blocks-col p')].find(el => el.textContent.includes('Left side'));
+		if (!target) return 'the column paragraph was not found';
+
+		const settings = host.getSettings();
+		if (settings.insertLine !== true || settings.selectionRing !== true || settings.structureGutter !== true) {
+			return `the aids do not start on: ${JSON.stringify(settings)}`;
+		}
+		const dialog = host.querySelector('nui-dialog.nds-settings');
+		const labels = dialog ? [...dialog.querySelectorAll('label')].map(el => el.textContent) : [];
+		for (const label of ['Hover insert line', 'Selection border', 'Structure bars']) {
+			if (!labels.includes(label)) return `the settings dialog has no "${label}" switch: ${labels.join(', ')}`;
+		}
+
+		host.selectNode({ element: target });
+		await nextFrame();
+		const hoverSectionEdge = () => {
+			const rect = section.getBoundingClientRect();
+			section.dispatchEvent(new PointerEvent('pointermove', {
+				bubbles: true, cancelable: true, clientX: rect.left + 40, clientY: rect.bottom + 6, pointerId: 1, buttons: 0
+			}));
+		};
+		const visibleRings = () => [...host.querySelectorAll('.nds-ring')].filter(node => !node.hidden).length;
+
+		hoverSectionEdge();
+		await nextFrame();
+		if (host.querySelector('.nds-gap-line').hidden) return 'the insert line is not shown by default';
+		if (!visibleRings()) return 'the selection ring is not shown by default';
+		if (host.querySelector('.nds-gutter').hidden) return 'the structure bars are not shown by default';
+
+		host.setSettings({ insertLine: false, selectionRing: false, structureGutter: false });
+		await nextFrame();
+		hoverSectionEdge();
+		await nextFrame();
+		if (!host.querySelector('.nds-gap-line').hidden) return 'the insert line survived being switched off';
+		if (visibleRings()) return 'the selection ring survived being switched off';
+		if (!host.querySelector('.nds-gutter').hidden) return 'the structure bars survived being switched off';
+
+		// Every aid off, and the document still takes an insert at the selection.
+		const before = target.parentElement.children.length;
+		const add = host.querySelector('.nds-crumb-add');
+		if (!add) return 'the Object Path has no + while the aids are off';
+		add.click();
+		const picker = host.querySelector('nui-dialog.nds-picker-dialog');
+		const inner = picker && picker.querySelector('dialog');
+		if (!inner || !inner.open) return 'the Object Path + did not open the picker';
+		picker.querySelector('.nds-tile[data-command="p"]').click();
+		await nextFrame();
+		if (target.parentElement.children.length !== before + 1) return 'the Object Path + did not insert after the selection';
+		if (!target.nextElementSibling || target.nextElementSibling.tagName !== 'P') {
+			return 'the inserted block did not land directly after the selection';
+		}
+
+		host.setSettings({ insertLine: true, selectionRing: true, structureGutter: true });
+		await nextFrame();
+		hoverSectionEdge();
+		await nextFrame();
+		if (host.querySelector('.nds-gap-line').hidden) return 'the insert line did not come back';
+		if (!visibleRings()) return 'the selection ring did not come back';
+		if (host.querySelector('.nds-gutter').hidden) return 'the structure bars did not come back';
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the aids reported ${detail.losses.length} losses`;
+		return null;
+	});
+
+	checkAsync('a breadcrumb or structure-bar pick reveals the ring until the selection changes', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const deep = [...surface.querySelectorAll('.nui-blocks-col p')].find(el => el.textContent.includes('Left side'));
+		if (!deep) return 'the column paragraph was not found';
+		const visibleRings = () => [...host.querySelectorAll('.nds-ring')]
+			.filter(node => !node.hidden && !node.classList.contains('is-hover')).length;
+
+		host.setSettings({ selectionRing: false });
+		host.selectNode({ element: deep });
+		await nextFrame();
+		if (visibleRings()) return 'a plain selection revealed a ring while the border is off';
+
+		const crumbs = [...host.querySelectorAll('.nds-crumb')].filter(el => !el.classList.contains('nds-crumb-add'));
+		const sectionCrumb = crumbs.find(el => el.textContent.includes('Section 1'));
+		if (!sectionCrumb) return `the Object Path has no section crumb: ${crumbs.map(el => el.textContent).join(' / ')}`;
+		sectionCrumb.click();
+		await nextFrame();
+		if (visibleRings() !== 1) return `the breadcrumb pick did not reveal the ring (${visibleRings()} rings)`;
+		const section = surface.querySelector('.nui-blocks-section');
+		if (host.querySelector('[data-nde-object-selected]') !== section) return 'the breadcrumb pick did not select the section';
+
+		// A repaint that changes nothing about the selection must not end the reveal.
+		host.setRailOpen(!host.isRailOpen());
+		await nextFrame();
+		if (visibleRings() !== 1) return 'the reveal ended on an unrelated repaint';
+
+		// Moving the selection to another object ends it.
+		host.selectNode({ element: deep });
+		await nextFrame();
+		if (visibleRings()) return 'the reveal survived the selection moving to another object';
+
+		// A structure bar reveals too.
+		const bar = [...host.querySelectorAll('.nds-gutter-bar')].find(el => !el.hidden);
+		if (!bar) return 'there is no structure bar to click';
+		const rect = bar.getBoundingClientRect();
+		bar.dispatchEvent(new PointerEvent('pointerdown', {
+			bubbles: true, cancelable: true, clientX: rect.left + 2, clientY: rect.top + 2, pointerId: 1, button: 0, buttons: 1
+		}));
+		bar.dispatchEvent(new PointerEvent('pointerup', {
+			bubbles: true, cancelable: true, clientX: rect.left + 2, clientY: rect.top + 2, pointerId: 1, button: 0, buttons: 0
+		}));
+		await nextFrame();
+		if (visibleRings() !== 1) return `the structure-bar pick did not reveal the ring (${visibleRings()} rings)`;
+
+		host.setSettings({ selectionRing: true });
+		await nextFrame();
+		if (visibleRings() !== 1) return 'switching the border back on did not restore the ring';
+		return null;
+	});
+
+	checkAsync('slides are a fixed 1280×720 box and print lays out on the chosen sheet', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+
+		host.setProfile('slides');
+		await nextFrame();
+		const sections = [...surface.querySelectorAll('.nui-blocks-section')];
+		if (!sections.length) return 'the fixture has no section';
+		const sizes = new Set(sections.map(el => `${el.offsetWidth}x${el.offsetHeight}`));
+		if (sizes.size !== 1) return `the slides are not uniform: ${[...sizes].join(', ')}`;
+		if (!sizes.has('1280x720')) return `a slide is ${[...sizes][0]}, expected 1280x720`;
+		if (getComputedStyle(sections[0]).overflowY !== 'hidden') return 'an overfull slide is not clipped';
+		const slideZoom = parseFloat(surface.style.zoom);
+		if (!slideZoom || slideZoom > 1) return `the slide canvas is not scaled down to fit (zoom "${surface.style.zoom}")`;
+
+		host.setProfile('print');
+		await nextFrame();
+		const a4 = surface.offsetWidth;
+		if (Math.abs(a4 - Math.round((210 * 96) / 25.4)) > 2) return `an A4 sheet is ${a4}px wide, expected ~794px`;
+		if (getComputedStyle(surface).boxSizing !== 'border-box') return 'the sheet width does not include its margins';
+
+		host.setSettings({ paper: 'letter', orientation: 'landscape' });
+		await nextFrame();
+		const letter = surface.offsetWidth;
+		if (Math.abs(letter - Math.round((279.4 * 96) / 25.4)) > 2) return `a landscape Letter sheet is ${letter}px wide, expected ~1056px`;
+		if (host.style.getPropertyValue('--nds-paper-h') !== '215.9mm') return 'landscape did not swap the sheet height';
+
+		let threw = null;
+		try { host.setSettings({ paper: 'a9' }); } catch (error) { threw = error; }
+		if (!threw || !(threw instanceof RangeError)) return 'an unknown paper size did not throw a RangeError';
+
+		host.setProfile('web');
+		await nextFrame();
+		if (surface.style.zoom) return `the web profile left a zoom behind (${surface.style.zoom})`;
+		if (surface.style.marginLeft) return 'the web profile left a fixed-profile margin behind';
+
+		// Zoom lives in the View options popover: hidden on Web, and fit-height fills the
+		// viewport height instead of the width.
+		const viewTrigger = host.querySelector('.nds-view-trigger');
+		const zoomSelect = host.querySelector('.nds-view-popover select[aria-label="Zoom"]');
+		if (!viewTrigger || !zoomSelect) return 'the studio has no zoom control in the View options popover';
+		if (getComputedStyle(viewTrigger).display !== 'none') return 'the view options trigger is visible on the fluid Web profile';
+		if (![...zoomSelect.options].some(option => option.value === 'fit-height')) return 'the zoom control offers no fit-height mode';
+
+		host.setProfile('slides');
+		await nextFrame();
+		if (getComputedStyle(viewTrigger).display === 'none') return 'the view options trigger is hidden on Slides';
+		const fitWidth = parseFloat(surface.style.zoom);
+		host.setSettings({ zoom: 'fit-height' });
+		await nextFrame();
+		const fitHeight = parseFloat(surface.style.zoom);
+		if (!(fitHeight > fitWidth)) return `fit-height (${fitHeight}) does not fill more than fit-width (${fitWidth})`;
+		const slide = surface.querySelector('.nui-blocks-section');
+		const slideRect = slide.getBoundingClientRect();
+		const wrapRect = host.querySelector('.nds-canvas-wrap').getBoundingClientRect();
+		if (slideRect.height > wrapRect.height + 1) return `fit-height leaves the slide ${Math.round(slideRect.height)}px tall in a ${Math.round(wrapRect.height)}px viewport`;
+
+		host.setSettings({ zoom: 100 });
+		await nextFrame();
+		if (parseFloat(surface.style.zoom) !== 1) return `an explicit 100% did not render at true size (${surface.style.zoom})`;
+
+		let zoomThrew = null;
+		try { host.setSettings({ zoom: 5000 }); } catch (error) { zoomThrew = error; }
+		if (!zoomThrew || !(zoomThrew instanceof RangeError)) return 'an out-of-range zoom did not throw a RangeError';
+
+		host.setProfile('web');
+		await nextFrame();
+		if (surface.style.zoom) return 'the web profile left a zoom behind after the zoom changes';
 		return null;
 	});
 

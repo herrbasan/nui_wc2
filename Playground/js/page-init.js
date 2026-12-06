@@ -3868,6 +3868,10 @@ nui.registerPage('experiments/doc-studio', {
 		await customElements.whenDefined('nui-doc-studio');
 
 		const studio = element.querySelector('#ds-main');
+		// The image picker is the one the md-blocks editors already use — the addon ships
+		// the nui-list browse UI, this page supplies the set to browse. The studio has no
+		// media of its own, exactly like nui-blocks-editor.
+		studio.openMediaLibrary = (opts = {}) => nui.components.mediaLibrary(DEMO_MEDIA_LIBRARY, opts);
 		const sampleSelect = element.querySelector('#ds-sample select');
 		const copyButton = element.querySelector('#ds-copy');
 		const status = element.querySelector('#ds-status');

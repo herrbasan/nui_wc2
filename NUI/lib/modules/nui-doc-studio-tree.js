@@ -707,6 +707,33 @@ function makeTable(doc) {
 	return { table, focusEl: headerRow.firstElementChild };
 }
 
+// A freshly inserted media block has no image yet, so it renders a blank placeholder
+// with the two ways to fill it. `data-nde-chrome` keeps it out of serialization, so an
+// unfilled block is never written to the markdown as a broken image.
+export function createMediaPlaceholder(doc) {
+	const empty = doc.createElement('span');
+	empty.className = 'nds-media-empty';
+	empty.setAttribute('data-nde-chrome', '');
+	empty.setAttribute('contenteditable', 'false');
+	const glyph = doc.createElement('nui-icon');
+	glyph.setAttribute('name', 'image');
+	const label = doc.createElement('span');
+	label.className = 'nds-media-empty-label';
+	label.textContent = 'No image yet';
+	const actions = doc.createElement('span');
+	actions.className = 'nds-media-empty-actions';
+	for (const [action, text] of [['upload', 'Upload from disk'], ['library', 'Media library']]) {
+		const button = doc.createElement('button');
+		button.type = 'button';
+		button.className = 'nds-media-empty-btn';
+		button.setAttribute('data-nds-media-action', action);
+		button.textContent = text;
+		actions.appendChild(button);
+	}
+	empty.append(glyph, label, actions);
+	return empty;
+}
+
 function buildInsert(commandId, doc) {
 	switch (commandId) {
 		case 'p': {
@@ -740,8 +767,10 @@ function buildInsert(commandId, doc) {
 			pre.appendChild(code);
 			return { element: pre, focusEl: code };
 		}
-		case 'table':
-			return makeTable(doc);
+		case 'table': {
+			const built = makeTable(doc);
+			return { element: built.table, focusEl: built.focusEl };
+		}
 		case 'hr': {
 			const hr = doc.createElement('hr');
 			return { element: hr, focusEl: hr };
@@ -773,18 +802,14 @@ function buildInsert(commandId, doc) {
 			figure.setAttribute('data-nde-kind', 'block');
 			figure.setAttribute('data-nde-preset', 'image');
 			const plate = doc.createElement('p');
-			const img = doc.createElement('img');
-			img.setAttribute('src', '');
-			img.setAttribute('alt', 'Image description');
-			img.setAttribute('loading', 'lazy');
-			plate.appendChild(img);
+			plate.appendChild(createMediaPlaceholder(doc));
 			const figcaption = doc.createElement('figcaption');
 			const caption = doc.createElement('p');
 			caption.textContent = 'Caption';
 			figcaption.appendChild(caption);
 			figure.appendChild(plate);
 			figure.appendChild(figcaption);
-			return { element: figure, focusEl: img };
+			return { element: figure, focusEl: caption };
 		}
 		case 'var': {
 			const dl = doc.createElement('dl');

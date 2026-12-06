@@ -2,8 +2,8 @@
    NUI DOC STUDIO
    The studio is a frame, not a renderer: the canvas shows real markdownToHtml()
    output, and this stylesheet only draws the chrome around it. Selection and
-   hover highlights are painted with `outline`, which never reflows the
-   document, so highlighting a block cannot move a single pixel of content.
+   hover rings are painted in the overlay host, which never reflows the document,
+   so highlighting a block cannot move a single pixel of content.
    ============================================================================= */
 
 nui-doc-studio {
@@ -101,6 +101,13 @@ nui-doc-studio {
 .nds-crumb:focus-visible {
 	outline: 2px solid color-mix(in srgb, var(--color-highlight) 70%, transparent);
 	outline-offset: 1px;
+}
+
+/* The path's last step is an action, not a place: it inserts after the selection,
+   so it stays icon-only and never takes the current-object chip. */
+.nds-crumb-add {
+	padding: 0 var(--nui-space-quarter);
+	color: var(--color-text-subtle);
 }
 
 /* The current object reads as a quiet chip, not as bold text floating in the
@@ -1279,36 +1286,168 @@ nui-doc-studio .nds-surface [data-nde-dragging] {
 	opacity: 0.55;
 }
 
-/* Paint-only highlights — `outline` never affects box layout, so the document
-   does not move when a block is selected or hovered. Deliberately grey and
-   uncoloured: a tinted shade was measured as the more intrusive of the two, and
-   the gutter already carries the tier colours. */
-
+/* The selected node keeps its own box untouched; the ring is drawn in the overlay
+   host (see `.nds-rings`). The radius stays here because it is the node's own
+   corner, which the ring mirrors — nothing about selecting may restyle a block. */
 .nds-surface [data-nde-object-selected] {
-	outline: 1.5px solid color-mix(in srgb, var(--color-shade5) 85%, transparent);
-	outline-offset: 4px;
 	border-radius: var(--border-radius2);
-	transition: outline-color 120ms ease;
 }
 
-.nds-surface [data-nde-hover-target] {
-	outline: 1px dashed color-mix(in srgb, var(--color-shade5) 50%, transparent);
-	outline-offset: 4px;
+/* ── Selection / hover rings ─────────────────────────────────────────────── */
+
+/* The ring lives in the overlay host, not on the document node: `outline-offset`
+   takes a single length, so an outline cannot stand further off the text on the
+   sides than it does above and below. An overlay rect can, and it never touches
+   the document — no positioning lands on the node, so nothing becomes a
+   containing block for the absolutely positioned children a block may already own
+   (narration controls, separators, slide numbers, cover plates).
+
+   Deliberately grey and uncoloured: a tinted shade was measured as the more
+   intrusive of the two, and the gutter already carries the tier colours. */
+.nds-rings {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	z-index: 110;
+}
+
+.nds-ring {
+	position: absolute;
+	box-sizing: border-box;
+	border: 1px solid color-mix(in srgb, var(--color-shade5) 40%, transparent);
+	border-radius: calc(var(--border-radius2) + var(--nds-ring-pad-y, 4px));
+	pointer-events: none;
+	transition: border-color 120ms ease;
+}
+
+.nds-ring.is-hover {
+	border-style: dashed;
+	border-color: color-mix(in srgb, var(--color-shade5) 30%, transparent);
+}
+
+/* Zoom belongs to the fixed-size profiles; Web is fluid and has nothing to zoom. */
+nui-doc-studio[data-nds-profile="web"] .nds-view-trigger,
+nui-doc-studio[data-nds-profile="web"] .nds-view-popover {
+	display: none;
+}
+
+.nds-view-trigger {
+	flex: 0 0 auto;
+}
+
+.nds-view-popover {
+	min-width: 15rem;
+}
+
+.nds-view-row {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space);
+	padding: var(--nui-space-quarter) 0;
+}
+
+.nds-view-label {
+	flex: 1 1 auto;
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+}
+
+/* The theme's `nui-select[size="small"]` is `width: auto`, which inside a popover row
+   collapses to the widest option. A fixed track keeps the three rows aligned. */
+.nds-view-row nui-select {
+	flex: 0 0 auto;
+	width: 9.5rem;
+}
+
+/* ── Media placeholder ───────────────────────────────────────────────────── */
+
+/* A freshly inserted media block has no image yet. The placeholder is a `span` because
+   it lives inside the block's `<p>` plate, where a `div` would be invalid; `display: flex`
+   gives it the block shape. */
+.nds-media-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-half);
+	min-height: 8rem;
+	padding: var(--nui-space-double);
+	border: var(--border-thickness) dashed var(--border-shade2);
 	border-radius: var(--border-radius2);
-	transition: outline-color 120ms ease;
+	background: var(--color-shade1);
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-small);
+	text-align: center;
+	cursor: default;
+}
+
+.nds-media-empty nui-icon {
+	width: 2rem;
+	height: 2rem;
+	color: var(--color-text-subtle);
+}
+
+.nds-media-empty-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--nui-space-half);
+}
+
+.nds-media-empty-btn {
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	background: transparent;
+	color: var(--color-text-dim);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+	cursor: pointer;
+}
+
+.nds-media-empty-btn:hover {
+	background: var(--color-shade2);
+	color: var(--color-text);
 }
 
 /* ── View profiles (geometry only) ───────────────────────────────────────── */
+
+/* Print and Slides lay out at a TRUE size and are scaled down to fit the canvas by
+   `zoom` on the surface (see applySurfaceScale). The width below is therefore the
+   logical sheet width, never the on-screen width. */
 
 nui-doc-studio[data-nds-profile="print"] .nds-canvas-wrap {
 	background: light-dark(var(--color-shade2), var(--color-base));
 }
 
 nui-doc-studio[data-nds-profile="print"] .nds-surface {
-	--nui-md-content-maxwidth: 44rem;
-	--nui-md-bleed: var(--nui-space-double);
-	background: var(--color-shade1);
-	padding: var(--nui-space-double);
+	--nui-md-content-maxwidth: none;
+	--nui-md-bleed: 0px;
+	--nds-paper-margin: 18mm;
+	/* border-box, so the sheet width is the PAPER width and the margin sits inside
+	   it — content-box would make an A4 sheet 36mm wider than A4. */
+	box-sizing: border-box;
+	max-width: none;
+	width: var(--nds-paper-w, 210mm);
+	min-height: var(--nds-paper-h, 297mm);
+	background-color: var(--color-shade1);
+	/* One hairline per page break, measured from the SHEET's top edge: a page ends
+	   exactly one sheet-height down, so the guide lands on the real boundary. The clip
+	   must be border-box — Chrome paints the background COLOR with the first clip value
+	   too, and a content-box clip left the margin unpainted (a dark frame around a
+	   lighter page). */
+	background-image: repeating-linear-gradient(
+		to bottom,
+		transparent 0,
+		transparent calc(var(--nds-paper-h, 297mm) - 1px),
+		var(--border-shade2) calc(var(--nds-paper-h, 297mm) - 1px),
+		var(--border-shade2) var(--nds-paper-h, 297mm)
+	);
+	background-origin: border-box;
+	background-clip: border-box;
+	padding: var(--nds-paper-margin);
 	border: var(--border-thickness) solid var(--border-shade2);
 	border-radius: var(--border-radius1);
 	box-shadow: 0 2px var(--shadow-radius1) var(--shadow-color);
@@ -1323,22 +1462,30 @@ nui-doc-studio[data-nds-profile="slides"] .nds-canvas-wrap {
 }
 
 nui-doc-studio[data-nds-profile="slides"] .nds-surface {
-	--nui-md-content-maxwidth: 60rem;
+	--nui-md-content-maxwidth: none;
+	max-width: none;
+	width: var(--nds-slide-w, 1280px);
 	counter-reset: nds-slide;
-	container: nds-slide / inline-size;
 }
 
 nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section {
 	counter-increment: nds-slide;
 	container: nds-slide / inline-size;
 	--nui-md-bleed: var(--nui-space-double);
-	min-height: 56.25cqw;
-	/* border-box, so the padding is inside the 16:9 box: content-box would add
-	   the padding on top of the min-height and stretch the card out of ratio. */
+	/* A slide is a fixed box, not a minimum: content that does not fit is CUT OFF, the
+	   way a deck renders it. No inner scrollbar — a slide that scrolls is a page. */
+	width: var(--nds-slide-w, 1280px);
+	height: var(--nds-slide-h, 720px);
+	overflow: hidden;
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
-	justify-content: center;
+	/* Content flows from the top-left. In a column flex container the cross axis is
+	   HORIZONTAL, so the theme's `margin-inline: auto` on children would centre every
+	   block instead of stretching it — and `justify-content: center` centred them
+	   vertically too, which pushed overflowing content out of both ends. */
+	justify-content: flex-start;
+	align-items: stretch;
 	position: relative;
 	background: var(--color-shade1);
 	border: var(--border-thickness) solid var(--border-shade2);
@@ -1346,6 +1493,13 @@ nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section {
 	padding: var(--nui-space-double);
 	margin-bottom: var(--nui-space-double);
 	box-shadow: 0 2px var(--shadow-radius1) var(--shadow-color);
+}
+
+/* The theme's `margin-inline: auto` on flow children centres them on the cross axis of a
+   column flex container; a slide's content fills the slide instead. */
+nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section > * {
+	margin-inline: 0;
+	align-self: stretch;
 }
 
 nui-doc-studio[data-nds-profile="slides"] .nds-surface .nui-blocks-section::after {
@@ -1374,6 +1528,22 @@ nui-doc-studio[data-nds-fixed-width="true"] .nds-canvas-wrap {
 }
 
 nui-doc-studio[data-nds-fixed-width="true"] .nds-overlay-host {
+	align-self: flex-start;
+	width: fit-content;
+	min-width: 100%;
+}
+
+/* The fixed-size profiles can be zoomed past the desk (an explicit percentage, or 100 %
+   on a narrow canvas), so they scroll horizontally too — same reason as fixed width: the
+   overlay host grows with the sheet, so the gutter, the gap line and the rings keep
+   tracking the content while it scrolls. Fit modes still fit, so no scrollbar appears. */
+nui-doc-studio[data-nds-profile="print"] .nds-canvas-wrap,
+nui-doc-studio[data-nds-profile="slides"] .nds-canvas-wrap {
+	overflow-x: auto;
+}
+
+nui-doc-studio[data-nds-profile="print"] .nds-overlay-host,
+nui-doc-studio[data-nds-profile="slides"] .nds-overlay-host {
 	align-self: flex-start;
 	width: fit-content;
 	min-width: 100%;
@@ -1498,6 +1668,18 @@ nui-doc-studio .nds-settings dialog {
 	line-height: 1.5;
 }
 
+.nds-settings-heading {
+	margin: var(--nui-space) 0 0;
+	padding-top: var(--nui-space);
+	border-top: var(--border-thickness) solid var(--border-shade1);
+	color: var(--color-text-muted);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
 .nds-settings-field {
 	display: flex;
 	align-items: center;
@@ -1581,8 +1763,7 @@ nui-doc-studio .nds-settings dialog {
 	.nds-insp-chips nui-button button,
 	.nds-insp-actions nui-button button,
 	nui-doc-studio nui-button button,
-	.nds-surface [data-nde-object-selected],
-	.nds-surface [data-nde-hover-target],
+	.nds-ring,
 	.nds-notice {
 		transition: none;
 		animation: none;
