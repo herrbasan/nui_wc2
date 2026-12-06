@@ -123,6 +123,133 @@ const WORKSPACE_MARKUP = (cfg) => `
 	</div>
 `;
 
+function escapeHtml(str) {
+	return String(str || '')
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;');
+}
+
+// The media library dialog — the nui-list browse UI over a HOST-supplied set. It is a
+// shared component, not per-editor state: Doc Studio opens the same picker, so it lives
+// at module scope and registers on load. A host that wants this exact browser assigns it
+// rather than writing one:
+//   element.openMediaLibrary = ({ multiple, filterType }) =>
+//     nui.components.mediaLibrary(items, { multiple, filterType })
+// `filterType` narrows the set the way the call sites need: 'image' for media figures,
+// 'player' for audio/video tracks, null for the icon badge. `title` names a dialog whose
+// intent is neither of the built-in shapes. Returns the picked entries ([{ src, label }])
+// or [] when cancelled. `multiple` switches between set picking and single picking.
+function renderLibraryRow(item) {
+	// Four columns, in the order nui-list's image-item variant expects:
+	// id | thumbnail | name + path | variant list.
+	const el = document.createElement('div');
+	el.className = 'nui-list-image-item';
+	el.innerHTML = `
+		<div>${escapeHtml(item.id)}</div>
+		<div class="image-cell"><img alt=""></div>
+		<div>
+			<div class="media-library-label">${escapeHtml(item.label)}</div>
+			<div class="media-library-meta">${escapeHtml(item.src)}</div>
+		</div>
+		<div>${escapeHtml(item.variants)}</div>
+	`;
+
+	// nui-list calls `update` when it binds a row to a data index, so off-screen
+	// rows never request a bitmap. The variant fades the thumb in via `.loaded`.
+	// `thumb` is the host's cheap rendition; a host with one file only sets src,
+	// and the tile shows that rather than requesting nothing.
+	const img = el.querySelector('img');
+	el.update = () => {
+		img.classList.remove('loaded');
+		img.onload = () => img.classList.add('loaded');
+		img.src = item.thumb || item.src;
+		if (img.complete) img.classList.add('loaded');
+	};
+	return el;
+}
+
+async function mediaLibrary(items, { multiple = true, filterType = null, title: titleOverride = null } = {}) {
+	const container = document.createElement('div');
+	container.className = 'media-library';
+	container.style.cssText = 'flex: 1; min-height: 0; display: flex; flex-direction: column;';
+
+	const wrapper = document.createElement('div');
+	wrapper.style.cssText = 'flex: 1; min-height: 0; position: relative;';
+
+	const listEl = document.createElement('nui-list');
+	listEl.style.cssText = 'flex: 1; height: 100%;';
+	wrapper.appendChild(listEl);
+	container.appendChild(wrapper);
+
+	let selected = [];
+	let picked = [];
+
+	// No dialog buttons: nui-list owns the footer (count + Clear + Add), as in
+	// the CMS this is modelled on. The header supplies search and sort.
+	const title = titleOverride || (filterType === 'player' ? (multiple ? 'Insert Audio / Video' : 'Choose Media Track')
+		: multiple ? 'Insert Media' : 'Choose Icon');
+	const { dialog, result } = await nui.components.dialog.page(
+		title,
+		container,
+		{ contentScroll: false }
+	);
+	dialog.style.cssText = '--space-page-maxwidth: 720px;';
+
+	// Nothing to add until something is picked.
+	const syncAddButton = () => {
+		const add = dialog.querySelector('.nui-list-footer-right button');
+		if (add) add.disabled = selected.length === 0;
+	};
+
+	const addSelection = () => {
+		if (!selected.length) return;
+		picked = selected;
+		dialog.close();
+	};
+
+	const libraryData = filterType === 'player'
+		? items.filter(m => m.type === 'audio' || m.type === 'video')
+		: filterType === 'image'
+		? items.filter(m => m.type !== 'audio' && m.type !== 'video')
+		: items;
+
+	// The dialog has to finish layout before the list can measure a row, or the
+	// list collapses to a zero-height container and renders nothing.
+	customElements.whenDefined('nui-list').then(() => setTimeout(() => {
+		listEl.loadData({
+			data: libraryData,
+			render: renderLibraryRow,
+			multiple,
+			search: [{ prop: 'id' }, { prop: 'label' }, { prop: 'src' }],
+			sort: [
+				{ label: 'Plate (A-Z)', prop: 'id' },
+				{ label: 'Plate (Z-A)', prop: 'id', dir: 'desc' },
+				{ label: 'Name', prop: 'label' }
+			],
+			footer: {
+				buttons_left: [
+					{ label: 'Clear', type: 'outline', fnc: () => listEl.setSelection([]) }
+				],
+				buttons_right: [
+					{ label: multiple ? 'Add' : 'Choose', type: 'primary', fnc: addSelection }
+				]
+			},
+			events: (ev) => {
+				if (ev.type !== 'selection') return;
+				selected = (listEl.getSelection(true) || []).map(item => item.data);
+				syncAddButton();
+			}
+		});
+		syncAddButton();
+	}, 10));
+
+	await result;
+	return picked;
+}
+nui.components.mediaLibrary = mediaLibrary;
+
 function initBlocksEditor(element, nui) {
 	const { util } = nui;
 
@@ -3042,124 +3169,6 @@ function initBlocksEditor(element, nui) {
 		return icon;
 	}
 
-	// The media library dialog — the nui-list browse UI over a HOST-supplied set.
-	// A host that wants this exact browser assigns it rather than writing one:
-	//   element.openMediaLibrary = ({ multiple, filterType }) =>
-	//     nui.components.mediaLibrary(items, { multiple, filterType })
-	// `filterType` narrows the set the way the three call sites need: 'image' for
-	// media figures, 'player' for audio/video tracks, null for the icon badge.
-	// Returns the picked entries ([{ src, label }]) or [] when cancelled.
-	// `multiple` switches the list between set picking (media blocks) and single
-	// picking (the icon badge).
-	async function mediaLibrary(items, { multiple = true, filterType = null } = {}) {
-		const container = document.createElement('div');
-		container.className = 'media-library';
-		container.style.cssText = 'flex: 1; min-height: 0; display: flex; flex-direction: column;';
-
-		const wrapper = document.createElement('div');
-		wrapper.style.cssText = 'flex: 1; min-height: 0; position: relative;';
-
-		const listEl = document.createElement('nui-list');
-		listEl.style.cssText = 'flex: 1; height: 100%;';
-		wrapper.appendChild(listEl);
-		container.appendChild(wrapper);
-
-		let selected = [];
-		let picked = [];
-
-		// No dialog buttons: nui-list owns the footer (count + Clear + Add), as in
-		// the CMS this is modelled on. The header supplies search and sort.
-		const title = filterType === 'player' ? (multiple ? 'Insert Audio / Video' : 'Choose Media Track')
-			: multiple ? 'Insert Media' : 'Choose Icon';
-		const { dialog, result } = await nui.components.dialog.page(
-			title,
-			container,
-			{ contentScroll: false }
-		);
-		dialog.style.cssText = '--space-page-maxwidth: 720px;';
-
-		// Nothing to add until something is picked.
-		const syncAddButton = () => {
-			const add = dialog.querySelector('.nui-list-footer-right button');
-			if (add) add.disabled = selected.length === 0;
-		};
-
-		const addSelection = () => {
-			if (!selected.length) return;
-			picked = selected;
-			dialog.close();
-		};
-
-		const libraryData = filterType === 'player'
-			? items.filter(m => m.type === 'audio' || m.type === 'video')
-			: filterType === 'image'
-			? items.filter(m => m.type !== 'audio' && m.type !== 'video')
-			: items;
-
-		// The dialog has to finish layout before the list can measure a row, or the
-		// list collapses to a zero-height container and renders nothing.
-		customElements.whenDefined('nui-list').then(() => setTimeout(() => {
-			listEl.loadData({
-				data: libraryData,
-				render: renderLibraryRow,
-				multiple,
-				search: [{ prop: 'id' }, { prop: 'label' }, { prop: 'src' }],
-				sort: [
-					{ label: 'Plate (A-Z)', prop: 'id' },
-					{ label: 'Plate (Z-A)', prop: 'id', dir: 'desc' },
-					{ label: 'Name', prop: 'label' }
-				],
-				footer: {
-					buttons_left: [
-						{ label: 'Clear', type: 'outline', fnc: () => listEl.setSelection([]) }
-					],
-					buttons_right: [
-						{ label: multiple ? 'Add' : 'Choose', type: 'primary', fnc: addSelection }
-					]
-				},
-				events: (ev) => {
-					if (ev.type !== 'selection') return;
-					selected = (listEl.getSelection(true) || []).map(item => item.data);
-					syncAddButton();
-				}
-			});
-			syncAddButton();
-		}, 10));
-
-		await result;
-		return picked;
-	}
-	nui.components.mediaLibrary = mediaLibrary;
-
-	function renderLibraryRow(item) {
-		// Four columns, in the order nui-list's image-item variant expects:
-		// id | thumbnail | name + path | variant list.
-		const el = document.createElement('div');
-		el.className = 'nui-list-image-item';
-		el.innerHTML = `
-			<div>${escapeHtml(item.id)}</div>
-			<div class="image-cell"><img alt=""></div>
-			<div>
-				<div class="media-library-label">${escapeHtml(item.label)}</div>
-				<div class="media-library-meta">${escapeHtml(item.src)}</div>
-			</div>
-			<div>${escapeHtml(item.variants)}</div>
-		`;
-
-		// nui-list calls `update` when it binds a row to a data index, so off-screen
-		// rows never request a bitmap. The variant fades the thumb in via `.loaded`.
-		// `thumb` is the host's cheap rendition; a host with one file only sets src,
-		// and the tile shows that rather than requesting nothing.
-		const img = el.querySelector('img');
-		el.update = () => {
-			img.classList.remove('loaded');
-			img.onload = () => img.classList.add('loaded');
-			img.src = item.thumb || item.src;
-			if (img.complete) img.classList.add('loaded');
-		};
-		return el;
-	}
-
 	// ── Style menus ────────────────────────────────────────────────────────────
 	// Styles are scoped by block TYPE: the select only offers presets that suit the
 	// shape. Every list is derived from the canonical MD-Blocks capability registry
@@ -4429,14 +4438,6 @@ function initBlocksEditor(element, nui) {
 
 	function generateId(prefix = 'id') {
 		return `${prefix}-${Math.random().toString(36).substring(2, 7)}`;
-	}
-
-	function escapeHtml(str) {
-		return String(str || '')
-			.replace(/&/g, '&amp;')
-			.replace(/</g, '&lt;')
-			.replace(/>/g, '&gt;')
-			.replace(/"/g, '&quot;');
 	}
 
 	// ── Public API ──
