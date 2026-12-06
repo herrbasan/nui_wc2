@@ -866,7 +866,9 @@ const DESCRIBE_DOC = [
 		const y = childRect.bottom + 6;
 
 		// Below the section's last child the slot belongs to the section, and the
-		// line sits in the SECTION's bottom margin — not in the child's.
+		// line sits in the LAST CHILD's bottom margin — not in the section's own,
+		// which is the gap to the next section and left the affordance floating
+		// below the content.
 		s0.dispatchEvent(new PointerEvent('pointermove', {
 			bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, buttons: 0
 		}));
@@ -876,9 +878,9 @@ const DESCRIBE_DOC = [
 		if (!gapLine || gapLine.hidden) return 'the gap line did not appear below the section content';
 		const overlayRect = host.querySelector('.nds-overlay-host').getBoundingClientRect();
 		const lineTop = overlayRect.top + parseFloat(gapLine.style.top);
-		const sectionMargin = parseFloat(getComputedStyle(s0).marginBlockEnd) || 0;
-		const expected = s0.getBoundingClientRect().bottom + sectionMargin / 2;
-		if (Math.abs(lineTop - expected) > 3) return `the gap line sits at ${lineTop}, expected the section's bottom margin ${expected}`;
+		const childMargin = parseFloat(getComputedStyle(lastChild).marginBlockEnd) || 0;
+		const expected = childRect.bottom + childMargin / 2;
+		if (Math.abs(lineTop - expected) > 3) return `the gap line sits at ${lineTop}, expected the last child's bottom margin ${expected}`;
 
 		// Below the section itself there is no second affordance — the same line.
 		const yb = s0.getBoundingClientRect().bottom + 6;

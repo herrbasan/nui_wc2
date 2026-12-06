@@ -483,6 +483,12 @@ function setupStudio(host) {
 	rings.style.setProperty('--nds-ring-pad-y', `${RING_PAD_Y}px`);
 	overlayHost.appendChild(rings);
 	const ringNodes = [];
+	// Repaints the rings when a ringed element changes size. Declared here because
+	// paintRings reads it and setup calls paintRings before the end of this function.
+	const ringObserver = typeof view.ResizeObserver === 'function'
+		? new view.ResizeObserver(() => { if (!destroyed) paintRings(); })
+		: null;
+	let ringObserved = [];
 	canvasWrap.appendChild(overlayHost);
 
 	const gapLine = make(doc, 'div', 'nds-gap-line');
@@ -1125,6 +1131,15 @@ function setupStudio(host) {
 			node.style.width = `${Math.round(rect.width + RING_PAD_X * 2)}px`;
 			node.style.height = `${Math.round(rect.height + RING_PAD_Y * 2)}px`;
 		});
+		// Watch the ringed elements themselves. The surface observer is not enough: a table
+		// that grows a row does not always change the surface's border box, so the ring kept
+		// the height it was painted at. Painting a ring never resizes what it observes, so
+		// this cannot feed back.
+		if (ringObserver) {
+			for (const element of ringObserved) ringObserver.unobserve(element);
+			ringObserved = wanted.map(([element]) => element);
+			for (const element of ringObserved) ringObserver.observe(element);
+		}
 	}
 
 	// Selection is paint-only and grey: a ring, no shade, no marker over the text.
@@ -2307,13 +2322,17 @@ function setupStudio(host) {
 	// pointer would find two affordances stacked in one spot: one offering to
 	// append a block into the section, one offering to split a section after it.
 	// The section owns both — its picker already carries a block (into the
-	// section) and a section (after it) — so the last child's band folds into the
-	// section's own bottom edge and only one line is ever drawn there.
-	function sectionEdgeBand(container, childRect) {
+	// section) and a section (after it) — so the band covers the whole run and
+	// only one line is ever drawn there.
+	//
+	// The line sits under the LAST BLOCK, not on the section's own edge: the
+	// section's bottom margin is the gap to the next section, and drawing into it
+	// left the affordance floating below the content with an odd space above it.
+	function sectionEdgeBand(container, childRect, childGap) {
 		if (!container.classList.contains('nui-blocks-section')) return null;
 		const rect = container.getBoundingClientRect();
 		const gap = cssPx(container, 'marginBlockEnd');
-		return { bottom: rect.bottom + Math.max(18, gap), y: rect.bottom + gap / 2 };
+		return { bottom: rect.bottom + Math.max(18, gap), y: childRect.bottom + childGap / 2 };
 	}
 
 	// One affordance per block, at its bottom edge: the pointer just below a block
@@ -2339,7 +2358,7 @@ function setupStudio(host) {
 				// the normalized rhythm guarantees — so the affordance uses the space
 				// the document already reserves instead of overlapping the block.
 				const gap = cssPx(child, 'marginBlockEnd');
-				const edge = i === children.length - 1 ? sectionEdgeBand(container, childRect) : null;
+				const edge = i === children.length - 1 ? sectionEdgeBand(container, childRect, gap) : null;
 				if (y < childRect.bottom - 4 || y > (edge ? edge.bottom : childRect.bottom + Math.max(18, gap))) continue;
 				// Depth in the tree, not rect.top: a column that starts where its
 				// section starts must still win over the section.
@@ -4350,6 +4369,7 @@ function setupStudio(host) {
 		for (const [target, type, handler, options] of listeners) target.removeEventListener(type, handler, options);
 		listeners.length = 0;
 		if (resizeObserver) resizeObserver.disconnect();
+		if (ringObserver) ringObserver.disconnect();
 		railPicker.destroy();
 		modalPicker.destroy();
 		destroyTableEditors();
