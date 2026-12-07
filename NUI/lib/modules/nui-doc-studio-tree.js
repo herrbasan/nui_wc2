@@ -165,10 +165,13 @@ function createEmptySection(doc) {
 }
 
 function createEmptyCol(doc) {
+	// No default paragraph. A new column starts EMPTY — one line tall, carrying the
+	// studio's empty placeholder — and the first click gives it a paragraph to type into.
+	// A paragraph here would make the column two lines tall and leave the author deleting
+	// it again to reach the state they meant to create.
 	const col = doc.createElement('div');
 	col.className = 'nui-blocks-col';
 	col.setAttribute('data-nde-kind', 'col');
-	col.appendChild(createEmptyParagraph(doc));
 	return col;
 }
 

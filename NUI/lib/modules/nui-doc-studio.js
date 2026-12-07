@@ -1142,6 +1142,57 @@ function setupStudio(host) {
 		}
 	}
 
+	// An empty container is invisible: the theme sizes a slot to its content, so one
+	// holding nothing has no box to see or aim at. Every container kind therefore names
+	// its empty state in words. The label is a `::before`, so it is not a DOM node — it
+	// never serializes, never enters the outline and cannot be typed into. It goes the
+	// moment the container has content, which is why this runs on input as well as on
+	// every structural change.
+	const EMPTY_LABELS = {
+		'nui-blocks-col': 'empty column',
+		'nui-blocks-block': 'empty block',
+		'nui-blocks-section': 'empty section'
+	};
+
+	function markEmptyContainers() {
+		for (const container of surface.querySelectorAll('.nui-blocks-col, .nui-blocks-block, .nui-blocks-section')) {
+			// A media block owns its own placeholder element, and a cover section spends its
+			// `::before` on the theme's ratio spacer — neither can carry the label, and
+			// neither is ever marked empty.
+			const ownsBefore = container.classList.contains('nui-blocks-media')
+				|| container.classList.contains('nui-preset-cover');
+			const label = EMPTY_LABELS[[...container.classList].find(name => EMPTY_LABELS[name])];
+			// EMPTY means no children at all. A container holding one empty paragraph is not
+			// empty — that paragraph IS its line, and a label would sit on the caret.
+			const empty = !ownsBefore && Boolean(label)
+				&& ![...container.children].some(child => !child.hasAttribute('data-nde-chrome'));
+			container.classList.toggle('is-empty', empty);
+			if (label) container.setAttribute('data-nds-empty-label', label);
+		}
+	}
+
+	// An empty container has no line to put a caret on, so clicking one gives it a
+	// paragraph. That closes the loop: a new column starts empty and one line tall, the
+	// first click makes it writable, and deleting the paragraph returns it to exactly the
+	// box it started in.
+	function openEmptyContainer(event) {
+		if (sourceMode || destroyed) return;
+		const target = event.target;
+		if (!target || !target.closest) return;
+		const container = target.closest('.nui-blocks-col.is-empty, .nui-blocks-block.is-empty, .nui-blocks-section.is-empty');
+		if (!container || !surface.contains(container)) return;
+		event.preventDefault();
+		const paragraph = doc.createElement('p');
+		paragraph.appendChild(doc.createElement('br'));
+		container.appendChild(paragraph);
+		markEmptyContainers();
+		surface.focus({ preventScroll: true });
+		placeCaret(paragraph, 0);
+		pushHistory();
+		paintSelection();
+		emitChange('insert');
+	}
+
 	// Selection is paint-only and grey: a ring, no shade, no marker over the text.
 	// A tinted wash was the more intrusive of the two, and a name chip is the marker
 	// the first attempt was abandoned for — the gutter, the Object Path and the
@@ -1151,6 +1202,7 @@ function setupStudio(host) {
 			node.removeAttribute('data-nde-object-selected');
 		}
 		for (const element of selectedElements()) element.setAttribute('data-nde-object-selected', '');
+		markEmptyContainers();
 		paintRings();
 	}
 
@@ -4255,6 +4307,10 @@ function setupStudio(host) {
 	on(surface, 'click', selectSpecialBlock);
 	on(surface, 'nui-change', onTableUpdate);
 	on(surface, 'nui-selection-change', onTableSelection);
+	// Typing can empty or fill a container, and the placeholder must follow it at once —
+	// a label that lingers after the first word is worse than no label.
+	on(surface, 'input', () => markEmptyContainers());
+	on(surface, 'click', openEmptyContainer);
 	on(host, 'keydown', onKeyDown);
 
 	on(canvasWrap, 'pointermove', onCanvasPointerMove, { passive: true });

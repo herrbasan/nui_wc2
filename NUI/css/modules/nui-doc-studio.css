@@ -1360,6 +1360,55 @@ nui-doc-studio[data-nds-profile="web"] .nds-view-popover {
 	width: 9.5rem;
 }
 
+/* ── Column slots ────────────────────────────────────────────────────────── */
+
+/* A column is structure, not content. `.nui-blocks-columns` is `align-items: start`, so a
+   slot is only as tall as what is in it — an empty one is a zero-height box: invisible,
+   and there is nothing to aim at. The studio therefore gives every slot a quiet dashed
+   edge and a floor, so the layout of a column is readable even when it holds nothing.
+
+   This is NOT the selection highlight and it does not follow the selection-border
+   setting: without it a column cannot be found, let alone clicked. The outline is
+   paint-only, so it never reflows the document; the floor only changes a slot that
+   would otherwise be shorter than 3rem, which is a slot holding nothing to see anyway.
+
+   Scoped to the studio: a published document still renders its columns exactly as the
+   theme draws them. */
+/* An empty container is invisible: the theme sizes a slot to its content, so one holding
+   nothing has no box to see or aim at. The studio gives an empty container a floor and
+   names its state in words.
+
+   An outline was tried first and rejected: a dashed edge around every slot, next to the
+   selection ring and the hover ring, put three nested rectangles on screen and made the
+   canvas harder to read than the problem it solved. The label appears only while the
+   container holds nothing.
+
+   Scoped to the studio: a published document still renders its containers exactly as the
+   theme draws them. */
+nui-doc-studio .nds-surface .is-empty {
+	position: relative;
+	min-height: 1.5rem;
+}
+
+/* Absolute, so the label never changes the flow: a column that loses its paragraph must
+   not shrink around the label, and a container that gains content must not move. It is
+   anchored to the container's own box and sits on the one line the floor guarantees. */
+nui-doc-studio .nds-surface .is-empty::before {
+	content: attr(data-nds-empty-label);
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	color: var(--color-text-subtle);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+	font-style: italic;
+	line-height: 1.4;
+	pointer-events: none;
+	user-select: none;
+}
+
 /* ── Media placeholder ───────────────────────────────────────────────────── */
 
 /* A freshly inserted media block has no image yet. The placeholder is a `span` because
