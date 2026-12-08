@@ -3868,10 +3868,10 @@ nui.registerPage('experiments/doc-studio', {
 		await customElements.whenDefined('nui-doc-studio');
 
 		const studio = element.querySelector('#ds-main');
-		// The image picker is the one the md-blocks editors already use — the addon ships
-		// the nui-list browse UI, this page supplies the set to browse. The studio has no
-		// media of its own, exactly like nui-blocks-editor.
-		studio.openMediaLibrary = (opts = {}) => nui.components.mediaLibrary(DEMO_MEDIA_LIBRARY, opts);
+		// `studio.openMediaLibrary` is deliberately left unwired. The placeholder's Media
+		// library button is the same host hook `nui-blocks-editor` defines, and a shipped
+		// addon has no media of its own — the demo set was wired here only to exercise the
+		// placeholder, and it made the studio look like it ships an image browser.
 		const sampleSelect = element.querySelector('#ds-sample select');
 		const copyButton = element.querySelector('#ds-copy');
 		const status = element.querySelector('#ds-status');

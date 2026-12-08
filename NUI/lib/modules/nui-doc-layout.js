@@ -528,6 +528,10 @@ const RESIDUE_ATTRIBUTES = Object.freeze([
 	'data-nde-hover-target',
 	'data-nde-object-selected',
 	'data-nde-chrome',
+	// The empty-container placeholder stamps a label on every container it inspects and
+	// toggles a class on the empty ones. Both are editor state on real document nodes, so
+	// a pristine comparison must ignore them or an untouched document reads as edited.
+	'data-nds-empty-label',
 	'data-nui-table-editor',
 	'data-nte-multi',
 	'data-selected',
@@ -548,6 +552,9 @@ function stripResidue(el) {
 	for (const name of RESIDUE_ATTRIBUTES) {
 		if (el.hasAttribute(name)) el.removeAttribute(name);
 	}
+	// The empty-container placeholder toggles a class, and a class is not an attribute:
+	// left in place it would make an untouched node read as edited.
+	if (el.classList && el.classList.contains('is-empty')) el.classList.remove('is-empty');
 	// The table editor parks a user-select lock in the style attribute while a
 	// gesture is live; the rest of a style attribute (column weights, focal point)
 	// is authored content and stays.
