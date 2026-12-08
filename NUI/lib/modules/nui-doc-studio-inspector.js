@@ -201,6 +201,38 @@ function makeNote(doc, text) {
 	return note;
 }
 
+// Alignment rides the open `data:` namespace: the parser keeps `data:align`, the renderer
+// stamps it as `data-align`, and the theme acts on it. One attribute, so a node carries
+// either a horizontal or a vertical value — text takes left/center/right, a container
+// takes top/middle/bottom. "Default" removes the attribute rather than writing an empty
+// one, so the source stays clean.
+const ALIGN_TEXT = [
+	{ label: 'Default', value: '' },
+	{ label: 'Left', value: 'left' },
+	{ label: 'Center', value: 'center' },
+	{ label: 'Right', value: 'right' }
+];
+
+const ALIGN_CONTAINER = [
+	{ label: 'Default', value: '' },
+	{ label: 'Top', value: 'top' },
+	{ label: 'Middle', value: 'middle' },
+	{ label: 'Bottom', value: 'bottom' }
+];
+
+const ALIGN_CONTAINER_KINDS = new Set(['section', 'col', 'block']);
+
+function appendAlignment(doc, group, selection, callbacks) {
+	if (typeof callbacks.onAttr !== 'function') return;
+	const items = ALIGN_CONTAINER_KINDS.has(selection.kind) ? ALIGN_CONTAINER : ALIGN_TEXT;
+	group.appendChild(makeField(doc, 'Alignment', makeSegmented(doc, {
+		value: attrValue(selection, 'data:align'),
+		items,
+		ariaLabel: 'Alignment',
+		onPick: value => callbacks.onAttr('data:align', value)
+	})));
+}
+
 function makeInput(doc, options) {
 	const wrap = doc.createElement('nui-input');
 	wrap.setAttribute('size', options.size || 'small');
@@ -532,6 +564,7 @@ function renderSection(doc, selection, callbacks) {
 		ariaLabel: 'Section style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
+	appendAlignment(doc, group, selection, callbacks);
 	appendProjectionNote(doc, group, selection);
 
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
@@ -653,6 +686,7 @@ function renderCol(doc, selection, callbacks) {
 		ariaLabel: 'Column style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
+	appendAlignment(doc, group, selection, callbacks);
 
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
 		value: attrValue(selection, 'label'),
@@ -696,6 +730,7 @@ function renderBlock(doc, selection, callbacks) {
 		ariaLabel: 'Block style preset',
 		onChange: value => callbacks.onPreset(value)
 	})));
+	appendAlignment(doc, group, selection, callbacks);
 	appendProjectionNote(doc, group, selection);
 
 	group.appendChild(makeField(doc, 'Label', makeInput(doc, {
@@ -943,6 +978,8 @@ function renderLeaf(doc, selection, callbacks) {
 	} else {
 		group.appendChild(makeNote(doc, 'A divider has no type of its own.'));
 	}
+
+	appendAlignment(doc, group, selection, callbacks);
 
 	return group;
 }

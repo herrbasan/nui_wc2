@@ -552,8 +552,21 @@ export function applyNodeAttr(el, key, value, sourceContext) {
 	if (!el || typeof el.getAttribute !== 'function') throw new TypeError('applyNodeAttr needs a DOM element');
 	if (typeof key !== 'string' || !key) throw new TypeError('applyNodeAttr needs a non-empty attribute key');
 	const attrs = { ...(readNodeMeta(el).attrs || {}) };
-	attrs[key] = value == null || value === '' ? '' : value;
+	// An empty value on a `data:` attribute means "not set", so the key is removed rather
+	// than written as `data:align=""` — an authored custom attribute with no value is noise
+	// in the source. The built-in keys keep their existing empty-string behaviour.
+	if ((value == null || value === '') && key.startsWith('data:')) delete attrs[key];
+	else attrs[key] = value == null || value === '' ? '' : value;
 	el.setAttribute('data-nde-attrs', JSON.stringify(attrs));
+	// The renderer stamps a `data:<key>` attribute onto the element it renders, so the
+	// studio has to do the same on a live edit — otherwise the canvas keeps showing the
+	// old alignment until the document is reloaded, which is not WYSIWYG.
+	if (key.startsWith('data:')) {
+		const name = key.slice(5);
+		const mirror = `data-${name}`;
+		if (!/^[a-z][a-z0-9_-]*$/.test(name) || value == null || value === '') el.removeAttribute(mirror);
+		else el.setAttribute(mirror, String(value));
+	}
 	if (key === 'id') {
 		if (value == null || value === '') el.removeAttribute('id');
 		else el.id = String(value);

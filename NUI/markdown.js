@@ -811,6 +811,23 @@ function mbStampFragment(html, path) {
 }
 // `id` becomes an anchor target, `preset` produces semantic classes. `label` is editor-only
 // and is never rendered.
+// The `data:` namespace is open to documents and survives the round trip, but nothing
+// stamped it onto the element — so a capability the format permits could never be acted
+// on by CSS. Every `data:<key>` authored attribute becomes a `data-<key>` attribute here.
+// A document without `data:` keys renders exactly as before, and the key is re-validated
+// because a renderer may be handed attrs from a source that did not parse them.
+function mbDataAttrs(attrs) {
+	if (!attrs || typeof attrs !== 'object') return '';
+	let out = '';
+	for (const [key, value] of Object.entries(attrs)) {
+		if (typeof key !== 'string' || !key.startsWith('data:')) continue;
+		const name = key.slice(5);
+		if (!/^[a-z][a-z0-9_-]*$/.test(name)) continue;
+		out += ` data-${name}="${fmEscape(value == null ? '' : String(value))}"`;
+	}
+	return out;
+}
+
 function mbOpenTag(tag, base, attrs, extra, extraAttrs, path) {
 	const cls = [base];
 	if (extra) cls.push(extra);
@@ -837,7 +854,7 @@ function mbOpenTag(tag, base, attrs, extra, extraAttrs, path) {
 	const speakerAttr = attrs && attrs.speaker ? ` data-speaker="${fmEscape(attrs.speaker)}"` : '';
 	const audioAttr = attrs && attrs.audio ? ` data-audio="${fmEscape(attrs.audio)}"` : '';
 	const x = extraAttrs ? ` ${extraAttrs}` : '';
-	return `<${tag} class="${cls.join(' ')}"${id}${roleAttr}${kindAttr}${speakerAttr}${audioAttr}${x}${mbPathAttr(path)}`;
+	return `<${tag} class="${cls.join(' ')}"${id}${roleAttr}${kindAttr}${speakerAttr}${audioAttr}${mbDataAttrs(attrs)}${x}${mbPathAttr(path)}`;
 }
 // A refused media destination leaves a MARKER in the output, not just a line in the
 // console. Dropping the destination and rendering the alt text — which is what this

@@ -172,6 +172,8 @@ Right.
 
 `id` becomes an anchor target, `preset` a `nui-preset-*` class, and `label` is editor-only and never rendered. A preset is `family[:modifier[:variant]]` — the family sets the semantic element and class, each further segment adds a `nui-variant-*` / `nui-size-*` class, and a renderer that does not know a segment drops it rather than failing.
 
+**The open `data:` namespace reaches the element.** Any `data:<key>` attribute a document authors is stamped onto the rendered element as `data-<key>` — `data:align=center` becomes `data-align="center"` — so a document can drive its own presentation through CSS. This is what makes alignment possible: text takes `left | center | right`, a container takes `top | middle | bottom` (the `nui-slides` spellings `start | center | end` are accepted too), and the theme applies them. The key is re-validated at render time because a renderer may be handed attributes that never went through the parser, and a document that authors none renders exactly as before.
+
 **Chrome scopes and surfaces:** A document is one or more mains. Chrome (headers, footers) is authored once on the main and emitted on `<main>`. Surface renderers like `nui-slides` (in `NUI/lib/modules/nui-slides.js`) turn each section into a distinct slide surface and repeat the chrome onto every slide.
 
 **Scope.** Only the rendering half of the spec is implemented. The editor contract — §6.1 chunking, §6.2 `kind` stamping, §7 validation, §8 round-trip — is deliberately out of scope; a validator or editor owns those.

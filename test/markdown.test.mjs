@@ -148,6 +148,42 @@ check('a stamped kind is kept', () => {
 	return null;
 });
 
+// ── the open `data:` namespace reaches the element ───────────────────────────
+// The format permits `data:<key>` and the round trip preserves it, but nothing stamped
+// it onto the element, so no CSS could act on it. Alignment depends on this.
+check('a data: attribute is stamped onto the element', () => {
+	const html = markdownToHtml('<!-- mb:block data:align=center -->\nCentred.\n<!-- mb:/block -->');
+	if (!has(html, /data-align="center"/)) return `the attribute was not stamped: ${html.slice(0, 160)}`;
+	return null;
+});
+
+check('a data: attribute reaches a section and a column', () => {
+	const html = markdownToHtml([
+		'<!-- mb:section data:align=middle -->',
+		'Body.',
+		'<!-- mb:columns -->',
+		'<!-- mb:col data:align=bottom -->',
+		'Left.',
+		'<!-- mb:/columns -->',
+		''
+	].join('\n'));
+	if (!has(html, /<section[^>]*data-align="middle"/)) return 'the section attribute was not stamped';
+	if (!has(html, /nui-blocks-col[^>]*data-align="bottom"/)) return 'the column attribute was not stamped';
+	return null;
+});
+
+check('a document without data: attributes renders unchanged', () => {
+	const html = markdownToHtml('<!-- mb:block preset=card:note -->\nBody.\n<!-- mb:/block -->');
+	if (has(html, /data-align/)) return 'an attribute appeared on a block that authored none';
+	return null;
+});
+
+check('a data: key that is not an attribute name is refused', () => {
+	const html = markdownToHtml('<!-- mb:block data:Bad-Key=x -->\nBody.\n<!-- mb:/block -->');
+	if (has(html, /data-Bad-Key/)) return 'an unsafe attribute name was stamped';
+	return null;
+});
+
 // ── a link to a page is not a media file ─────────────────────────────────────
 check('a CTA link renders as a nav, not a media figure', () => {
 	const html = markdownToHtml('<!-- mb:block preset=link:cta -->\n[Explore](https://github.com/herrbasan/md-blocks)\n<!-- mb:/block -->');

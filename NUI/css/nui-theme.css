@@ -7904,3 +7904,40 @@ nui-virtual-scroll {
 :is(nui-markdown, .nui-blocks-main, .nui-blocks-section, .nui-blocks-block, .nui-blocks-col) > h1 {
 	margin-block-end: var(--nui-space);
 }
+/* -- Alignment (data:align) --------------------------------------------------
+   The open `data:` namespace reaches the element as `data-<key>`, so a document can
+   align its own content. Entirely opt-in: nothing here matches an element that does
+   not carry the attribute, so a document without it renders exactly as before.
+
+   Text takes left | center | right. A container takes top | middle | bottom — the
+   nui-slides spellings start | center | end are accepted too — and places its content
+   along its own block axis, which is why those three become flex columns. */
+[data-align="left"] { text-align: left; }
+[data-align="center"] { text-align: center; }
+[data-align="right"] { text-align: right; }
+
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align] {
+	display: flex;
+	flex-direction: column;
+}
+
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align="top"],
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align="start"] {
+	justify-content: flex-start;
+}
+
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align="middle"],
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align="center"] {
+	justify-content: center;
+}
+
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align="bottom"],
+:is(.nui-blocks-section, .nui-blocks-block, .nui-blocks-col)[data-align="end"] {
+	justify-content: flex-end;
+}
+
+/* A column is a grid item sized to its content; vertical placement only reads if it
+   fills the row it sits in. */
+.nui-blocks-col[data-align] {
+	align-self: stretch;
+}
