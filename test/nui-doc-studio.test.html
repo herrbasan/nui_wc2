@@ -1576,6 +1576,154 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	checkAsync('a newly inserted media block is a blank placeholder that never serializes as a broken image', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const before = host.serializeDetailed().markdown;
+		const target = [...surface.querySelectorAll('.nui-blocks-col p')].find(el => el.textContent.includes('Left side'));
+		if (!target) return 'the column paragraph was not found';
+		host.selectNode({ element: target });
+		await nextFrame();
+
+		const add = host.querySelector('.nds-crumb-add');
+		if (!add) return 'the Object Path has no +';
+		add.click();
+		await nextFrame();
+		const dialog = host.querySelector('nui-dialog.nds-picker-dialog');
+		const tile = dialog && dialog.querySelector('.nds-tile[data-command="image"]');
+		if (!tile) return 'the picker offers no Media tile';
+		tile.click();
+		await nextFrame();
+		await nextFrame();
+
+		const figure = [...surface.querySelectorAll('figure.nui-blocks-media')].find(el => el.querySelector('.nds-media-empty'));
+		if (!figure) return 'the inserted media block has no placeholder';
+		if (figure.querySelector('img')) return 'the placeholder block carries an <img> with no source';
+		const placeholder = figure.querySelector('.nds-media-empty');
+		if (!placeholder.hasAttribute('data-nde-chrome')) return 'the placeholder is not marked as chrome';
+		if (placeholder.getAttribute('contenteditable') !== 'false') return 'the placeholder is editable';
+		const buttons = [...placeholder.querySelectorAll('button')].map(el => el.textContent.trim());
+		if (!buttons.includes('Upload from disk')) return `the placeholder has no upload action: ${buttons.join(', ')}`;
+
+		// With no host hook the library button must say so rather than open a browser.
+		if (typeof host.openMediaLibrary === 'function') return 'the studio ships a media library';
+		placeholder.querySelector('[data-nds-media-action="library"]').click();
+		await nextFrame();
+		const notice = host.querySelector('.nds-notice');
+		if (!notice || notice.hidden) return 'clicking Media library with no hook showed nothing';
+		if (!/openMediaLibrary/.test(notice.textContent)) return `the notice does not name the hook: ${notice.textContent}`;
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the placeholder reported ${detail.losses.length} losses`;
+		if (/!\[[^\]]*\]\(\s*\)/.test(detail.markdown)) return 'the unfilled block serialized as a broken image';
+		if (!detail.markdown.includes('Left side')) return 'the document body was lost';
+		if (detail.markdown === before) return 'the insert did not change the document at all';
+		return null;
+	});
+
+	checkAsync('an empty container is named, one line tall, and a click gives it a paragraph', async () => {
+		const host = mount([
+			'## Containers with nothing',
+			'',
+			'<!-- mb:columns weights=[2,1,1] -->',
+			'<!-- mb:col -->',
+			'Left has content.',
+			'<!-- mb:col -->',
+			'<!-- mb:col -->',
+			'<!-- mb:/columns -->',
+			'',
+			'<!-- mb:block preset=card:note -->',
+			'<!-- mb:/block -->',
+			''
+		].join('\n'));
+		const surface = surfaceOf(host);
+		await nextFrame();
+
+		const emptyCols = [...surface.querySelectorAll('.nui-blocks-col')].filter(el => el.classList.contains('is-empty'));
+		if (emptyCols.length !== 2) return `expected 2 empty columns, got ${emptyCols.length}`;
+		const emptyCol = emptyCols[0];
+		if (emptyCol.getAttribute('data-nds-empty-label') !== 'empty column') {
+			return `the column label is "${emptyCol.getAttribute('data-nds-empty-label')}"`;
+		}
+		if (!getComputedStyle(emptyCol, '::before').content.includes('empty column')) return 'the label is not rendered';
+		if (getComputedStyle(emptyCol, '::before').position !== 'absolute') return 'the label is in the flow — it must not change the size';
+		if (emptyCol.getBoundingClientRect().height > 30) return `an empty column is ${Math.round(emptyCol.getBoundingClientRect().height)}px tall, expected one line`;
+
+		const emptyBlock = [...surface.querySelectorAll('.nui-blocks-block')].find(el => el.classList.contains('is-empty'));
+		if (!emptyBlock) return 'the empty block is not marked empty';
+		if (emptyBlock.getAttribute('data-nds-empty-label') !== 'empty block') return 'the block carries the wrong label';
+		if (surface.querySelector('.nui-blocks-section').classList.contains('is-empty')) return 'a section holding containers claimed to be empty';
+
+		// Content clears the label at once.
+		const paragraph = document.createElement('p');
+		paragraph.textContent = 'now it has content';
+		emptyCol.appendChild(paragraph);
+		surface.dispatchEvent(new Event('input', { bubbles: true }));
+		await nextFrame();
+		if (emptyCol.classList.contains('is-empty')) return 'the label lingered after content arrived';
+
+		// And a click on a truly empty container gives it somewhere to type.
+		const otherCol = emptyCols[1];
+		if (!otherCol.classList.contains('is-empty')) return 'the second column is no longer empty';
+		otherCol.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+		await nextFrame();
+		if (!otherCol.querySelector('p')) return 'clicking an empty column did not give it a paragraph';
+		if (otherCol.classList.contains('is-empty')) return 'the column stayed marked empty after the click';
+		return null;
+	});
+
+	checkAsync('alignment writes data:align, mirrors it onto the element, and Default clears it', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const section = surface.querySelector('.nui-blocks-section');
+		host.selectNode({ element: section });
+		await nextFrame();
+
+		const buttons = [...host.querySelectorAll('.nds-insp-seg button')].map(el => el.textContent.trim());
+		if (!buttons.includes('Middle') || !buttons.includes('Bottom')) {
+			return `the container alignment control is ${buttons.join(', ')}`;
+		}
+		const press = label => {
+			const button = [...host.querySelectorAll('.nds-insp-seg button')].find(el => el.textContent.trim() === label);
+			if (!button) return false;
+			button.click();
+			return true;
+		};
+
+		if (!press('Middle')) return 'no Middle button';
+		await nextFrame();
+		if (section.getAttribute('data-align') !== 'middle') return 'the element was not mirrored';
+		if (getComputedStyle(section).justifyContent !== 'center') return 'the theme did not apply the vertical alignment';
+		if (!host.serializeDetailed().markdown.includes('data:align=middle')) return 'the source does not carry data:align';
+
+		if (!press('Default')) return 'no Default button';
+		await nextFrame();
+		if (section.hasAttribute('data-align')) return 'Default left the attribute on the element';
+		if (/data:align\s*=/.test(host.serializeDetailed().markdown)) return 'Default left an empty attribute in the source';
+
+		// A text leaf gets the horizontal vocabulary, and setting it promotes the leaf.
+		const paragraph = [...surface.querySelectorAll('p')].find(el => el.textContent.includes('Intro paragraph one'));
+		if (!paragraph) return 'the intro paragraph was not found';
+		host.selectNode({ element: paragraph });
+		await nextFrame();
+		const leafButtons = [...host.querySelectorAll('.nds-insp-seg button')].map(el => el.textContent.trim());
+		if (!leafButtons.includes('Center') || !leafButtons.includes('Right')) {
+			return `the text alignment control is ${leafButtons.join(', ')}`;
+		}
+		if (!press('Center')) return 'no Center button';
+		await nextFrame();
+		// Setting an attribute on a bare paragraph promotes it, and the attribute belongs to
+		// the new block — that is the node the source carries. The paragraph inherits it.
+		const wrapper = paragraph.closest('.nui-blocks-block');
+		if (!wrapper) return 'the bare paragraph was not promoted to a block';
+		if (wrapper.getAttribute('data-align') !== 'center') return 'the promoted block was not mirrored';
+		if (getComputedStyle(paragraph).textAlign !== 'center') return 'the theme did not apply the horizontal alignment';
+
+		const detail = host.serializeDetailed();
+		if (detail.losses.length) return `the alignment edits reported ${detail.losses.length} losses`;
+		return null;
+	});
+
 	// ── 12. unified media, projection diagnostics & link diagnostics ────────
 
 	check('unified media inspector handles video player, gallery collection, and print projection diagnostics', () => {
