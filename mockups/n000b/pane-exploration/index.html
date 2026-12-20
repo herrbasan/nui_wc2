@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — pane exploration</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="../../../NUI/css/modules/nui-file-tree.css">
+	<link rel="stylesheet" href="../../../NUI/css/modules/nui-context-menu.css">
+	<link rel="stylesheet" href="explore.css">
+	<script type="module" src="explore.js"></script>
+</head>
+<body>
+
+<!--
+	Pane exploration — a session is the unit of state.
+
+	Left dock: the session switch control and the file browser. The browser
+	shows what this session can reach: the workspace, which is the only space
+	anything is written to, and the two read-only spaces it draws from. A shared
+	session has no user space.
+	Right dock: chat. Both collapse to a vertical tab. The panes between them
+	carry tabs; a pane collapses to a vertical tab or closes, and a closed pane
+	stays in the session's history so it can be recalled from the overview.
+
+	Every separation resizes. Not part of the six screens — this is a separate
+	shell, because nui-app's sidebars cannot fold away at desktop width.
+-->
+
+<div class="ex-shell">
+
+	<header class="ex-header">
+		<nui-button variant="icon">
+			<button type="button" id="ex-toggle-left" aria-label="Toggle the file browser">
+				<nui-icon name="menu"></nui-icon>
+			</button>
+		</nui-button>
+		<a class="ex-wordmark" href="../index.html" title="All mockups">n<strong>000</strong>b</a>
+		<span class="ex-product">nWorkspace</span>
+
+		<span class="ex-header__spacer"></span>
+
+		<nui-button variant="icon">
+			<button type="button" id="ex-toggle-right" aria-label="Toggle the chat">
+				<nui-icon name="chat"></nui-icon>
+			</button>
+		</nui-button>
+		<nui-button variant="icon">
+			<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+				<nui-icon name="brightness"></nui-icon>
+			</button>
+		</nui-button>
+	</header>
+
+	<div class="ex-body" id="ex-body">
+		<nav class="ex-dock" id="ex-left" aria-label="Session and files"></nav>
+		<div class="ex-splitter" data-split="dock-left" role="separator" aria-orientation="vertical" aria-label="Resize the file browser"></div>
+		<main class="ex-panes" id="ex-panes"></main>
+		<div class="ex-splitter" data-split="dock-right" role="separator" aria-orientation="vertical" aria-label="Resize the chat"></div>
+		<aside class="ex-dock" id="ex-right" aria-label="Chat"></aside>
+		<div class="ex-splitter" data-split="dock-sessions" role="separator" aria-orientation="vertical" aria-label="Resize the sessions"></div>
+		<aside class="ex-dock" id="ex-sessions-dock" aria-label="Sessions"></aside>
+	</div>
+
+</div>
+
+<nui-dialog id="ex-overview" mode="page" title="Session" content-scroll="false">
+	<div class="ex-overview" id="ex-overview-body"></div>
+</nui-dialog>
+
+<nui-dialog id="ex-publish" mode="page" title="Publish" content-scroll="false">
+	<div class="ex-overview" id="ex-publish-body"></div>
+</nui-dialog>
+
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — ingest · steps</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body class="mk-lock">
+
+<!--
+	Screen 2 of 3 — ingest, in progress.
+	One card, four steps, one line of engine noise. The step that is running is
+	the only one that says anything about itself; the rest are titles and times.
+-->
+
+<script type="application/json" id="mk-tools">
+[
+	{
+		"label": "Tools",
+		"icon": "extension",
+		"items": [
+			{ "label": "nConvert", "href": "ingest-01-arrive.html", "icon": "upload" },
+			{ "label": "nWorkspace", "href": "pane-exploration/index.html", "icon": "work" }
+		]
+	}
+]
+</script>
+
+<nui-app sidebar-width="20rem" content-width="100%" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header>
+			<div slot="left">
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-sidebar" aria-label="Toggle navigation">
+						<nui-icon name="menu"></nui-icon>
+					</button>
+				</nui-button>
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nConvert</span>
+			</div>
+
+			<div slot="right">
+				<span class="mk-system">
+					<nui-icon name="lock" decorative></nui-icon>
+					Inference · local only
+				</span>
+				<span class="mk-system">
+					<nui-icon name="public" decorative></nui-icon>
+					Adds to · company knowledge
+				</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="manual">
+		<div class="mk-rail">
+			<nui-link-list mode="fold" data-mk-tree="mk-tools" data-mk-active="ingest-01-arrive.html"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<div class="mk-stage">
+
+				<div class="mk-middle">
+					<div class="mk-center">
+
+						<section class="mk-sheet" aria-label="Ingest progress">
+							<div class="mk-sheet__head">
+								<nui-file-icon name="Miller-v-Acme-MSA.pdf" size="small"></nui-file-icon>
+								<span class="mk-sheet__name">Miller-v-Acme-MSA.pdf</span>
+								<span class="mk-sheet__meta">42 pages</span>
+								<span class="mk-switch" role="group" aria-label="View">
+									<button type="button" class="mk-switch__item" aria-pressed="true">Steps</button>
+									<button type="button" class="mk-switch__item" aria-pressed="false" data-mk-go="ingest-03-curate.html">Workspace</button>
+								</span>
+							</div>
+
+							<nui-progress value="62" max="100" hide-text></nui-progress>
+
+							<ol class="mk-steps">
+								<li class="mk-step" data-state="done">
+									<span class="mk-step__mark" aria-hidden="true">●</span>
+									<span class="mk-step__title">Convert</span>
+									<span class="mk-step__time">358 ms</span>
+								</li>
+								<li class="mk-step" data-state="done">
+									<span class="mk-step__mark" aria-hidden="true">●</span>
+									<span class="mk-step__title">Render pages</span>
+									<span class="mk-step__time">1.2 s</span>
+								</li>
+								<li class="mk-step" data-state="active">
+									<span class="mk-step__mark" aria-hidden="true">◐</span>
+									<span class="mk-step__title">Vision pass</span>
+									<span class="mk-step__time">2 of 42</span>
+									<p class="mk-step__detail">2 pages queued · page 19, page 31</p>
+								</li>
+								<li class="mk-step" data-state="pending">
+									<span class="mk-step__mark" aria-hidden="true">○</span>
+									<span class="mk-step__title">Summary and facts</span>
+									<span class="mk-step__time">waiting</span>
+								</li>
+							</ol>
+
+							<p class="mk-ticker">nconvert::pdf · 42 pages · 1,204 blocks · 358 ms</p>
+						</section>
+
+					</div>
+				</div>
+
+				<div class="mk-foot">
+					<span>Case: Miller v. Acme</span>
+					<span>·</span>
+					<span>3 more in the queue</span>
+				</div>
+
+			</div>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>

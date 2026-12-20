@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — ingest · curate</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body class="mk-lock">
+
+<!--
+	Screen 3 of 3 — ingest, curation.
+	The document is already readable; Pass 2 is still arriving. At rest the surface
+	is content: no per-row buttons, no metadata walls. One context bar exists for the
+	whole pane and appears under the row the pointer or the keyboard is on.
+-->
+
+<script type="application/json" id="mk-tools">
+[
+	{
+		"label": "Tools",
+		"icon": "extension",
+		"items": [
+			{ "label": "nConvert", "href": "ingest-01-arrive.html", "icon": "upload" },
+			{ "label": "nWorkspace", "href": "pane-exploration/index.html", "icon": "work" }
+		]
+	}
+]
+</script>
+
+<nui-app sidebar-width="20rem" content-width="100%" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header>
+			<div slot="left">
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-sidebar" aria-label="Toggle navigation">
+						<nui-icon name="menu"></nui-icon>
+					</button>
+				</nui-button>
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nConvert</span>
+			</div>
+
+			<div slot="right">
+				<span class="mk-system">
+					<nui-icon name="lock" decorative></nui-icon>
+					Inference · local only
+				</span>
+				<span class="mk-system">
+					<nui-icon name="public" decorative></nui-icon>
+					Adds to · company knowledge
+				</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="manual">
+		<div class="mk-rail">
+			<nui-link-list mode="fold" data-mk-tree="mk-tools" data-mk-active="ingest-01-arrive.html"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<div class="mk-split">
+
+				<section class="mk-pane" aria-label="Document">
+					<div class="mk-pane__head">
+						<nui-file-icon name="Miller-v-Acme-MSA.pdf" size="small"></nui-file-icon>
+						<span class="mk-sheet__name">Miller-v-Acme-MSA.pdf</span>
+						<span class="mk-head__spacer"></span>
+						<span class="mk-switch" role="group" aria-label="View">
+							<button type="button" class="mk-switch__item" aria-pressed="false" data-mk-go="ingest-02-steps.html">Steps</button>
+							<button type="button" class="mk-switch__item" aria-pressed="true">Workspace</button>
+						</span>
+					</div>
+
+					<nui-tabs>
+						<nav>
+							<button type="button">Document</button>
+							<button type="button">Facts</button>
+							<button type="button">Original</button>
+							<button type="button">Problems</button>
+							<button type="button">Technical</button>
+						</nav>
+
+			<!-- Document ─────────────────────────────────────────────── -->
+			<section>
+				<div class="mk-pane__scroll mk-pane__scroll--fixed">
+					<article class="mk-reading">
+						<p class="mk-eyebrow">Summary</p>
+						<p class="mk-lede">A master service agreement between Miller GmbH and Acme Ltd covering scope, fees, liability and termination. One addendum narrows the notice period for the pilot.</p>
+
+						<h2>11.2 Term and termination</h2>
+						<p>Either party may terminate this Agreement upon ninety (90) days written notice to the other party. Notice given by email is deemed received on the next business day.</p>
+
+						<h2>14 Liability</h2>
+						<p>Aggregate liability under this Agreement is capped at the fees paid in the twelve (12) months preceding the claim. The cap does not apply to breaches of confidentiality.</p>
+
+						<h2>Addendum B — pilot scope</h2>
+						<p>For the pilot scope only, the notice period in §11.2 is shortened to thirty (30) days. All other terms remain unchanged.</p>
+					</article>
+				</div>
+			</section>
+
+			<!-- Facts ────────────────────────────────────────────────── -->
+			<section hidden>
+				<div class="mk-pane__scroll mk-pane__scroll--fixed">
+
+					<!-- One bar for the whole surface; it holds its place and stays empty at rest. -->
+					<div class="mk-ctxbar" role="toolbar" aria-label="Fact actions">
+						<span class="mk-ctxbar__addr"></span>
+						<span class="mk-ctxbar__sep"></span>
+						<span class="mk-ctxbar__tags"></span>
+						<span class="mk-head__spacer"></span>
+						<nui-button variant="ghost">
+							<button type="button" data-mk-act="Go to source">Go to source</button>
+						</nui-button>
+						<nui-button variant="ghost">
+							<button type="button" data-mk-act="Delete">Delete</button>
+						</nui-button>
+					</div>
+
+					<p class="mk-eyebrow">Categories</p>
+					<div class="mk-chips">
+						<button type="button" class="mk-chip">Contract terms <nui-icon name="close" decorative></nui-icon></button>
+						<button type="button" class="mk-chip">Liability <nui-icon name="close" decorative></nui-icon></button>
+						<button type="button" class="mk-chip">Pilot scope <nui-icon name="close" decorative></nui-icon></button>
+						<button type="button" class="mk-chip" data-mk-say="Category registry — 214 categories"><nui-icon name="add" decorative></nui-icon>Add category</button>
+					</div>
+
+					<p class="mk-eyebrow mk-eyebrow--gap">Facts</p>
+					<ul class="mk-facts">
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 7 · §11.2 · 0.94" data-ctx-tags="Contract terms · Termination · Notice period" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-1" checked>
+									<label for="fact-1" class="mk-sr">Approve — Termination notice period</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Termination notice period</span>
+							<p class="mk-fact__value">Either party may terminate this agreement with ninety days written notice.</p>
+							<span class="mk-fact__meta">Page 7 · §11.2 · 0.94</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 4 · §4 · 0.92" data-ctx-tags="Fees · Invoicing · Payment terms" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-6" checked>
+									<label for="fact-6" class="mk-sr">Approve — Fee schedule</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Fee schedule</span>
+							<p class="mk-fact__value">Fees are invoiced quarterly in arrears and payable within thirty days.</p>
+							<span class="mk-fact__meta">Page 4 · §4 · 0.92</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 39 · Addendum B · 0.91" data-ctx-tags="Contract terms · Pilot scope · Addendum B" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-2" checked>
+									<label for="fact-2" class="mk-sr">Approve — Pilot notice period</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Pilot notice period</span>
+							<p class="mk-fact__value">Addendum B shortens the notice period to thirty days for the pilot scope.</p>
+							<span class="mk-fact__meta">Page 39 · Addendum B · 0.91 · overrides: Termination notice period</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 12 · §14 · 0.88" data-ctx-tags="Liability · Cap · Fees" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-3" checked>
+									<label for="fact-3" class="mk-sr">Approve — Liability cap</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Liability cap</span>
+							<p class="mk-fact__value">Aggregate liability is capped at twelve months of fees paid before the claim.</p>
+							<span class="mk-fact__meta">Page 12 · §14 · 0.88</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 15 · §16 · 0.86" data-ctx-tags="Confidentiality · Survival · Termination" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-7" checked>
+									<label for="fact-7" class="mk-sr">Approve — Confidentiality term</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Confidentiality term</span>
+							<p class="mk-fact__value">Confidentiality obligations survive termination of the agreement for five years.</p>
+							<span class="mk-fact__meta">Page 15 · §16 · 0.86</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 21 · §9 · 0.61" data-ctx-tags="Data protection · Processor · Controller" data-awaiting="true" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-4">
+									<label for="fact-4" class="mk-sr">Approve — Data processing roles</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Data processing roles</span>
+							<p class="mk-fact__value">Acme acts as processor for customer data and as controller for its own service telemetry.</p>
+							<span class="mk-fact__meta">Page 21 · §9 · 0.61</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 30 · §19 · 0.58" data-ctx-tags="Governing law · Germany" data-awaiting="true" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-5">
+									<label for="fact-5" class="mk-sr">Approve — Governing law</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Governing law</span>
+							<p class="mk-fact__value">The agreement is governed by the laws of the Federal Republic of Germany.</p>
+							<span class="mk-fact__meta">Page 30 · §19 · 0.58</span>
+						</li>
+
+						<li class="mk-fact" data-ctx data-ctx-addr="Page 33 · §20 · 0.57" data-ctx-tags="Assignment · Consent" data-awaiting="true" tabindex="0">
+							<span class="mk-fact__box">
+								<nui-checkbox>
+									<input type="checkbox" id="fact-8">
+									<label for="fact-8" class="mk-sr">Approve — Assignment</label>
+								</nui-checkbox>
+							</span>
+							<span class="mk-fact__key">Assignment</span>
+							<p class="mk-fact__value">Neither party may assign the agreement without the other's written consent.</p>
+							<span class="mk-fact__meta">Page 33 · §20 · 0.57</span>
+						</li>
+
+					</ul>
+				</div>
+			</section>
+
+			<!-- Original ─────────────────────────────────────────────── -->
+			<section hidden>
+				<div class="mk-pane__scroll mk-pane__scroll--fixed">
+					<div class="mk-pages">
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 1</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 2</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 3</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 4</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 5</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 6</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 7</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 8</span></div>
+						<div class="mk-page"><span class="mk-page__sheet" data-flag="low"></span><span>Page 19 · low coverage</span></div>
+						<div class="mk-page"><span class="mk-page__sheet" data-flag="low"></span><span>Page 31 · broken table</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 39</span></div>
+						<div class="mk-page"><span class="mk-page__sheet"></span><span>Page 42</span></div>
+					</div>
+				</div>
+			</section>
+
+			<!-- Problems ─────────────────────────────────────────────── -->
+			<section hidden>
+				<div class="mk-pane__scroll mk-pane__scroll--fixed">
+					<ul class="mk-facts">
+						<li class="mk-problem">
+							<div>
+								<span class="mk-problem__title">Page 19 — text coverage 18%</span>
+								<p class="mk-problem__detail">Text layer present, mostly unreadable</p>
+							</div>
+							<nui-button>
+								<button type="button" data-mk-say="Re-running page 19 with vision">Re-run with vision</button>
+							</nui-button>
+						</li>
+						<li class="mk-problem">
+							<div>
+								<span class="mk-problem__title">Page 31 — table geometry broken</span>
+								<p class="mk-problem__detail">4 columns collapsed into 1</p>
+							</div>
+							<nui-button>
+								<button type="button" data-mk-say="Re-running page 31 with vision">Re-run with vision</button>
+							</nui-button>
+						</li>
+						<li class="mk-problem">
+							<div>
+								<span class="mk-problem__title">Summary not generated</span>
+								<p class="mk-problem__detail">Pass 2 is still running.</p>
+							</div>
+							<nui-button variant="outline">
+								<button type="button" data-mk-say="Summary queued">Generate now</button>
+							</nui-button>
+						</li>
+
+						<li class="mk-problem mk-problem--held">
+							<div>
+								<span class="mk-problem__title">Held back from the knowledge base</span>
+								<p class="mk-problem__detail">2 pages unrepaired</p>
+							</div>
+							<nui-button variant="outline">
+								<button type="button" data-mk-say="Partial extraction accepted">Accept partial extraction</button>
+							</nui-button>
+						</li>
+					</ul>
+				</div>
+			</section>
+
+			<!-- Technical ────────────────────────────────────────────── -->
+			<section hidden>
+				<div class="mk-pane__scroll mk-pane__scroll--fixed">
+					<nui-code>
+						<pre><code>nconvert::pdf        42 pages · 1,204 blocks · 358 ms
+pdfium::raster       42 pages · webp 1440px q82 · 1.2 s
+ocr::local           3 scanned pages · 1,180 chars
+vision::conditional  2 pages queued · page 19, page 31
+pass2::extract       queued · model local/extract-1
+facts::committed     0 of 8 · awaiting review</code></pre>
+					</nui-code>
+				</div>
+			</section>
+		</nui-tabs>
+	</section>
+
+	<div class="mk-split__handle" role="separator" aria-orientation="vertical" aria-label="Resize the panes"></div>
+
+	<aside class="mk-pane mk-pane--chat" aria-label="Document chat">
+		<div class="mk-pane__head">
+			<span class="mk-pane__title">Chat · sees this document</span>
+		</div>
+
+		<div class="mk-stream">
+			<p class="mk-said">Does the addendum change the notice period?</p>
+
+			<div>
+				<p class="mk-reply"><span class="mk-who">Agent</span>Yes — 30 days for the pilot scope. Page 39, Addendum B.</p>
+				<div class="mk-proposal">
+					<p class="mk-proposal__what">Link · pilot notice period → overrides termination notice period</p>
+					<span class="mk-proposal__where">facts · 2 records · relation: overrides</span>
+					<div class="mk-proposal__stat">
+						<span class="add">+1 link</span>
+						<span>no text changed</span>
+					</div>
+					<div class="mk-proposal__acts">
+						<nui-button variant="primary">
+							<button type="button" data-mk-say="Accepted — revision r2">Accept</button>
+						</nui-button>
+						<nui-button variant="ghost">
+							<button type="button" data-mk-say="Showing the scoped diff">Show diff</button>
+						</nui-button>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<div class="mk-composer">
+			<div class="mk-composer__ph">Ask about this document…</div>
+			<div class="mk-composer__row">
+				<span class="mk-surface__rev">Facts</span>
+				<span class="mk-composer__spacer"></span>
+				<nui-button variant="icon">
+					<button type="button" data-mk-say="Message sent" aria-label="Send">
+						<nui-icon name="send"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</div>
+	</aside>
+
+			</div>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>

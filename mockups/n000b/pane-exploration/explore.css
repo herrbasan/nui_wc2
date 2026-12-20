@@ -1,0 +1,1264 @@
+/*
+ * Pane exploration — a session is the unit of state.
+ *
+ * Left dock: session switch + file browser over the spaces this session can
+ * reach. Right dock: chat.
+ * Both collapse to a vertical tab. The panes between them carry tabs; a pane
+ * collapses to a vertical tab or closes, and the session keeps a closed pane in
+ * its history. Every separation resizes.
+ *
+ * A separate shell from the six screens on purpose: nui-app's sidebars are a
+ * navigation sidebar, not a dock — at desktop widths it forces them open and
+ * disables the toggle, so a dock that folds away cannot be built on it.
+ */
+
+body {
+	margin: 0;
+	height: 100vh;
+	overflow: hidden;
+	background: var(--color-base);
+	color: var(--text-color);
+}
+
+*:focus:not(:focus-visible) {
+	outline: none;
+}
+
+*:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 2px;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+/* ── shell ─────────────────────────────────────────────────────────── */
+
+.ex-shell {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	height: 100vh;
+}
+
+.ex-header {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+	padding: var(--nui-space-half) var(--nui-space);
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+}
+
+.ex-header__spacer {
+	flex: 1 1 auto;
+}
+
+.ex-wordmark {
+	font-size: var(--font-size-small);
+	letter-spacing: 0.08em;
+	color: var(--text-color-dim);
+	text-decoration: none;
+}
+
+.ex-wordmark strong {
+	color: var(--text-color);
+	font-weight: 600;
+}
+
+.ex-product {
+	padding-left: var(--nui-space-half);
+	border-left: var(--border-thickness) solid var(--border-shade3);
+	font-size: var(--font-size-small);
+	color: var(--text-color);
+}
+
+/* The columns are set from the session state, splitters included. */
+.ex-body {
+	display: grid;
+	min-height: 0;
+}
+
+.ex-splitter {
+	background: var(--border-shade1);
+	cursor: col-resize;
+}
+
+.ex-splitter:hover {
+	background: var(--border-shade3);
+}
+
+/* ── docks ─────────────────────────────────────────────────────────── */
+
+.ex-dock {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow: hidden;
+	/* The docks are chrome and the middle is work: in light mode they need a
+	   step the eye can see, in dark mode the one they already had. */
+	background: light-dark(var(--color-shade2), var(--color-shade1));
+}
+
+.ex-dock__inner {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-width: 0;
+}
+
+.ex-dock--collapsed .ex-dock__inner {
+	display: none;
+}
+
+.ex-dock > .ex-collapsed-hit {
+	display: none;
+}
+
+.ex-dock--collapsed > .ex-collapsed-hit {
+	display: block;
+}
+
+/* The collapsed column is one target, inset so it does not fight the splitter. */
+.ex-collapsed-hit {
+	height: 100%;
+	margin: 0 4px;
+	cursor: pointer;
+}
+
+.ex-dock__head {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+	padding: var(--nui-space) var(--nui-space-double) var(--nui-space-half);
+}
+
+.ex-dock__title {
+	font-size: var(--font-size-xsmall);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--text-color-dim);
+}
+
+/* A read-only space says so with a lock and nothing else. */
+.ex-space__lock {
+	display: inline-flex;
+	align-items: center;
+	color: var(--color-text-subtle);
+}
+
+.ex-space__lock nui-icon {
+	width: 0.85rem;
+	height: 0.85rem;
+	color: inherit;
+}
+
+.ex-space__new {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--nui-space-eighth);
+	min-width: 0;
+	min-height: 0;
+	padding: var(--nui-space-eighth) var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: var(--color-shade3);
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color);
+	cursor: pointer;
+}
+
+.ex-space__new:hover,
+.ex-space__new:focus-visible {
+	background: var(--color-shade4);
+}
+
+.ex-space__new nui-icon {
+	font-size: var(--font-size-xsmall);
+}
+
+/* The session switch control: the whole block opens the picker, the pencil on
+   the right opens the session itself. */
+.ex-session {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	margin: 0 var(--nui-space-half);
+	padding: var(--nui-space-half) var(--nui-space-half) var(--nui-space-half) var(--nui-space);
+}
+
+.ex-session__main {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--nui-space-quarter);
+	flex: 1 1 auto;
+	min-width: 0;
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	cursor: pointer;
+}
+
+.ex-session__main:hover,
+.ex-session__main:focus-visible {
+	background: var(--color-shade3);
+}
+
+.ex-session__name {
+	font-size: var(--font-size-small);
+	font-weight: 600;
+	color: var(--text-color);
+}
+
+.ex-session__meta {
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.ex-dock__rule {
+	height: 0;
+	margin: var(--nui-space-half) 0;
+	border: 0;
+	border-top: var(--border-thickness) solid var(--border-shade2);
+}
+
+.ex-tree {
+	padding: 0 var(--nui-space-half) var(--nui-space-half);
+}
+
+/* ── the browser: search, filters, view modes ──────────────────────── */
+
+.ex-browser__tools {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-half);
+	padding: 0 var(--nui-space-double) var(--nui-space-half);
+}
+
+.ex-browser__row {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+}
+
+.ex-browser__search {
+	display: block;
+}
+
+.ex-browser__type {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.ex-browser__views {
+	display: flex;
+	gap: 2px;
+	flex: none;
+}
+
+.ex-browser__filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--nui-space-quarter);
+}
+
+.ex-filter {
+	padding: var(--nui-space-eighth) var(--nui-space-half);
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-shade3);
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-filter:hover,
+.ex-filter:focus-visible {
+	color: var(--text-color);
+}
+
+.ex-filter[aria-pressed='true'] {
+	background: var(--color-shade4);
+	color: var(--text-color);
+}
+
+.ex-browser__views {
+	display: flex;
+	gap: 2px;
+}
+
+.ex-view {
+	display: grid;
+	place-items: center;
+	width: 2.5rem;
+	height: 2.5rem;
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: var(--color-shade2);
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-view:hover,
+.ex-view:focus-visible {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+.ex-view[aria-pressed='true'] {
+	background: var(--color-shade4);
+	color: var(--text-color);
+}
+
+.ex-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+	gap: var(--nui-space-half);
+	padding: 0 var(--nui-space-double) var(--nui-space);
+}
+
+.ex-drives {
+	display: flex;
+	gap: var(--nui-space-quarter);
+	padding: 0 var(--nui-space-double) var(--nui-space-half);
+}
+
+.ex-drive {
+	padding: var(--nui-space-eighth) var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-drive:hover,
+.ex-drive:focus-visible {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+.ex-drive[aria-pressed='true'] {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+.ex-breadcrumb {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--nui-space-eighth);
+	padding: 0 var(--nui-space-double) var(--nui-space-half);
+	font-size: var(--font-size-xsmall);
+}
+
+.ex-crumb {
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-crumb:hover,
+.ex-crumb:focus-visible {
+	color: var(--text-color);
+}
+
+.ex-crumb[aria-current='true'] {
+	color: var(--text-color);
+}
+
+.ex-crumb__sep {
+	color: var(--color-text-subtle);
+}
+
+.ex-tile {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	cursor: pointer;
+}
+
+.ex-tile__thumb {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	aspect-ratio: 4 / 3;
+	overflow: hidden;
+	border-radius: var(--border-radius2);
+	background-color: var(--color-shade3);
+	background-size: cover;
+	background-position: center;
+	color: var(--text-color-dim);
+}
+
+.ex-tile__img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.ex-preview__img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border-radius: var(--border-radius2);
+}
+
+.ex-tile:hover .ex-tile__thumb,
+.ex-tile:focus-visible .ex-tile__thumb {
+	box-shadow: 0 0 0 2px var(--color-shade5);
+}
+
+.ex-tile__name {
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ex-tile__origin {
+	font-size: var(--font-size-xsmall);
+	color: var(--color-text-subtle);
+}
+
+.ex-publish__actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--nui-space-half);
+	padding-top: var(--nui-space);
+}
+
+/* ── a collapsed pane is a vertical tab ────────────────────────────── */
+
+.ex-vtabs {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	height: 100%;
+	padding: var(--nui-space-half) 0;
+	overflow: auto;
+}
+
+.ex-vtab {
+	writing-mode: vertical-rl;
+	transform: rotate(180deg);
+	padding: var(--nui-space-half) var(--nui-space-quarter);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.ex-vtab:hover,
+.ex-vtab:focus-visible {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+.ex-vtab[aria-selected='true'] {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+/* ── chat ────────────────────────────────────────────────────────────
+   The structure is the chat app's — a header line per message, tool calls as
+   their own rows, a thoughts disclosure. The styling is this product's: the
+   user's words are a bubble, the agent's are prose, and the controls appear
+   only when a message is under the pointer. */
+
+.ex-chat {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-double);
+	padding: var(--nui-space) var(--nui-space-double);
+	overflow: auto;
+
+	/* In light mode the conversation sits on a slightly shaded surface, so the
+	   user's bubble can be white against it. */
+	background: light-dark(var(--color-shade1), var(--color-base));
+}
+
+.ex-msg {
+	max-width: 85%;
+	min-width: 0;
+}
+
+.ex-msg--user {
+	margin-left: auto;
+}
+
+.ex-msg--assistant {
+	margin-right: auto;
+	max-width: 100%;
+}
+
+.ex-msg__head {
+	display: flex;
+	align-items: baseline;
+	gap: var(--nui-space-half);
+	min-width: 0;
+	margin-bottom: var(--nui-space-quarter);
+	padding: 0 var(--nui-space-half);
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.ex-msg__author {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+
+.ex-msg__time {
+	flex: none;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.6875rem;
+	color: var(--color-text-subtle);
+	white-space: nowrap;
+}
+
+.ex-msg__dot {
+	display: none;
+}
+
+.ex-msg__body {
+	font-size: 0.9375rem;
+	line-height: 1.6;
+}
+
+/* The user's words are a card; the agent's stay prose, so the two never read as
+   the same kind of thing. */
+.ex-msg--user .ex-msg__body {
+	padding: var(--nui-space-half) var(--nui-space);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius3);
+	background: light-dark(var(--color-base), var(--color-shade3));
+	box-shadow: 0 1px 2px var(--shadow-color);
+}
+
+.ex-msg__body p {
+	margin: 0 0 var(--nui-space) 0;
+}
+
+.ex-msg__body p:last-child {
+	margin-bottom: 0;
+}
+
+.ex-msg__body code {
+	padding: 0.1rem 0.35rem;
+	border-radius: var(--border-radius1);
+	background: var(--color-shade3);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.85em;
+
+	/* A filename is one token: without this the bubble breaks it at a hyphen. */
+	white-space: nowrap;
+}
+
+/* Controls belong to the message under the pointer, not to the page. */
+.ex-msg__actions {
+	display: flex;
+	gap: var(--nui-space);
+	margin-top: var(--nui-space-quarter);
+	padding: 0 var(--nui-space-half);
+	color: var(--color-text-subtle);
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+
+.ex-msg:hover .ex-msg__actions,
+.ex-msg:focus-within .ex-msg__actions {
+	opacity: 1;
+}
+
+.ex-msg--user .ex-msg__actions {
+	justify-content: flex-end;
+}
+
+.ex-thoughts {
+	margin-bottom: var(--nui-space-half);
+}
+
+.ex-thoughts__head {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	padding: var(--nui-space-eighth) var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-thoughts__head:hover,
+.ex-thoughts__head:focus-visible {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+.ex-thoughts__title {
+	flex: 1 1 auto;
+}
+
+.ex-thoughts__body {
+	margin-top: var(--nui-space-quarter);
+	padding-left: var(--nui-space);
+	border-left: var(--border-thickness) solid var(--border-shade2);
+	font-size: var(--font-size-xsmall);
+	font-style: italic;
+	line-height: 1.5;
+	color: var(--text-color-dim);
+}
+
+.ex-thoughts[data-open='false'] .ex-thoughts__body {
+	display: none;
+}
+
+.ex-tool {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+	min-width: 0;
+	height: 2rem;
+	padding: 0 var(--nui-space-half);
+	border-radius: var(--border-radius2);
+	background: var(--color-shade2);
+	color: var(--text-color-dim);
+}
+
+.ex-tool__name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.85em;
+}
+
+.ex-tool__status {
+	display: grid;
+	place-items: center;
+	margin-left: auto;
+	flex: none;
+	/* One small glyph instead of a badge: the row already says what ran. */
+	--icon-size: 1rem;
+	color: var(--palette-activate);
+}
+
+.ex-tool__trash {
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+
+.ex-tool:hover .ex-tool__trash,
+.ex-tool:focus-within .ex-tool__trash {
+	opacity: 1;
+}
+
+.ex-composer {
+	margin: auto var(--nui-space-double) var(--nui-space-double);
+	padding: var(--nui-space);
+	background: var(--color-shade2);
+	border-radius: var(--border-radius2);
+	font-size: var(--font-size-small);
+}
+
+.ex-composer__ph {
+	color: var(--color-text-subtle);
+}
+
+.ex-composer__row {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space);
+	margin-top: var(--nui-space-half);
+	color: var(--color-text-subtle);
+}
+
+.ex-attached {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--nui-space-quarter);
+	margin-bottom: var(--nui-space-half);
+}
+
+.ex-chip {
+	padding: var(--nui-space-eighth) var(--nui-space-half);
+	border-radius: 999px;
+	background: var(--color-shade3);
+	font-size: var(--font-size-xsmall);
+}
+
+/* ── panes ─────────────────────────────────────────────────────────── */
+
+.ex-panes {
+	display: grid;
+	min-width: 0;
+	background: var(--border-shade1);
+}
+
+.ex-panes[data-count='0'] {
+	background: var(--color-base);
+}
+
+.ex-pane {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	background: var(--color-base);
+}
+
+/* The pane head is a window header: one band, one line under it, and the active
+   tab sits on that line so it reads as the surface below. The strip starts at
+   the pane edge — an indent in front of the first tab reads as a mistake. */
+.ex-pane__head {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--nui-space-quarter);
+	padding: var(--nui-space-quarter) var(--nui-space-half) var(--nui-space-quarter) 0;
+	background: var(--color-shade2);
+	border-bottom: var(--border-thickness) solid var(--border-shade2);
+}
+
+.ex-tabs {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--nui-space-quarter);
+	min-width: 0;
+	/* Reach the line under the band, whatever the band's own padding is. */
+	margin-bottom: calc(var(--nui-space-quarter) * -1);
+}
+
+/* A tab is a surface, not a button: it carries its own close control and can be
+   dragged into another pane. Only the active tab shows its close control, and
+   tabs never shrink — what does not fit goes behind the placeholder.
+   The height is fixed so a tab and the placeholder share one line. */
+.ex-tab {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	flex: none;
+	height: 2.25rem;
+	max-width: 14rem;
+	/* The close icon's ink sits 4px inside its box, so the label starts 4px
+	   further in — otherwise the text is closer to the left edge than the cross
+	   is to the right one. */
+	padding: 0 var(--nui-space-half) 0 calc(var(--nui-space-half) + var(--nui-space-quarter));
+	border-radius: var(--border-radius2) var(--border-radius2) 0 0;
+	font-size: var(--font-size-xsmall);
+	line-height: 1.4;
+	color: var(--text-color-dim);
+	cursor: pointer;
+	position: relative;
+}
+
+.ex-tab:hover,
+.ex-tab:focus-visible {
+	background: var(--color-shade3);
+}
+
+.ex-tab[aria-selected='true'] {
+	background: var(--color-base);
+	color: var(--text-color);
+}
+
+/* The active tab covers the line under it, so it reads as the surface below —
+   without moving the tab itself. */
+.ex-tab[aria-selected='true']::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 1px;
+	background: var(--color-base);
+}
+
+.ex-tab__label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The theme gives every button a 2rem minimum; these are smaller on purpose. */
+.ex-tab__close,
+.ex-overflow__close {
+	min-width: 0;
+	min-height: 0;
+}
+
+.ex-tab__close {
+	display: grid;
+	place-items: center;
+	width: 1.25rem;
+	height: 1.25rem;
+	padding: 0;
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	color: inherit;
+	cursor: pointer;
+	opacity: 0;
+}
+
+.ex-tab[aria-selected='true'] .ex-tab__close,
+.ex-tab:hover .ex-tab__close,
+.ex-tab:focus-visible .ex-tab__close {
+	opacity: 1;
+}
+
+.ex-tab__close:hover {
+	background: var(--color-shade4);
+}
+
+/* The placeholder carries the same box as a tab, so its number sits on the same
+   line as the tab labels. */
+.ex-tabmore {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	flex: none;
+	height: 2.25rem;
+	min-width: 0;
+	min-height: 0;
+	padding: 0 var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius2) var(--border-radius2) 0 0;
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	line-height: 1.4;
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-tabmore:hover,
+.ex-tabmore:focus-visible {
+	background: var(--color-shade3);
+	color: var(--text-color);
+}
+
+.ex-overflow {
+	display: flex;
+	flex-direction: column;
+	min-width: 12rem;
+}
+
+.ex-overflow__item {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+}
+
+.ex-overflow__name {
+	flex: 1 1 auto;
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-small);
+	color: var(--text-color);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ex-overflow__name:hover,
+.ex-overflow__name:focus-visible {
+	background: var(--color-shade3);
+}
+
+.ex-overflow__close {
+	display: grid;
+	place-items: center;
+	width: 1.5rem;
+	height: 1.5rem;
+	padding: 0;
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	color: var(--text-color-dim);
+	cursor: pointer;
+}
+
+.ex-overflow__close:hover,
+.ex-overflow__close:focus-visible {
+	background: var(--color-shade4);
+	color: var(--text-color);
+}
+
+.ex-overflow__all {
+	margin-top: var(--nui-space-quarter);
+	padding: var(--nui-space-half);
+	border: 0;
+	border-top: var(--border-thickness) solid var(--border-shade1);
+	background: none;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ex-overflow__all:hover,
+.ex-overflow__all:focus-visible {
+	color: var(--text-color);
+}
+
+.ex-pane[data-drop='true'] {
+	outline: 2px solid var(--color-shade5);
+	outline-offset: -2px;
+}
+
+.ex-pane__actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	flex: none;
+	/* The same box and the same reach as a tab, so the buttons share the centre
+	   line of the strip instead of sitting on the band's edge. */
+	align-self: flex-end;
+	height: 2.25rem;
+	margin-bottom: calc(var(--nui-space-quarter) * -1);
+}
+
+.ex-pane__body {
+	flex: 1 1 auto;
+	overflow: auto;
+	padding: var(--nui-space-double);
+}
+
+.ex-reading {
+	max-width: 62ch;
+	margin: 0 auto;
+}
+
+/* A table in a narrow pane scrolls instead of crushing its columns. */
+.ex-table-scroll {
+	overflow-x: auto;
+}
+
+.ex-table-scroll nui-table {
+	min-width: 26rem;
+}
+
+.ex-eyebrow {
+	font-size: var(--font-size-xsmall);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--text-color-dim);
+}
+
+/* ── the workspace's own ingest ────────────────────────────────────── */
+
+.ex-ingest {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space);
+}
+
+.ex-ingest__field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+}
+
+.ex-ingest__drop {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-half);
+	min-height: 9rem;
+	padding: var(--nui-space-double);
+	border: var(--border-thickness) dashed var(--border-shade2);
+	border-radius: var(--border-radius2);
+	text-align: center;
+}
+
+.ex-ingest__drop[data-over='true'] {
+	border-color: var(--border-shade4);
+	background: var(--color-shade2);
+}
+
+.ex-ingest__drophint {
+	font-size: var(--font-size-small);
+	color: var(--text-color-dim);
+}
+
+.ex-ingest__pick {
+	min-width: 0;
+	min-height: 0;
+	padding: var(--nui-space-quarter) var(--nui-space);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: var(--color-shade3);
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color);
+	cursor: pointer;
+}
+
+.ex-ingest__pick:hover,
+.ex-ingest__pick:focus-visible {
+	background: var(--color-shade4);
+}
+
+/* ── a proposal: a typed operation waiting for a decision ──────────── */
+
+.ex-proposal {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+	margin-top: var(--nui-space-half);
+	padding: var(--nui-space);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	background: var(--color-base);
+}
+
+.ex-proposal__what {
+	margin: 0;
+	font-size: var(--font-size-small);
+	font-weight: 600;
+}
+
+.ex-proposal__where {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.ex-proposal__seg {
+	white-space: nowrap;
+}
+
+.ex-proposal__stat {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--nui-space-half);
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.ex-proposal__stat .add {
+	color: var(--palette-activate);
+}
+
+.ex-proposal__diff {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+	margin-top: var(--nui-space-quarter);
+}
+
+.ex-proposal__line {
+	margin: 0;
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	border-radius: var(--border-radius1);
+	background: var(--color-shade2);
+	font-size: var(--font-size-xsmall);
+	line-height: 1.5;
+}
+
+.ex-proposal__line[data-kind='del'] {
+	color: var(--palette-alert);
+}
+
+.ex-proposal__line[data-kind='add'] {
+	color: var(--palette-activate);
+}
+
+.ex-proposal__acts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--nui-space-half);
+	margin-top: var(--nui-space-quarter);
+}
+
+/* ── the session list ──────────────────────────────────────────────── */
+
+.ex-dock__count {
+	font-size: var(--font-size-xsmall);
+	color: var(--color-text-subtle);
+}
+
+.ex-sessions {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space);
+	padding: 0 var(--nui-space-half) var(--nui-space-half);
+}
+
+.ex-sessions__group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+}
+
+.ex-session-row {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--nui-space-half);
+	width: 100%;
+	min-width: 0;
+	min-height: 0;
+	padding: var(--nui-space-half);
+	border: 0;
+	border-radius: var(--border-radius1);
+	background: none;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	cursor: pointer;
+}
+
+.ex-session-row:hover,
+.ex-session-row:focus-visible {
+	background: var(--color-shade3);
+}
+
+.ex-session-row[aria-current='true'] {
+	background: var(--color-shade2);
+}
+
+.ex-session-row__mark {
+	flex: none;
+	font-size: var(--font-size-xsmall);
+	line-height: 1.7;
+	color: var(--text-color-dim);
+}
+
+.ex-session-row__body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-eighth);
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.ex-session-row__head {
+	display: flex;
+	align-items: baseline;
+	gap: var(--nui-space-half);
+	min-width: 0;
+}
+
+.ex-session-row__name {
+	font-size: var(--font-size-small);
+	font-weight: 600;
+	color: var(--text-color);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ex-session-row__activity {
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+/* The one row that wants you does not get a colour — it gets weight. */
+.ex-session-row[data-state='waiting'] .ex-session-row__activity {
+	color: var(--text-color);
+}
+
+.ex-session-row__meta {
+	flex: none;
+	margin-left: auto;
+	font-size: var(--font-size-xsmall);
+	color: var(--color-text-subtle);
+	white-space: nowrap;
+}
+
+.ex-ingest__legend,
+.ex-ingest__field > label {
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.ex-empty {
+	display: grid;
+	place-items: center;
+	padding: var(--nui-space-quadruple);
+	color: var(--color-text-subtle);
+	font-size: var(--font-size-small);
+}
+
+/* ── the session overview ──────────────────────────────────────────── */
+
+.ex-overview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-double);
+	padding: var(--nui-space-double) var(--nui-space-triple);
+}
+
+.ex-overview__section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-half);
+}
+
+.ex-overview__label {
+	font-size: var(--font-size-xsmall);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--text-color-dim);
+}
+
+.ex-overview__row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--nui-space);
+	padding: var(--nui-space-half) var(--nui-space);
+	background: var(--color-shade2);
+	border-radius: var(--border-radius2);
+}
+
+.ex-overview__name {
+	font-size: var(--font-size-small);
+}
+
+.ex-overview__meta {
+	font-size: var(--font-size-xsmall);
+	color: var(--text-color-dim);
+}
+
+.ex-overview__empty {
+	font-size: var(--font-size-small);
+	color: var(--color-text-subtle);
+}

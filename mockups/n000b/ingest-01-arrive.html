@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — ingest · arrive</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body class="mk-lock">
+
+<!--
+	Screen 1 of 3 — ingest, arrival.
+	The whole screen is the drop target, and the options sit in the open: on this
+	screen there is nothing else to do, so hiding them would only cost a click.
+
+	What belongs to this document: the Target, and the mode. Where inference runs
+	is not one of them — nDeck sets that system-wide, so this screen only states it.
+-->
+
+<script type="application/json" id="mk-tools">
+[
+	{
+		"label": "Tools",
+		"icon": "extension",
+		"items": [
+			{ "label": "nConvert", "href": "ingest-01-arrive.html", "icon": "upload" },
+			{ "label": "nWorkspace", "href": "pane-exploration/index.html", "icon": "work" }
+		]
+	}
+]
+</script>
+
+<nui-app sidebar-width="20rem" content-width="100%" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header>
+			<div slot="left">
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-sidebar" aria-label="Toggle navigation">
+						<nui-icon name="menu"></nui-icon>
+					</button>
+				</nui-button>
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nConvert</span>
+			</div>
+
+			<div slot="right">
+				<span class="mk-system">
+					<nui-icon name="lock" decorative></nui-icon>
+					Inference · local only
+				</span>
+				<span class="mk-system">
+					<nui-icon name="public" decorative></nui-icon>
+					Adds to · company knowledge
+				</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="manual">
+		<div class="mk-rail">
+			<nui-link-list mode="fold" data-mk-tree="mk-tools" data-mk-active="ingest-01-arrive.html"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<div class="mk-drop-host">
+				<nui-dropzone>
+					<div data-drop="documents">Documents</div>
+				</nui-dropzone>
+
+				<div class="mk-stage">
+
+					<div class="mk-middle">
+						<section class="mk-sheet mk-sheet--arrive" aria-label="Add documents">
+
+							<h1 class="mk-invite">Drop documents anywhere</h1>
+
+							<div class="mk-field">
+								<span class="mk-axes__legend">Target</span>
+								<nui-select searchable placeholder="Choose a target…">
+									<select id="mk-target">
+										<option value="miller" selected>Case: Miller v. Acme</option>
+										<option value="materna">Project: Materna BAV</option>
+										<option value="aiact">Study: EU AI Act</option>
+									</select>
+								</nui-select>
+							</div>
+
+							<div class="mk-field">
+								<span class="mk-axes__legend">Mode</span>
+								<div class="mk-depths">
+									<nui-radio>
+										<input type="radio" name="mode" id="mode-bulk" value="bulk">
+										<label for="mode-bulk">
+											<span class="mk-choice__title">Convert and index</span>
+										</label>
+									</nui-radio>
+									<nui-radio>
+										<input type="radio" name="mode" id="mode-deep" value="deep">
+										<label for="mode-deep">
+											<span class="mk-choice__title">Deep, unattended</span>
+										</label>
+									</nui-radio>
+									<nui-radio>
+										<input type="radio" name="mode" id="mode-curated" value="curated" checked>
+										<label for="mode-curated">
+											<span class="mk-choice__title">Assisted curation</span>
+										</label>
+									</nui-radio>
+								</div>
+							</div>
+
+							<div class="mk-sheet__actions">
+								<nui-button variant="primary">
+									<button type="button" data-mk-say="File picker">Choose files</button>
+								</nui-button>
+								<span class="mk-kbd">⌘O</span>
+							</div>
+
+						</section>
+					</div>
+
+					<div class="mk-foot">
+						<span>14 documents</span>
+						<span>·</span>
+						<span>212 facts</span>
+						<span>·</span>
+						<span>last ingest 2 hours ago</span>
+					</div>
+
+				</div>
+			</div>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>

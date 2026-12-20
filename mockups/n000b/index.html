@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — mockups</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body>
+
+<!--
+	Six screens, two subjects. Built on the NUI library; the invented controls are
+	the ones the library does not have yet. Every screen is static — nothing here
+	reads or writes anything.
+-->
+
+<div class="mk-top">
+	<span class="mk-wordmark">n<strong>000</strong>b</span>
+	<nui-button variant="icon">
+		<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+			<nui-icon name="brightness"></nui-icon>
+		</button>
+	</nui-button>
+</div>
+
+<main class="mk-index">
+	<h1>Mockups</h1>
+	<p class="lead">The document ingest, and the workspace it lands in. At rest every screen is content; controls arrive with the thing they act on.</p>
+
+	<h2>Ingest</h2>
+	<ul class="mk-index__list">
+		<li>
+			<a class="mk-index__link" href="ingest-01-arrive.html">
+				<span class="mk-index__name">1 · Arrive</span>
+				<span class="mk-index__what">The whole screen is the drop target. Target and mode sit in the open.</span>
+			</a>
+		</li>
+		<li>
+			<a class="mk-index__link" href="ingest-02-steps.html">
+				<span class="mk-index__name">2 · Steps</span>
+				<span class="mk-index__what">One card, four steps, one line of engine noise.</span>
+			</a>
+		</li>
+		<li>
+			<a class="mk-index__link" href="ingest-03-curate.html">
+				<span class="mk-index__name">3 · Curate</span>
+				<span class="mk-index__what">Five tabs, two-line facts, one context bar that exists only under the pointer.</span>
+			</a>
+		</li>
+	</ul>
+
+	<h2>Workspace</h2>
+	<ul class="mk-index__list">
+		<li>
+			<a class="mk-index__link" href="pane-exploration/index.html">
+				<span class="mk-index__name">Session and panes</span>
+				<span class="mk-index__what">Two docks that fold, panes with tabs, a file browser over the spaces the session can reach, and the chat. Switch sessions and everything changes.</span>
+			</a>
+		</li>
+	</ul>
+</main>
+
+</body>
+</html>
