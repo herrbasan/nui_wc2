@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { TextDecoder } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const themeCss = fs.readFileSync(path.join(root, 'NUI', 'css', 'nui-theme.css'), 'utf8');
+const themePath = path.join(root, 'NUI', 'css', 'nui-theme.css');
+const themeCss = fs.readFileSync(themePath, 'utf8');
 const toolbarCss = fs.readFileSync(path.join(root, 'NUI', 'css', 'modules', 'nui-context-toolbar.css'), 'utf8');
 const dropdownCss = fs.readFileSync(path.join(root, 'NUI', 'css', 'modules', 'nui-dropdown.css'), 'utf8');
 
@@ -92,6 +94,11 @@ const REQUIRED_TOKENS = [
 	'--text-on-pop-dim',
 	'--color-highlight-text',
 ];
+
+test('the main theme is valid UTF-8', () => {
+	const bytes = fs.readFileSync(themePath);
+	assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+});
 
 test('all semantic surface and accent-text tokens exist in :root', () => {
 	for (const tok of REQUIRED_TOKENS) {

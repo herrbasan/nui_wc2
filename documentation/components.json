@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"generated": "2026-12-25T16:04:27.478Z",
+	"generated": "2026-12-26T10:44:02.871Z",
 	"source": "Playground/pages/**",
 	"components": [
 		{
@@ -130,7 +130,7 @@
 			"@type": "Component",
 			"name": "nui-button",
 			"group": "forms",
-			"description": "Styled wrapper around native buttons, including icon buttons and variant styling.",
+			"description": "Styled wrapper around native buttons and links, including icon buttons and variant styling.",
 			"events": [
 				"nui-click",
 				"nui-file-selected"

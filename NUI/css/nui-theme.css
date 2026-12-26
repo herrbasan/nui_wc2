@@ -851,7 +851,7 @@ nui-button-container.fill>nui-button {
 	display: flex;
 }
 
-nui-button-container.fill>nui-button>button {
+nui-button-container.fill>nui-button>:is(button, a) {
 	flex: 1;
 	min-width: 0;
 }
@@ -906,8 +906,8 @@ nui-button-container[mode="segmented"] {
 	border-radius: var(--border-radius1);
 }
 
-nui-button-container[variant="segmented"] nui-button button,
-nui-button-container[mode="segmented"] nui-button button {
+nui-button-container[variant="segmented"] nui-button :is(button, a),
+nui-button-container[mode="segmented"] nui-button :is(button, a) {
 	border-radius: 0;
 	min-width: unset;
 	border-right: 1px solid var(--color-shade3);
@@ -915,30 +915,30 @@ nui-button-container[mode="segmented"] nui-button button {
 	color: var(--color-text);
 }
 
-nui-button-container[variant="segmented"] nui-button:last-child button,
-nui-button-container[mode="segmented"] nui-button:last-child button {
+nui-button-container[variant="segmented"] nui-button:last-child :is(button, a),
+nui-button-container[mode="segmented"] nui-button:last-child :is(button, a) {
 	border-right: none;
 }
 
-nui-button-container[variant="segmented"] nui-button:first-child button,
-nui-button-container[mode="segmented"] nui-button:first-child button {
+nui-button-container[variant="segmented"] nui-button:first-child :is(button, a),
+nui-button-container[mode="segmented"] nui-button:first-child :is(button, a) {
 	border-top-left-radius: var(--border-radius1);
 	border-bottom-left-radius: var(--border-radius1);
 }
 
-nui-button-container[variant="segmented"] nui-button:last-child button,
-nui-button-container[mode="segmented"] nui-button:last-child button {
+nui-button-container[variant="segmented"] nui-button:last-child :is(button, a),
+nui-button-container[mode="segmented"] nui-button:last-child :is(button, a) {
 	border-top-right-radius: var(--border-radius1);
 	border-bottom-right-radius: var(--border-radius1);
 }
 
-nui-button-container[variant="segmented"] nui-button:hover button,
-nui-button-container[mode="segmented"] nui-button:hover button {
+nui-button-container[variant="segmented"] nui-button:hover :is(button, a),
+nui-button-container[mode="segmented"] nui-button:hover :is(button, a) {
 	background-color: var(--color-shade2);
 }
 
-nui-button-container[variant="segmented"] nui-button[state="active"] button,
-nui-button-container[mode="segmented"] nui-button[state="active"] button {
+nui-button-container[variant="segmented"] nui-button[state="active"] :is(button, a),
+nui-button-container[mode="segmented"] nui-button[state="active"] :is(button, a) {
 	/* Filled accent surface carrying white text: --color-highlight is the outline token
 	   and white on it is 3.66:1 (fails AA); --color-highlight-dim is 4.87:1. Same split
 	   as the date-range fix (1125a74) â€” see issue #73. */
@@ -948,14 +948,14 @@ nui-button-container[mode="segmented"] nui-button[state="active"] button {
 }
 
 /* nui-button enhancements - builds on base button styles */
-nui-button button {
+nui-button :is(button, a) {
 	min-width: 6rem;
 	font-size: var(--font-size-xsmall);
 	text-transform: uppercase;
 }
 
 /* Button flash effect on click */
-nui-button button::after {
+nui-button :is(button, a)::after {
 	content: '';
 	position: absolute;
 	inset: 0;
@@ -965,48 +965,48 @@ nui-button button::after {
 	border-radius: inherit;
 }
 
-nui-button button:active::after {
+nui-button :is(button, a):active::after {
 	opacity: 0.2;
 }
 
-nui-button button:not(:active)::after {
+nui-button :is(button, a):not(:active)::after {
 	transition: opacity 0.5s;
 }
 
 /* Button variant extensions */
-nui-button[variant="outline"] button {
+nui-button[variant="outline"] :is(button, a) {
 	background-color: transparent;
 	border: solid var(--border-thickness) var(--palette-gray);
 	color: var(--color-text-dim);
 }
 
-nui-button[variant="outline"] button:hover {
+nui-button[variant="outline"] :is(button, a):hover {
 	background-color: var(--palette-gray);
 	border-color: transparent;
 	color: var(--color-white);
 }
 
-nui-button[variant="delete"] button,
-nui-button[variant="danger"] button {
+nui-button[variant="delete"] :is(button, a),
+nui-button[variant="danger"] :is(button, a) {
 	background-color: var(--palette-alert);
 }
 
-nui-button[variant="delete"] button:hover,
-nui-button[variant="danger"] button:hover {
+nui-button[variant="delete"] :is(button, a):hover,
+nui-button[variant="danger"] :is(button, a):hover {
 	background-color: var(--palette-alert-hi);
 }
 
-nui-button[variant="warning"] button {
+nui-button[variant="warning"] :is(button, a) {
 	background-color: var(--palette-mark);
 }
 
-nui-button[variant="warning"] button:hover {
+nui-button[variant="warning"] :is(button, a):hover {
 	background-color: var(--palette-mark-hi);
 }
 
 /* Icon-only button */
-nui-button.icon-only button,
-nui-button[variant="icon"] button {
+nui-button.icon-only :is(button, a),
+nui-button[variant="icon"] :is(button, a) {
 	background-color: transparent;
 	border: none;
 	padding: 0;
@@ -1015,8 +1015,8 @@ nui-button[variant="icon"] button {
 	color: var(--color-text-dim);
 }
 
-nui-button.icon-only button:hover,
-nui-button[variant="icon"] button:hover {
+nui-button.icon-only :is(button, a):hover,
+nui-button[variant="icon"] :is(button, a):hover {
 	color: var(--color-highlight);
 	fill: var(--color-highlight);
 	background-color: var(--color-shade3);
@@ -1024,37 +1024,37 @@ nui-button[variant="icon"] button:hover {
 
 
 /* Ghost button (text only, subtle) */
-nui-button[variant="ghost"] button {
+nui-button[variant="ghost"] :is(button, a) {
 	background-color: transparent;
 	border: none;
 	color: var(--color-text-dim);
 }
 
-nui-button[variant="ghost"] button:hover {
+nui-button[variant="ghost"] :is(button, a):hover {
 	background-color: var(--color-shade3);
 	color: var(--color-text);
 }
 
 /* Icon styling within buttons */
-nui-button button nui-icon {
+nui-button :is(button, a) nui-icon {
 	width: 1.2em;
 	height: 1.2em;
 	flex-shrink: 0;
 }
 
 /* Progress state */
-nui-button[state="loading"] button {
+nui-button[state="loading"] :is(button, a) {
 	background: var(--color-shade4) !important;
 	border-color: transparent !important;
 	pointer-events: none;
 	color: transparent !important;
 }
 
-nui-button[state="loading"] button > * {
+nui-button[state="loading"] :is(button, a) > * {
 	opacity: 0;
 }
 
-nui-button[state="loading"] button::before {
+nui-button[state="loading"] :is(button, a)::before {
 	content: '';
 	position: absolute;
 	inset: 0;
@@ -1816,7 +1816,8 @@ nui-layout.nui-layout-grid>* {
 
 nui-column-flow {
 	display: block;
-	column-width: 18rem;
+	column-count: var(--nui-column-count, auto);
+	column-width: var(--nui-column-width, 18rem);
 	column-gap: var(--nui-space, 1rem);
 	column-fill: balance;
 }
@@ -1824,8 +1825,8 @@ nui-column-flow {
 /* Tablet breakpoint: 640px (--nui-breakpoint-tablet) */
 @media (max-width: 640px) {
 	nui-column-flow {
-		column-count: 1;
-		column-width: auto;
+		--nui-column-count: 1;
+		--nui-column-width: auto;
 	}
 
 	nui-button-container.fill {
@@ -2713,7 +2714,7 @@ nui-form-row>* {
 nui-form-row>input,
 nui-form-row>select,
 nui-form-row>button,
-nui-form-row>nui-button>button,
+nui-form-row>nui-button>:is(button, a),
 nui-form-row>nui-input,
 nui-form-row>nui-tag-input,
 nui-form-row>nui-select {
@@ -5261,7 +5262,8 @@ input[type="time"] {
 button,
 input[type="submit"],
 input[type="reset"],
-input[type="button"] {
+input[type="button"],
+:where(nui-button) > a {
 	position: relative;
 	min-width: var(--nui-space-double);
 	min-height: var(--nui-space-double);
@@ -5284,22 +5286,31 @@ input[type="button"] {
 	gap: 0.375rem;
 	appearance: none;
 	vertical-align: top;
+	text-decoration: none;
 }
 
 button:hover,
 input[type="submit"]:hover,
 input[type="reset"]:hover,
-input[type="button"]:hover {
+input[type="button"]:hover,
+:where(nui-button) > a:hover {
 	background-color: var(--color-highlight);
 	color: var(--color-white);
+	text-decoration: none;
 }
 
 button:focus-visible,
 input[type="submit"]:focus-visible,
 input[type="reset"]:focus-visible,
-input[type="button"]:focus-visible {
+input[type="button"]:focus-visible,
+:where(nui-button) > a:focus-visible {
 	outline: 2px solid var(--color-highlight);
 	outline-offset: 2px;
+}
+
+:where(nui-button) > a:focus {
+	color: var(--color-white);
+	text-decoration: none;
 }
 
 button:disabled,
@@ -5533,7 +5544,7 @@ nui-page>footer {
 	display: flex;
 }
 
-.nui-select-sheet-header nui-button button {
+.nui-select-sheet-header nui-button :is(button, a) {
 	padding: 0 var(--nui-space-double) 0 var(--nui-space);
 	color: var(--color-highlight);
 	background: transparent;
@@ -6268,17 +6279,17 @@ border-color: var(--color-highlight);
 }
 
 /* Buttons inside bubble */
-nui-popover nui-button[variant="ghost"] button {
+nui-popover nui-button[variant="ghost"] :is(button, a) {
 color: var(--bubble-text);
 }
 
-nui-popover nui-button[variant="outline"] button {
+nui-popover nui-button[variant="outline"] :is(button, a) {
 color: var(--bubble-text);
 border-color: light-dark(var(--color-shade5), rgba(255, 255, 255, 0.2));
 background: transparent;
 }
 
-nui-popover nui-button[variant="outline"]:hover button {
+nui-popover nui-button[variant="outline"]:hover :is(button, a) {
 background: light-dark(var(--color-shade1), rgba(0, 0, 0, 0.35));
 }
 
@@ -7949,8 +7960,8 @@ nui-virtual-scroll {
    align its own content. Entirely opt-in: nothing here matches an element that does
    not carry the attribute, so a document without it renders exactly as before.
 
-   Text takes left | center | right. A container takes top | middle | bottom — the
-   nui-slides spellings start | center | end are accepted too — and places its content
+   Text takes left | center | right. A container takes top | middle | bottom â€” the
+   nui-slides spellings start | center | end are accepted too â€” and places its content
    along its own block axis, which is why those three become flex columns. */
 [data-align="left"] { text-align: left; }
 [data-align="center"] { text-align: center; }

@@ -87,13 +87,13 @@ You can wrap an `<a>` tag to get button styling on links:
 
 | Method | Parameters | Description |
 |--------|-----------|-------------|
-| `setLoading(isLoading)` | `isLoading: boolean` | Adds/removes the `state="loading"` attribute and automatically toggles the `disabled` property on the inner `<button>`. |
+| `setLoading(isLoading)` | `isLoading: boolean` | On a native `<button>`, adds/removes the `state="loading"` attribute and toggles the inner button's `disabled` property. Not applicable to anchor-backed buttons. |
 
 ### Events
 
 | Event | Description |
 |-------|-------------|
-| `nui-click` | Fired when the inner button is clicked. Bubbles. `detail.source` contains a reference to the `<nui-button>`. |
+| `nui-click` | Fired when the inner button or anchor is clicked. Bubbles. `detail.source` contains a reference to the `<nui-button>`. Anchor navigation is not cancelled. |
 | `nui-file-selected` | Fired when a file is selected via an internal `<input type="file">`. `detail.files` contains the selected `FileList`. |
 
 ---

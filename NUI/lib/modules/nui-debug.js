@@ -83,7 +83,7 @@ registerValidator('nui-app structure', (root) => {
 
 registerValidator('missing inner elements', (root) => {
 	const needs = {
-		'NUI-BUTTON':  ['button', '<nui-button><button type="button">Click</button></nui-button>'],
+		'NUI-BUTTON':  ['button,a', '<nui-button><button type="button">Click</button></nui-button>'],
 		'NUI-INPUT':   ['input,textarea', '<nui-input><input type="text" placeholder="..."></nui-input>'],
 		'NUI-SELECT':  ['select', '<nui-select><select>...</select></nui-select>'],
 		'NUI-DIALOG':  ['dialog', '<nui-dialog><dialog>...</dialog></nui-dialog>'],

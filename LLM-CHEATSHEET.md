@@ -271,6 +271,10 @@ If you MUST apply CSS (spacing on your own wrappers, very rare theming), use ONL
   <button type="submit">Submit</button>
 </nui-button>
 
+<nui-button variant="outline">
+  <a href="#page=components/grid">Go to Grid</a>
+</nui-button>
+
 <nui-button variant="icon">
   <button type="button" aria-label="Close">
     <nui-icon name="close"></nui-icon>
@@ -285,9 +289,9 @@ If you MUST apply CSS (spacing on your own wrappers, very rare theming), use ONL
 ```
 
 | Variants | `primary`, `outline`, `ghost`, `danger`/`delete`, `warning`, `icon` |
-| State | `state="loading"` (also disable inner button) |
-| Method | `.setLoading(bool)` — toggles loading state and disabled |
-| Inner element | `<button>` or `<a>` — always set `type="button"` unless it's a submit |
+| State | `state="loading"` (native buttons only; also disable the inner button) |
+| Method | `.setLoading(bool)` — on native buttons, toggles loading state and disabled |
+| Inner element | `<button>` or `<a>` — set `type="button"` on non-submit buttons; anchors keep their native navigation |
 | Auto-wrap | `label="Text"` attribute creates button with that text. Plain `textContent` also works in dev. |
 
 📖 **Full docs:** [`documentation/components/button.md`](documentation/components/button.md)

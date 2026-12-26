@@ -78,6 +78,17 @@ const watch = (el) => {
 
 const plain = `<option value="a">A</option><option value="b">B</option><option value="c">C</option>`;
 
+check('an input group binds its top-level label to a nested select', () => {
+	const group = document.createElement('nui-input-group');
+	group.innerHTML = `<label>Data region</label><nui-select><select name="region">${plain}</select></nui-select>`;
+	document.getElementById('stage').appendChild(group);
+	const label = group.el(':scope > label');
+	const select = group.el('select');
+	if (!select.id) return 'the select received no generated id';
+	if (label.htmlFor !== select.id) return `label for="${label.htmlFor}" does not match select id="${select.id}"`;
+	return label.control === select ? null : 'label.control does not resolve to the select';
+});
+
 // ── the selection survives a refresh that keeps the value ───────────────────
 // The defect: replacing the option list left the select with no selected option, and
 // the browser then re-selected the FIRST one — so a data refresh silently changed the

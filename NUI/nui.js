@@ -477,7 +477,7 @@ function upgradeAccessibility(element) {
 // ################################# COMPONENT REGISTRATION
 
 registerComponent('nui-button', (element) => {
-	let button = element.el('button');
+	let button = element.el('button, a');
 
 	if (!button && config.debug !== false) {
 		button = document.createElement('button');
@@ -534,15 +534,17 @@ registerComponent('nui-button', (element) => {
 		});
 	}
 
-	element.setLoading = (isLoading) => {
-		if (isLoading) {
-			element.setAttribute('state', 'loading');
-			button.disabled = true;
-		} else {
-			element.removeAttribute('state');
-			button.disabled = false;
-		}
-	};
+	if (button.tagName === 'BUTTON') {
+		element.setLoading = (isLoading) => {
+			if (isLoading) {
+				element.setAttribute('state', 'loading');
+				button.disabled = true;
+			} else {
+				element.removeAttribute('state');
+				button.disabled = false;
+			}
+		};
+	}
 });
 
 const iconTemplate = dom.svg('svg', {
@@ -1979,7 +1981,7 @@ registerComponent('nui-column-flow', (element) => {
 	const columns = element.getAttribute('columns');
 	const columnWidth = element.getAttribute('column-width');
 
-	if (columns) element.style.columnCount = columns;
+	if (columns) element.style.setProperty('--nui-column-count', columns);
 	if (columnWidth) {
 		if (columnWidth.startsWith('/')) {
 			const divisor = parseInt(columnWidth.slice(1));
@@ -1987,10 +1989,10 @@ registerComponent('nui-column-flow', (element) => {
 				const containerWidth = element.offsetWidth;
 				const gapValue = parseFloat(getComputedStyle(element).columnGap) || 0;
 				const availableWidth = containerWidth - (gapValue * (divisor - 1));
-				element.style.columnWidth = `${availableWidth / divisor}px`;
+				element.style.setProperty('--nui-column-width', `${availableWidth / divisor}px`);
 			}
 		} else {
-			element.style.columnWidth = columnWidth;
+			element.style.setProperty('--nui-column-width', columnWidth);
 		}
 	}
 
@@ -3088,8 +3090,8 @@ function setupCheckableBehavior(element, type) {
 
 registerComponent('nui-input-group', (element) => {
 	const label = element.el(':scope > label');
-	const inputComponent = element.el('nui-input, nui-textarea, nui-checkbox, nui-radio');
-	const input = inputComponent?.el('input, textarea');
+	const inputComponent = element.el('nui-input, nui-textarea, nui-select, nui-checkbox, nui-radio');
+	const input = inputComponent?.el('input, textarea, select');
 
 	const checkables = element.els('nui-checkbox, nui-radio');
 	const isRadioGroup = checkables.some(c => c.el('input[type="radio"]'));

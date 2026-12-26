@@ -40,6 +40,9 @@ test/                   # renderer checks
 ├── md-blocks-render.html  # browser checks — open in a browser
 ├── nui-select.test.html   # browser checks — selection state of <nui-select>
 ├── nui-lightbox.test.html # browser checks — declarative open, keyboard, late images
+├── nui-badge.test.html    # browser checks — status shell, dot-only form, neutral state
+├── nui-button.test.html   # browser checks — anchor-backed navigation, styling, events
+├── nui-column-flow.test.html # browser checks — attribute-driven custom properties, computed layout
 ├── nui-link-list.test.html # browser checks — fold-mode depth indentation
 ├── router.test.html       # browser checks — init once, show() on a param-only change
 ├── nui-syntax-highlight.test.html # browser checks — language boundary: ask, register, warn once

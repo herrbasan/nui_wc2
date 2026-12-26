@@ -102,3 +102,5 @@ The `nui-page` component is the recommended container for page content. It autom
 ## Legacy: `nui-column-flow`
 
 `nui-column-flow` is the predecessor of `<nui-layout type="flow">`. It supports `columns`, `column-width`, and `sort="height"`, but new code should use `nui-layout`, which also provides responsive column clamping and `gap`.
+
+The legacy component publishes its dynamic values as `--nui-column-count` and `--nui-column-width`; the theme owns the actual `column-count` and `column-width` declarations. It never writes those layout properties inline.

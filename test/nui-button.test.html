@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NUI — nui-button regression</title>
+<link rel="icon" href="data:,">
+<style>
+	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+	h1 { font-size: 1.2rem; }
+	#summary { padding: .75rem 1rem; border-radius: .5rem; margin: 1rem 0; font-weight: 600; }
+	#summary.pass { background: #e6f4ea; color: #14532d; }
+	#summary.fail { background: #fdecea; color: #7f1d1d; }
+	ol { padding-left: 1.5rem; }
+	li { margin: .35rem 0; }
+	li.pass::marker { color: #16a34a; }
+	li.fail { color: #b91c1c; }
+	code { background: #f1f3f4; padding: .1rem .3rem; border-radius: .25rem; }
+	#stage { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: 1rem 0; }
+</style>
+</head>
+<body>
+<h1>nui-button — regression checks</h1>
+<p>Anchor-backed buttons keep native navigation and receive the same styling and events as native buttons.</p>
+<div id="summary">running…</div>
+<ol id="results"></ol>
+<div id="stage"></div>
+<div id="anchor-target">Navigation target</div>
+
+<script type="module">
+const { nui } = await import('../NUI/nui.js');
+await nui.ready();
+for (let i = 0; i < 60; i++) {
+	if (getComputedStyle(document.documentElement).getPropertyValue('--nui-space').trim() !== '') break;
+	await new Promise(resolve => setTimeout(resolve, 100));
+}
+await import('../NUI/lib/modules/nui-debug.js');
+
+const results = [];
+const runtimeErrors = [];
+window.addEventListener('error', e => runtimeErrors.push(e.message));
+
+function check(name, fn) {
+	try {
+		const problem = fn();
+		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
+		results.push({ name, ok: true, detail: '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+const mount = (html) => {
+	const host = document.createElement('div');
+	host.innerHTML = html;
+	const el = host.firstElementChild;
+	document.getElementById('stage').appendChild(el);
+	return el;
+};
+
+check('an authored anchor is preserved without a nested button', () => {
+	const el = mount('<nui-button><a href="#anchor-target">Details</a></nui-button>');
+	if (!el.el('a')) return 'the anchor is missing';
+	if (el.el('button')) return 'a button was created around the anchor';
+	return el.el('a').parentElement === el ? null : 'the anchor is no longer a direct child';
+});
+
+check('anchor and button variants have the same computed styling', () => {
+	const link = mount('<nui-button variant="outline"><a href="#anchor-target">Open</a></nui-button>').el('a');
+	const button = mount('<nui-button variant="outline"><button type="button">Open</button></nui-button>').el('button');
+	const a = getComputedStyle(link);
+	const b = getComputedStyle(button);
+	const props = [
+		'display', 'backgroundColor', 'color', 'borderTopWidth', 'borderTopColor',
+		'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'minWidth',
+		'minHeight', 'fontSize', 'fontFamily', 'lineHeight', 'textTransform', 'textDecorationLine'
+	];
+	return props.filter(prop => a[prop] !== b[prop]).map(prop => `${prop}: anchor=${a[prop]}, button=${b[prop]}`).join(' | ') || null;
+});
+
+check('an anchor emits nui-click and still performs native navigation', () => {
+	const el = mount('<nui-button variant="primary"><a href="#anchor-target">Navigate</a></nui-button>');
+	let clicks = 0;
+	el.addEventListener('nui-click', e => {
+		clicks++;
+		if (e.detail.source !== el) throw new Error('wrong nui-click source');
+	});
+	el.el('a').click();
+	if (clicks !== 1) return `expected one nui-click, got ${clicks}`;
+	return location.hash === '#anchor-target' ? null : `navigation did not occur: ${location.hash}`;
+});
+
+check('the debug addon accepts an anchor as the native inner element', () => {
+	const el = mount('<nui-button id="anchor-debug"><a href="#anchor-target">Debug</a></nui-button>');
+	const issues = nui.debug.run().issues.filter(issue => issue.id === el.id);
+	return issues.length ? issues.map(issue => issue.message).join(' | ') : null;
+});
+
+check('native buttons keep their loading API', () => {
+	const el = mount('<nui-button><button type="button">Load</button></nui-button>');
+	el.setLoading(true);
+	if (!el.el('button').disabled || el.getAttribute('state') !== 'loading') return 'loading did not disable the native button';
+	el.setLoading(false);
+	return !el.el('button').disabled && !el.hasAttribute('state') ? null : 'loading did not clear';
+});
+
+if (runtimeErrors.length) results.push({ name: 'no runtime errors', ok: false, detail: runtimeErrors.join(' | ') });
+
+const list = document.getElementById('results');
+for (const r of results) {
+	const li = document.createElement('li');
+	li.className = r.ok ? 'pass' : 'fail';
+	li.textContent = r.name + (r.detail ? ' — ' + r.detail : '');
+	list.appendChild(li);
+}
+const failed = results.filter(r => !r.ok).length;
+const summary = document.getElementById('summary');
+summary.textContent = failed ? `${failed} of ${results.length} checks FAILED` : `all ${results.length} checks passed`;
+summary.className = failed ? 'fail' : 'pass';
+globalThis.__regression = { total: results.length, failed, results };
+</script>
+</body>
+</html>
