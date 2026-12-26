@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — nDeck · database</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<link rel="stylesheet" href="ndeck.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body>
+
+<!--
+	nDeck control plane, Database. One of three peer pages; Gateway and Services
+	are the other two, and the rail moves between them.
+
+	Every state is the library's own nui-badge in its dot-only form — a bare dot,
+	no shell, no text. Hovering or focusing it says what it means. Nothing else
+	here explains itself; the website explains the mockup.
+-->
+
+<script type="application/json" id="nd-rail">
+[
+	{ "label": "Database", "href": "ndeck-database.html", "icon": "database" },
+	{ "label": "Gateway", "href": "ndeck-gateway.html", "icon": "cognition" },
+	{ "label": "Services", "href": "ndeck-services.html", "icon": "layers" },
+	{ "separator": true },
+	{ "label": "All mockups", "href": "index.html", "icon": "grid_on" }
+]
+</script>
+
+<nui-app sidebar-width="18rem" content-width="72rem" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header class="nd-top">
+			<div slot="left">
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nDeck</span>
+			</div>
+
+			<div slot="right">
+				<span class="nd-demo">Demo</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="primary">
+		<div class="mk-rail nd-rail">
+			<nui-link-list mode="fold" data-mk-tree="nd-rail"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<nui-page>
+
+				<header>
+					<h1>Database</h1>
+				</header>
+
+				<nui-layout columns="3" gap="var(--nui-space-double)">
+					<div class="nd-stat">
+						<span class="nd-stat__value">12</span>
+						<span class="nd-stat__label">Users</span>
+					</div>
+					<div class="nd-stat">
+						<span class="nd-stat__value">4</span>
+						<span class="nd-stat__label">Sessions</span>
+					</div>
+					<div class="nd-stat">
+						<span class="nd-stat__value">1,284</span>
+						<span class="nd-stat__label">Files</span>
+					</div>
+				</nui-layout>
+
+				<section class="nd-zone" aria-labelledby="h-engines">
+					<h2 id="h-engines">Engines</h2>
+
+					<ul class="nd-rows">
+						<li class="nd-row">
+							<span class="nd-row__name">nDB <span class="nd-row__meta">v3.0.0</span></span>
+							<span class="nd-dot" id="st-ndb" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+							<nui-tooltip for="st-ndb">Running · 0.885 ms p99</nui-tooltip>
+						</li>
+						<li class="nd-row">
+							<span class="nd-row__name">nVDB <span class="nd-row__meta">v2</span></span>
+							<span class="nd-dot" id="st-nvdb" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+							<nui-tooltip for="st-nvdb">Running · 1.097 ms p99</nui-tooltip>
+						</li>
+					</ul>
+
+					<div class="nd-meter">
+						<div class="nd-meter__head">
+							<span class="nd-meter__label">Storage</span>
+							<span class="nd-meter__value">412 GB of 1 TB</span>
+						</div>
+						<nui-progress value="41" size="0.3rem" hide-text></nui-progress>
+					</div>
+				</section>
+
+				<section class="nd-zone" aria-labelledby="h-backfill">
+					<h2 id="h-backfill">Backfill indexing</h2>
+
+					<ul class="nd-rows">
+						<li class="nd-row">
+							<span class="nd-row__name">nVDB backfill</span>
+							<span class="nd-dot" id="st-backfill" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+							<nui-tooltip for="st-backfill">Running · 1,284 of 2,910 files indexed</nui-tooltip>
+						</li>
+					</ul>
+
+					<div class="nd-meter">
+						<div class="nd-meter__head">
+							<span class="nd-meter__label">Files</span>
+							<span class="nd-meter__value">1,284 of 2,910</span>
+						</div>
+						<nui-progress value="44" size="0.3rem" hide-text></nui-progress>
+					</div>
+				</section>
+
+			</nui-page>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>

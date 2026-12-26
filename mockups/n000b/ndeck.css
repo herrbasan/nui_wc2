@@ -1,0 +1,289 @@
+/*
+ * nDeck mockups — the layer the library does not own.
+ *
+ * Rules this file keeps:
+ * 1. No nui-* element is selected anywhere in it. Every component takes its
+ *    appearance from its own attributes; this file lays out the mockup's own
+ *    markup and nothing else.
+ * 2. Theme variables only — no new tokens.
+ * 3. Containment by tone and by air, not by strokes. No card recipe is copied
+ *    from nui-card; where a card surface is wanted, <nui-card> is used.
+ *
+ * Four screens share it — ndeck-database.html, ndeck-gateway.html,
+ * ndeck-services.html and ndeck-routing.html, which is one layer below Gateway.
+ * None of them carries explanatory copy: state is a bare dot that explains
+ * itself on hover and focus, and the website explains the mockup.
+ */
+
+/* Match the app header's own foreground token (--text-on-chrome). */
+.nd-top a.mk-wordmark,
+.nd-top .mk-product,
+.nd-top .nd-demo {
+	color: var(--text-on-chrome);
+}
+
+/* The one demo marker. Deliberately not a badge — a badge is loud, and these
+   screens' whole job is to stay quiet. */
+.nd-demo {
+	font-size: var(--font-size-xsmall);
+}
+
+/* nui-sidebar carries a fixed dark-mode text colour, so anything that inherits
+   from it lands near-white on a light surface. The rail takes the theme's colour
+   back on its own wrapper. */
+.nd-rail {
+	color: var(--text-color);
+}
+
+/* ── a page head that carries the page's one action ─────────────── */
+
+.nd-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--nui-space);
+}
+
+.nd-head h1 {
+	margin-bottom: 0;
+}
+
+/* ── a zone ───────────────────────────────────────────────────────── */
+
+.nd-zone {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space);
+	min-width: 0;
+}
+
+.nd-zone h2 {
+	margin-bottom: 0;
+}
+
+/* ── a stored-work figure ─────────────────────────────────────────── */
+
+.nd-stat {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+}
+
+.nd-stat__value {
+	font-size: var(--font-size-xlarge);
+	font-weight: 300;
+	line-height: 1.1;
+	color: var(--text-color);
+	font-variant-numeric: tabular-nums;
+}
+
+.nd-stat__label {
+	font-size: var(--font-size-small);
+	color: var(--text-color-dim);
+}
+
+/* ── a row: the name, and the state that belongs to it ────────────── */
+
+.nd-rows {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* A fixed name column keeps the dots in a column and puts each one next to the
+   name it belongs to, however wide the page gets. */
+.nd-row {
+	display: grid;
+	grid-template-columns: minmax(0, 12rem) auto;
+	justify-content: start;
+	align-items: center;
+	gap: var(--nui-space);
+	min-height: var(--nui-space-double);
+}
+
+.nd-row__name {
+	font-size: var(--font-size-small);
+	color: var(--text-color);
+}
+
+.nd-row__meta {
+	color: var(--text-color-dim);
+}
+
+/* A row whose name is the way down a layer. The whole row is the link. */
+.nd-row__link {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space);
+	min-height: var(--nui-space-double);
+	font-size: var(--font-size-small);
+}
+
+.nd-row__lead {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+}
+
+/* The dot is the library's own nui-badge in its dot-only form, so the element is
+   exactly the 0.5rem dot. This wrapper only gives it a hit area, a focus ring
+   that is not 8px wide, and an accessible name — it styles nothing about the
+   badge itself. */
+.nd-dot {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-width: 1.5rem;
+	min-height: 1.5rem;
+	border-radius: var(--border-radius1);
+}
+
+/* ── a figure with a bar under it ─────────────────────────────────── */
+
+.nd-meter {
+	display: grid;
+	gap: var(--nui-space-quarter);
+}
+
+.nd-meter__head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--nui-space);
+}
+
+.nd-meter__label {
+	font-size: var(--font-size-small);
+	color: var(--text-color-dim);
+}
+
+.nd-meter__value {
+	font-size: var(--font-size-small);
+	color: var(--text-color);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ── a policy that is a statement, never a control ────────────────── */
+
+.nd-policy {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+	margin: 0;
+	font-size: var(--font-size-small);
+	color: var(--text-color-dim);
+}
+
+/* ── the way back up a layer ──────────────────────────────────────── */
+
+.nd-back {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+	margin-bottom: var(--nui-space);
+	font-size: var(--font-size-small);
+}
+
+/* ── a service: name, state, what it does, and its own controls ───── */
+
+/* The list is a direct child of nui-page, so the page's own padding is what
+   positions it — resetting padding here would pull the rows out to the gutter. */
+.nd-services {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	list-style: none;
+}
+
+.nd-service {
+	display: grid;
+	grid-template-columns: 7rem auto minmax(0, 1fr) auto;
+	grid-template-areas: 'name dot desc acts';
+	align-items: center;
+	gap: var(--nui-space);
+	padding: var(--nui-space-half) 0;
+	border-top: var(--border-thickness) solid var(--border-shade1);
+}
+
+.nd-service:first-child {
+	border-top: 0;
+}
+
+.nd-service__name {
+	grid-area: name;
+	font-size: var(--font-size-small);
+	color: var(--text-color);
+}
+
+.nd-service__dot {
+	grid-area: dot;
+}
+
+.nd-service__desc {
+	grid-area: desc;
+	min-width: 0;
+	font-size: var(--font-size-small);
+	color: var(--text-color-dim);
+}
+
+.nd-service__acts {
+	grid-area: acts;
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-quarter);
+}
+
+/* ── routing: one task, its mapping, and its own controls ───────────
+   The summary is stock plain text and is not styled here at all — nui-accordion
+   owns the summary's typography and its open-state accent. Only the panel inside
+   .accordion-content is laid out, and that is the mockup's own markup. */
+
+.nd-panel {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	gap: var(--nui-space);
+}
+
+.nd-panel__actions {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-half);
+}
+
+/* ── a labelled control ─────────────────────────────────────────────
+   nui-input-group is the library's labelled block, but it binds a label to
+   nui-input / nui-textarea / nui-checkbox / nui-radio only, so a nui-select
+   inside it gets no association at all, and its label is rgba(0,0,0,.5) at
+   12.8px, which measures 3.98:1 on the page surface. The label here is the
+   mockup's own <label for>, which associates natively with a select. */
+
+.nd-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+	min-width: 0;
+}
+
+.nd-field__label {
+	font-size: var(--font-size-small);
+	color: var(--text-color);
+}
+
+/* ── narrow ───────────────────────────────────────────────────────── */
+
+@media (max-width: 48rem) {
+	.nd-service {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+		grid-template-areas:
+			'name dot acts'
+			'desc desc desc';
+		row-gap: var(--nui-space-quarter);
+	}
+}

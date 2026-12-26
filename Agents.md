@@ -221,6 +221,7 @@ Examples:
   2. **A full sweep** — visit every page in the nav and assert **zero `console.error` and zero `pageerror`**. A change to `NUI/nui.js` or the theme CSS touches every page, so the sweep is the only check that catches collateral damage. Third-party media requests failing (`ERR_BLOCKED_BY_ORB`, `ERR_ABORTED` on external hosts) are not our errors — but a `console.error` from our own code always is.
      - The sweep is 65 pages: `[...new Set([...document.querySelectorAll('a[href^="#page="]')].map(a => a.getAttribute('href')))]`. Attach the `console`/`pageerror`/`requestfailed` listeners **before** navigating, then set `location.hash` per page and give the async page init a moment.
 - **Check the visible state, not only the DOM values.** When a component renders something (a label, a tag, a badge), confirm it with a screenshot. A DOM-only check can pass while the screen disagrees — reading `select.value` says nothing about the rendered label.
+- **Look at it, then judge it.** A screenshot proves a change renders, not that it is good. After the DOM check passes, read the result the way a designer would and name what is wrong with it: is the spacing even, does the hierarchy hold, does one thing dominate that should not, does the eye land where the work is. Fix what the eye finds before reporting. If something looks off and you cannot say why, say that rather than declaring it fine — an unnamed unease is a finding, not noise.
 
 ## Accessibility
 

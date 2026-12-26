@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"generated": "2026-11-29T17:13:28.023Z",
+	"generated": "2026-12-25T16:04:27.478Z",
 	"source": "Playground/pages/**",
 	"components": [
 		{
@@ -101,7 +101,7 @@
 			"@type": "Component",
 			"name": "nui-badge",
 			"group": "ui",
-			"description": "Status badges and notification indicators: variants (primary, success, danger, warning, info), a connection-status dot (status) and data-badge overlay mode.",
+			"description": "Status badges and notification indicators: variants (primary, success, danger, warning, info), a connection-status dot (status), a dot-only status form (dot) and data-badge overlay mode.",
 			"events": [],
 			"innerElement": null,
 			"imports": null,

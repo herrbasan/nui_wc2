@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — nDeck · task routing</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<link rel="stylesheet" href="ndeck.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body>
+
+<!--
+	nDeck control plane, task routing — one layer below Gateway, reached from there.
+
+	The summary of each section carries the mapping, so the whole map reads without
+	opening anything. It is plain text on purpose: the stock nui-accordion summary
+	owns its own typography and its open-state accent, and wrapping the label in a
+	styled row turned the component into a generic disclosure list. Opening one
+	reveals that task's own controls.
+-->
+
+<script type="application/json" id="nd-rail">
+[
+	{ "label": "Database", "href": "ndeck-database.html", "icon": "database" },
+	{ "label": "Gateway", "href": "ndeck-gateway.html", "icon": "cognition" },
+	{ "label": "Services", "href": "ndeck-services.html", "icon": "layers" },
+	{ "separator": true },
+	{ "label": "All mockups", "href": "index.html", "icon": "grid_on" }
+]
+</script>
+
+<nui-app sidebar-width="18rem" content-width="52rem" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header class="nd-top">
+			<div slot="left">
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nDeck</span>
+			</div>
+
+			<div slot="right">
+				<span class="nd-demo">Demo</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="primary">
+		<div class="mk-rail nd-rail">
+			<nui-link-list mode="fold" data-mk-tree="nd-rail"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<nui-page>
+
+				<header>
+					<a class="nd-back" href="ndeck-gateway.html"><nui-icon name="chevron_left" decorative></nui-icon>Gateway</a>
+					<h1>Task routing</h1>
+					<p class="nd-policy"><nui-icon name="public" decorative></nui-icon>EU sovereign</p>
+				</header>
+
+				<nui-accordion exclusive>
+					<details open>
+						<summary>Embeddings: local/nbed-embed</summary>
+						<div class="accordion-content">
+							<div class="nd-panel">
+								<div class="nd-field">
+									<label class="nd-field__label" for="primary-embeddings">Primary</label>
+									<nui-select>
+										<select id="primary-embeddings">
+											<option value="nbed-embed" selected>local/nbed-embed</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-field">
+									<label class="nd-field__label" for="fallback-embeddings">Fallback</label>
+									<nui-select>
+										<select id="fallback-embeddings">
+											<option value="" selected>— None —</option>
+											<option value="nbed-embed">local/nbed-embed</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-panel__actions">
+									<nui-button variant="primary">
+										<button type="button" data-mk-say="Mockup — routing changes are not persisted">Save</button>
+									</nui-button>
+									<nui-button variant="ghost">
+										<button type="button" data-mk-say="Mockup — nothing to reset">Reset</button>
+									</nui-button>
+								</div>
+							</div>
+						</div>
+					</details>
+					<details>
+						<summary>Fast inference: mistral/mistral-small → local/fast-3b</summary>
+						<div class="accordion-content">
+							<div class="nd-panel">
+								<div class="nd-field">
+									<label class="nd-field__label" for="primary-fast">Primary</label>
+									<nui-select>
+										<select id="primary-fast">
+											<option value="mistral-small" selected>mistral/mistral-small</option>
+											<option value="fast-3b">local/fast-3b</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-field">
+									<label class="nd-field__label" for="fallback-fast">Fallback</label>
+									<nui-select>
+										<select id="fallback-fast">
+											<option value="fast-3b" selected>local/fast-3b</option>
+											<option value="">— None —</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-panel__actions">
+									<nui-button variant="primary">
+										<button type="button" data-mk-say="Mockup — routing changes are not persisted">Save</button>
+									</nui-button>
+									<nui-button variant="ghost">
+										<button type="button" data-mk-say="Mockup — nothing to reset">Reset</button>
+									</nui-button>
+								</div>
+							</div>
+						</div>
+					</details>
+
+					<details>
+						<summary>Vision OCR: local/vision-4b</summary>
+						<div class="accordion-content">
+							<div class="nd-panel">
+								<div class="nd-field">
+									<label class="nd-field__label" for="primary-vision">Primary</label>
+									<nui-select>
+										<select id="primary-vision">
+											<option value="vision-4b" selected>local/vision-4b</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-field">
+									<label class="nd-field__label" for="fallback-vision">Fallback</label>
+									<nui-select>
+										<select id="fallback-vision">
+											<option value="" selected>— None —</option>
+											<option value="vision-4b">local/vision-4b</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-panel__actions">
+									<nui-button variant="primary">
+										<button type="button" data-mk-say="Mockup — routing changes are not persisted">Save</button>
+									</nui-button>
+									<nui-button variant="ghost">
+										<button type="button" data-mk-say="Mockup — nothing to reset">Reset</button>
+									</nui-button>
+								</div>
+							</div>
+						</div>
+					</details>
+					<details>
+						<summary>Pass 2 Fact Extraction: mistral/mistral-small → mistral/mistral-large</summary>
+						<div class="accordion-content">
+							<div class="nd-panel">
+								<div class="nd-field">
+									<label class="nd-field__label" for="primary-pass2">Primary</label>
+									<nui-select>
+										<select id="primary-pass2">
+											<option value="mistral-small" selected>mistral/mistral-small</option>
+											<option value="mistral-large">mistral/mistral-large</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-field">
+									<label class="nd-field__label" for="fallback-pass2">Fallback</label>
+									<nui-select>
+										<select id="fallback-pass2">
+											<option value="mistral-large" selected>mistral/mistral-large</option>
+											<option value="">— None —</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-panel__actions">
+									<nui-button variant="primary">
+										<button type="button" data-mk-say="Mockup — routing changes are not persisted">Save</button>
+									</nui-button>
+									<nui-button variant="ghost">
+										<button type="button" data-mk-say="Mockup — nothing to reset">Reset</button>
+									</nui-button>
+								</div>
+							</div>
+						</div>
+					</details>
+
+					<details>
+						<summary>Document Chat: mistral/mistral-large → mistral/mistral-small</summary>
+						<div class="accordion-content">
+							<div class="nd-panel">
+								<div class="nd-field">
+									<label class="nd-field__label" for="primary-chat">Primary</label>
+									<nui-select>
+										<select id="primary-chat">
+											<option value="mistral-large" selected>mistral/mistral-large</option>
+											<option value="mistral-small">mistral/mistral-small</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-field">
+									<label class="nd-field__label" for="fallback-chat">Fallback</label>
+									<nui-select>
+										<select id="fallback-chat">
+											<option value="mistral-small" selected>mistral/mistral-small</option>
+											<option value="">— None —</option>
+										</select>
+									</nui-select>
+								</div>
+								<div class="nd-panel__actions">
+									<nui-button variant="primary">
+										<button type="button" data-mk-say="Mockup — routing changes are not persisted">Save</button>
+									</nui-button>
+									<nui-button variant="ghost">
+										<button type="button" data-mk-say="Mockup — nothing to reset">Reset</button>
+									</nui-button>
+								</div>
+							</div>
+						</div>
+					</details>
+				</nui-accordion>
+
+			</nui-page>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>

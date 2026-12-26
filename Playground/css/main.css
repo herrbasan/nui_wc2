@@ -100,14 +100,14 @@ nui-main section {
 }
 
 .demo-callout {
-	background: var(--color-shade1);
+	background: var(--surface-raised);
 	border-left: 4px solid var(--color-highlight);
 	padding: 1rem;
 	margin: 1rem 0;
 }
 
 .demo-chrome {
-	background: var(--color-shade1);
+	background: var(--surface-raised);
 	border: var(--border-thickness) solid var(--border-shade2);
 	border-radius: var(--border-radius2);
 	padding: 1rem;

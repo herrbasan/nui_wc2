@@ -29,6 +29,7 @@
 	--text-color-dim: light-dark(rgb(90, 90, 90), rgb(180, 180, 180));
 	--color-highlight: light-dark(rgb(76, 132, 229), rgb(76, 132, 229));
 	--color-highlight-dim: light-dark(rgb(67, 112, 191), rgb(67, 112, 191));
+	--color-highlight-text: light-dark(rgb(42, 92, 178), rgb(118, 168, 255));
 	--color-accent: var(--color-highlight);
 	--color-accent-dim: var(--color-highlight-dim);
 	accent-color: var(--color-highlight);
@@ -79,6 +80,18 @@
 	--color-text-dim: var(--color-shade7);
 	--color-text-muted: var(--color-shade6);
 	--color-text-subtle: var(--color-shade5);
+
+	/* Semantic surface tiers — elevation flips polarity between light and dark,
+	   so components bind to roles rather than raw shade numbers. */
+	--surface-well: var(--color-base);
+	--surface-canvas: light-dark(var(--color-shade2), var(--color-shade1));
+	--surface-raised: light-dark(var(--color-shade1), var(--color-shade2));
+	--surface-chrome: light-dark(var(--color-shade6), var(--color-shade2));
+	--text-on-chrome: light-dark(var(--color-white), var(--text-color));
+	--surface-float: light-dark(var(--color-base), rgb(50, 50, 50));
+	--surface-pop: light-dark(var(--color-shade8), var(--color-shade3));
+	--text-on-pop: light-dark(var(--color-base), var(--text-color));
+	--text-on-pop-dim: light-dark(rgb(205, 205, 205), rgb(195, 195, 195));
 
 	--sidebar-width: 21rem;
 	--app-header-height: 4rem;
@@ -245,7 +258,7 @@ body {
 	padding: 0;
 	font-family: var(--system-ui);
 	letter-spacing: 0.02rem;
-	background: light-dark(var(--color-shade2), var(--color-shade1));
+	background: var(--surface-canvas);
 	color: var(--text-color);
 	line-height: 2;
 	touch-action: pan-x pan-y;
@@ -336,7 +349,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 h1 {
-	color: var(--color-highlight);
+	color: var(--color-highlight-text);
 	font-size: var(--font-size-xlarge);
 	line-height: 2.2rem;
 	margin-bottom: var(--nui-space);
@@ -344,7 +357,7 @@ h1 {
 }
 
 h2 {
-	color: var(--color-highlight);
+	color: var(--color-highlight-text);
 	font-size: var(--font-size-large);
 	line-height: 1.8rem;
 	margin-bottom: var(--nui-space);
@@ -430,7 +443,7 @@ nui-link-list ul li {
 
 nui-link-list:first-child ul li.group-header {
 	font-weight: 200;
-	color: var(--color-highlight);
+	color: var(--color-highlight-text);
 }
 
 nui-link-list ul li a,
@@ -594,13 +607,13 @@ nui-link-list[mode="fold"] li.list-item {
 }
 
 nui-link-list[mode="fold"] li.list-item.active {
-	color: light-dark(var(--color-highlight), var(--color-highlight));
-	background-color: light-dark(var(--color-shade3), var(--color-shade3));
+	color: var(--color-highlight-text);
+	background-color: var(--color-shade3);
 }
 
 /* Ensure first item also gets active color */
 nui-link-list[mode="fold"]:first-child ul li.group-header.active {
-	color: light-dark(var(--color-highlight), var(--color-highlight));
+	color: var(--color-highlight-text);
 }
 
 nui-link-list[mode="fold"] li.list-item.active::after {
@@ -1127,6 +1140,11 @@ nui-badge[status="online"]::before   { background-color: var(--palette-activate)
 nui-badge[status="away"]::before     { background-color: var(--palette-mark); }
 nui-badge[status="offline"]::before  { background-color: var(--palette-alert); }
 
+/* A named neutral state. The base rule above already paints an unrecognised value
+   grey; naming it means a consumer never has to pass a value the component does
+   not recognise in order to get gray. */
+nui-badge[status="neutral"]::before  { background-color: var(--palette-gray); }
+
 /* Transitional: colour says where it is heading, the pulse says it is moving. */
 nui-badge[status="connecting"]::before { background-color: var(--color-highlight); }
 nui-badge[status="retrying"]::before   { background-color: var(--palette-mark); }
@@ -1134,6 +1152,28 @@ nui-badge[status="retrying"]::before   { background-color: var(--palette-mark); 
 nui-badge[status="connecting"]::before,
 nui-badge[status="retrying"]::before {
 	animation: nui-status-pulse 1.2s ease-in-out infinite;
+}
+
+/*
+   Dot-only form. `dot` removes the badge shell — no border, no background, no
+   padding — and the leftover dot margin, so the status dot is the whole element:
+   a bare, centred dot. It is a modifier on `status`; without a status there is no
+   dot to draw. A dot-only badge carries no text, so the consumer gives it an
+   accessible name (`role="img"` plus `aria-label`) and pairs it with `nui-tooltip`
+   for the hover and focus explanation.
+
+   Declared after the variant rules on purpose: `nui-badge[variant="…"]` and
+   `nui-badge[dot]` have equal specificity, so source order is what keeps a
+   variant's accent border from leaking into the dot-only form.
+*/
+nui-badge[dot] {
+	padding: 0;
+	border: none;
+	background: none;
+}
+
+nui-badge[dot][status]::before {
+	margin-right: 0;
 }
 
 @keyframes nui-status-pulse {
@@ -1320,7 +1360,8 @@ nui-app[data-layout="app"] nui-app-header:not(.demo-relative):not([demo]) {
 	left: 0;
 	right: 0;
 	height: var(--app-header-height);
-	background: light-dark(var(--color-shade5), var(--color-shade2));
+	background: var(--surface-chrome);
+	color: var(--text-on-chrome);
 	border-bottom: solid var(--border-thickness) var(--border-shade2);
 	padding: 0 var(--nui-space);
 	box-shadow: 0 0 var(--shadow-radius1) 0 var(--shadow-color);
@@ -1344,7 +1385,8 @@ nui-app-header.demo-relative,
 nui-app-header[demo] {
 	position: relative;
 	height: var(--app-header-height);
-	background: light-dark(var(--color-shade5), var(--color-shade2));
+	background: var(--surface-chrome);
+	color: var(--text-on-chrome);
 	border-bottom: solid var(--border-thickness) var(--border-shade2);
 	padding: 0 var(--nui-space);
 	box-sizing: border-box;
@@ -1384,7 +1426,7 @@ nui-app-header .title {
 	padding: 0;
 	font-size: var(--font-size-base);
 	font-weight: 400; /* Bumping slightly from 200 for better readability */
-	color: light-dark(var(--color-white), var(--color-white));
+	color: var(--text-on-chrome);
 	line-height: 1;
 	white-space: nowrap;
 	overflow: hidden;
@@ -1393,7 +1435,7 @@ nui-app-header .title {
 
 nui-app-header button svg,
 nui-app-header nui-icon {
-	color: light-dark(var(--color-white), var(--color-white));
+	color: var(--text-on-chrome);
 }
 
 /* Integrated Status Badge */
@@ -1445,7 +1487,8 @@ nui-app[data-layout="app"] nui-sidebar {
 	bottom: 0;
 	height: auto;
 	width: var(--sidebar-width);
-	background: var(--color-shade2);
+	background: var(--surface-raised);
+	color: var(--text-color);
 	padding: 0;
 	overflow-y: auto;
 	overflow-x: hidden;
@@ -1591,8 +1634,8 @@ nui-app[data-layout="app"] nui-app-footer {
 	left: 0;
 	right: 0;
 	height: var(--footer-height);
-	background: var(--color-shade3);
-	color: var(--color-text-muted);
+	background: light-dark(var(--color-shade3), var(--color-shade2));
+	color: var(--text-color-dim);
 	padding-top: 0;
 	padding-bottom: 0;
 	padding-left: var(--nui-space);
@@ -1705,8 +1748,8 @@ nui-sidebar {
 	display: block;
 	width: var(--nui-sidebar-width, 16rem);
 	height: 100%;
-	background: var(--nui-sidebar-bg, rgb(40, 40, 40));
-	color: var(--nui-sidebar-text, rgb(200, 200, 200));
+	background: var(--nui-sidebar-bg, var(--surface-raised));
+	color: var(--nui-sidebar-text, var(--text-color));
 	overflow-x: hidden;
 	overflow-y: auto;
 }
@@ -2260,8 +2303,8 @@ nui-dialog dialog {
 	padding: 0;
 	border: none;
 	border-radius: var(--border-radius2);
-	border: solid var(--border-thickness) var(--border-shade1);
-	background: var(--color-shade1);
+	border: solid var(--border-thickness) var(--border-shade2);
+	background: var(--surface-raised);
 	color: var(--text-color);
 	box-shadow: 0 0 2rem 0 rgba(0, 0, 0, 0.2);
 	width: 480px;
@@ -2604,7 +2647,7 @@ nui-input-group {
 
 nui-input-group>label {
 	display: block;
-	color: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.5));
+	color: var(--text-color-dim);
 	font-size: var(--font-size-xsmall);
 	text-transform: uppercase;
 	letter-spacing: 0.02em;
@@ -3752,8 +3795,8 @@ nui-select.is-open .nui-select-arrow {
 	margin: 0;
 	padding: 0;
 	min-width: 10rem;
-	background: light-dark(var(--color-white), var(--color-shade2));
-	border: solid var(--border-thickness) var(--color-shade3);
+	background: var(--surface-float);
+	border: solid var(--border-thickness) var(--border-shade3);
 	border-radius: 0 0 var(--border-radius2) var(--border-radius2);
 	box-shadow: var(--shadow-large);
 	flex-direction: column;
@@ -4546,7 +4589,7 @@ nui-tabs [role="tab"]:hover {
 }
 
 nui-tabs [role="tab"][aria-selected="true"] {
-	color: var(--color-highlight);
+	color: var(--color-highlight-text);
 	border-bottom-color: var(--color-highlight);
 }
 
@@ -4633,7 +4676,7 @@ nui-accordion {
 
 nui-accordion details {
 	border-bottom: solid var(--border-thickness) var(--border-shade2);
-	background: var(--color-shade2);
+	background: var(--surface-raised);
 }
 
 nui-accordion details:last-child {
@@ -4684,13 +4727,13 @@ nui-accordion details[open] summary::after {
 }
 
 nui-accordion details[open] summary {
-	color: var(--color-highlight);
+	color: var(--color-highlight-text);
 	border-bottom: solid var(--border-thickness) var(--border-shade2);
 }
 
 nui-accordion .accordion-content {
 	padding: var(--nui-space);
-	background: var(--color-base);
+	background: var(--surface-well);
 	line-height: 1.6;
 }
 
@@ -5765,7 +5808,7 @@ nui-card,
   .nui-card {
         display: flex;
         flex-direction: column;
-        background: light-dark(var(--color-shade1), var(--color-shade2));
+        background: var(--surface-raised);
         border: solid var(--border-thickness) light-dark(rgb(0, 0, 0, 0.2), var(--border-shade2));
         border-radius: var(--border-radius2);
         box-shadow: 0 0.3rem 1rem light-dark(rgb(0, 0, 0, 0.1), rgba(0, 0, 0, 0.3));
@@ -5910,8 +5953,8 @@ nui-card[layout="flip"] .nui-card-back {
    inline by the component (placeAnchored) in viewport coordinates, so nothing here
    needs to know where the box ended up. */
 nui-tooltip, nui-popover {
---bubble-bg: light-dark(var(--color-shade8), var(--color-shade4));
---bubble-text: light-dark(var(--color-base), var(--text-color));
+--bubble-bg: var(--surface-pop);
+--bubble-text: var(--text-on-pop);
 
 position: fixed;
 background-color: var(--bubble-bg);
@@ -5953,11 +5996,8 @@ nui-popover {
 --accent-strip: 0.2rem;
 padding: var(--nui-space-double);
 max-width: 80vw;
-/* NOTE: light-dark() is written directly on declarations rather than routed through
-   popover-scoped custom properties — a shorter chain to read and debug. Controls with
-   background transitions animate a theme flip over ~150ms; that is a blend, not a bug. */
-background-color: light-dark(var(--color-shade2), rgb(34, 34, 34));
-border: 1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.12));
+background-color: var(--surface-float);
+border: 1px solid var(--border-shade3);
 box-shadow: 0 8px 28px light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.55)), 0 2px 8px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.35));
 }
 

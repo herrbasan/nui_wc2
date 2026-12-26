@@ -11,6 +11,7 @@
 
 import { nui } from '../../../NUI/nui.js';
 import '../../../NUI/lib/modules/nui-file-tree.js';
+import '../../../NUI/lib/modules/nui-doc-studio.js';
 import { contextMenu } from '../../../NUI/lib/modules/nui-context-menu.js';
 
 await nui.ready();
@@ -120,8 +121,9 @@ function findIn(root, path) {
 }
 
 // A linked entry is a view of the source, not a second original: it keeps the
-// source path so removing it never touches the file it came from.
-function cloneLinked(entry) {
+// source path so removing it never touches the file it came from. The origin
+// badge sits on the linked root only — repeating it down a whole folder is noise.
+function cloneLinked(entry, isRoot = true) {
 	const source = findIn(SPACES[entry.from].root, entry.path);
 	if (!source) return { name: entry.name, kind: entry.kind, origin: entry.from, source: entry.path };
 
@@ -130,9 +132,10 @@ function cloneLinked(entry) {
 		kind: source.kind,
 		origin: entry.from,
 		source: source.path,
-		badge: entry.from === 'user' ? 'my files' : 'company'
+		linkedRoot: isRoot
 	};
-	if (source.children) copy.children = source.children.map((child) => cloneLinked({ ...entry, path: child.path }));
+	if (isRoot) copy.badge = entry.from === 'user' ? 'my files' : 'company';
+	if (source.children) copy.children = source.children.map((child) => cloneLinked({ ...entry, path: child.path }, false));
 	return copy;
 }
 
@@ -154,7 +157,7 @@ function workspaceRoot(s) {
 }
 
 function registerMeta(node) {
-	if (node.origin) entryMeta.set(node.path, { origin: node.origin, source: node.source, published: node.published });
+	if (node.origin) entryMeta.set(node.path, { origin: node.origin, source: node.source, published: node.published, root: node.linkedRoot === true });
 	(node.children || []).forEach(registerMeta);
 }
 
@@ -230,7 +233,7 @@ const sessions = {
 		name: 'Q4 Board Deck',
 		panes: [
 			{ id: 'pane-1', weight: 0.5, collapsed: false, active: 0, tabs: [{ name: 'board-memo.md' }, { name: 'decisions' }] },
-			{ id: 'pane-2', weight: 0.5, collapsed: false, active: 0, tabs: [{ name: 'board-pack-q4.pdf' }] }
+			{ id: 'pane-2', weight: 0.5, collapsed: true, active: 0, tabs: [{ name: 'board-pack-q4.pdf' }] }
 		],
 		history: [
 			{ pane: { id: 'pane-0', weight: 0.5, collapsed: false, active: 0, tabs: [{ name: 'revenue-model.xlsx' }] }, closed: '09:12' }
@@ -270,7 +273,8 @@ const sessions = {
 		imported: ['q3-board-pack.pdf'],
 		linked: [
 			{ name: 'board-pack-q4.pdf', kind: 'file', from: 'company', path: 'Company space/Finance/2026/board-pack-q4.pdf' },
-			{ name: 'revenue-model.xlsx', kind: 'file', from: 'user', path: 'User space/Documents/2026/revenue-model.xlsx' }
+			{ name: 'revenue-model.xlsx', kind: 'file', from: 'user', path: 'User space/Documents/2026/revenue-model.xlsx' },
+			{ name: '2026-11-retreat', kind: 'dir', from: 'user', path: 'User space/Pictures/2026-11-retreat' }
 		],
 		published: [],
 		refs: { 'board-memo.md': ['board-pack-q4.pdf', 'revenue-model.xlsx'] },
@@ -405,6 +409,10 @@ const sessions = {
 	}
 };
 
+// The chat dock is wide enough for a proposal and its scoped diff to read
+// naturally at 2560; the panes keep the rest, so the document stays dominant.
+Object.values(sessions).forEach((s) => { s.docks.right.width = 460; });
+
 const browser = {
 	view: 'list',
 	search: '',
@@ -486,14 +494,6 @@ const CONTENT = {
 	'element-catalog.md': `
 		<p class="ex-eyebrow">Native</p>
 		<p>Each content element is classified A (existing GSB 11 building block), B (dynamic output) or C (project-specific development).</p>`,
-	'board-memo.md': `
-		<p class="ex-eyebrow">Native · draft</p>
-		<h3>What changed</h3>
-		<p>Net revenue retention closed the quarter at 108%, against 104% in the third quarter. The improvement came from seat expansion in the enterprise segment.</p>
-		<h3>What is open</h3>
-		<p>Two of the three largest accounts expanded in November. The third is in a security review.</p>
-		<h3>What we are asking for</h3>
-		<p>Approval to extend the pilot scope into the first quarter.</p>`,
 	'decisions': `
 		<p class="ex-eyebrow">Records · 4</p>
 		<div class="ex-table-scroll">
@@ -509,6 +509,44 @@ const CONTENT = {
 				</table>
 			</nui-table>
 		</div>`
+};
+
+// A native document is MD-Blocks, and its surface is the real editor — not a
+// rendered copy of one.
+const DOCUMENTS = {
+	'board-memo.md': `---
+title: Q4 Board Memo
+---
+
+# What changed
+
+Net revenue retention closed the quarter at 108%, against 104% in the third quarter. The improvement came from seat expansion in the enterprise segment.
+
+![The Q4 review, on site with the account team](../../../Playground/images/Random_Picts/800p/042.webp)
+
+November, with the platform team.
+
+| Quarter | NRR | Churn |
+| --- | --- | --- |
+| Q2 | 101% | 2.4% |
+| Q3 | 104% | 2.1% |
+| Q4 | 108% | 2.0% |
+
+<!-- mb:columns weights=[2,1] -->
+<!-- mb:col -->
+Two of the three largest accounts expanded in November. The third is in a security review.
+<!-- mb:col -->
+Seat expansion, not new logos, carried the quarter. The pipeline is unchanged.
+<!-- mb:/columns -->
+
+# What is open
+
+The security review on the third account is the only item still open.
+
+# What we are asking for
+
+Approval to extend the pilot scope into the first quarter.
+`
 };
 
 // A proposal is a typed operation waiting for a decision. Accepting it changes
@@ -527,17 +565,24 @@ const PROPOSALS = {
 	}
 };
 
-const overrides = new Map();
+const docSource = new Map();
 const revisions = new Map();
 
+const sourceOf = (name) => docSource.get(name) ?? DOCUMENTS[name] ?? '';
+
+// The studio has no way to apply an operation to a node, so a proposal is
+// applied to the serialized source and the editor is reloaded. That is a full
+// regeneration behind a card that claims a surgical edit — a library gap, and
+// the reason this mockup says so rather than pretending otherwise.
 function acceptProposal(id) {
 	const p = PROPOSALS[id];
 	if (!p || p.state !== 'pending') return;
 
-	const base = overrides.get(p.file) ?? CONTENT[p.file] ?? '';
+	const base = sourceOf(p.file);
 	if (!base.includes(p.before)) throw new Error(`proposal ${id}: the addressed text is not in ${p.file}`);
 
-	overrides.set(p.file, base.replace(p.before, p.after));
+	p.previous = base;
+	docSource.set(p.file, base.replace(p.before, p.after));
 	revisions.set(p.file, (revisions.get(p.file) || 1) + 1);
 	p.state = 'accepted';
 	renderedLeftFor = null;
@@ -549,7 +594,7 @@ function undoProposal(id) {
 	const p = PROPOSALS[id];
 	if (!p || p.state !== 'accepted') return;
 
-	overrides.delete(p.file);
+	docSource.set(p.file, p.previous);
 	revisions.set(p.file, (revisions.get(p.file) || 2) - 1);
 	p.state = 'undone';
 	renderedLeftFor = null;
@@ -716,7 +761,6 @@ const contentFor = (name) => {
 		return `<p class="ex-eyebrow">Image</p><img class="ex-preview__img" src="${fullUrl(name)}" alt="${name}">`;
 	}
 	if (name === IMPORT_TAB) return importSurface();
-	if (overrides.has(name)) return overrides.get(name);
 	return CONTENT[name] || `<p class="ex-eyebrow">Preview</p><p>${name}</p>`;
 };
 
@@ -742,11 +786,14 @@ function spaceHead(id) {
 		</div>`;
 }
 
+// The origin is stated once, on the linked root. Repeating it down a whole
+// folder is noise — the breadcrumb already says where the files came from.
 function originOf(path) {
 	const meta = entryMeta.get(path);
 	if (!meta) return '';
 	if (meta.origin === 'here') return meta.published ? 'published' : '';
 	if (meta.origin === 'imported') return meta.published ? 'published' : 'imported';
+	if (!meta.root) return '';
 	return meta.origin === 'user' ? 'my files' : 'company';
 }
 
@@ -802,6 +849,7 @@ function browserBody() {
 	}).join('');
 
 	return `
+		${spaceHead(browser.drive)}
 		<div class="ex-drives">
 			${visible.map((id) => `
 				<button type="button" class="ex-drive" data-drive="${id}" aria-pressed="${browser.drive === id}">${SPACES[id].label}</button>`).join('')}
@@ -1098,12 +1146,29 @@ function renderPanes() {
 					</span>
 				</div>
 				<div class="ex-pane__body">
-					<article class="ex-reading">${contentFor(active.name)}</article>
+					${active.name in DOCUMENTS
+						? `<nui-doc-studio class="ex-doc" data-doc="${active.name}"></nui-doc-studio>`
+						: `<article class="ex-reading">${contentFor(active.name)}</article>`}
 				</div>
 			</section>${splitter}`;
 	}).join('');
 
+	mountDocument();
 	fitTabs();
+}
+
+// A document surface is the real editor, not a rendered copy of one. The rail
+// and the inspector stay closed so it fits a pane — the docks already carry
+// that context.
+function mountDocument() {
+	const studio = document.querySelector('nui-doc-studio[data-doc]');
+	if (!studio) return;
+
+	// `base` is the document's URL: relative media resolve against it. The
+	// workspace document has no URL of its own, so the pane's own URL stands in.
+	studio.load(sourceOf(studio.dataset.doc), { base: document.baseURI });
+	studio.setRailOpen(false);
+	studio.setInspectorOpen(false);
 }
 
 function renderRight() {
@@ -1744,6 +1809,14 @@ document.addEventListener('dragend', () => {
 /* ── clicks ────────────────────────────────────────────────────────── */
 
 document.addEventListener('nui-change', (event) => {
+	// The editor reports every edit; keeping the serialized source current is
+	// what lets a tab switch or a pane rebuild come back to the same document.
+	const studio = event.target.closest?.('nui-doc-studio');
+	if (studio?.dataset.doc) {
+		docSource.set(studio.dataset.doc, studio.serialize());
+		return;
+	}
+
 	if (event.target.id === 'ex-type-select') {
 		browser.type = event.target.querySelector('select').value;
 		renderBrowser();

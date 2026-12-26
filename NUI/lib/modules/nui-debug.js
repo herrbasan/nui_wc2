@@ -225,7 +225,7 @@ registerValidator('attribute typos', (root) => {
 	const knownVariants = {
 		'NUI-BUTTON':  { attr: 'variant', valid: ['primary', 'outline', 'ghost', 'danger', 'delete', 'warning', 'icon'] },
 		'NUI-BADGE':   { attr: 'variant', valid: ['primary', 'success', 'danger', 'warning', 'info'],
-		                also: [{ attr: 'status', valid: ['online', 'away', 'offline', 'connecting', 'retrying'] }] },
+		                also: [{ attr: 'status', valid: ['online', 'away', 'offline', 'neutral', 'connecting', 'retrying'] }] },
 		'NUI-PROGRESS': { attr: 'type',   valid: ['bar', 'circular', 'busy', 'circular-busy'] },
 		'NUI-BANNER':  { attr: 'priority', valid: ['info', 'alert'] },
 		'NUI-DIALOG':  { attr: 'placement', valid: ['center', 'top', 'bottom'] },

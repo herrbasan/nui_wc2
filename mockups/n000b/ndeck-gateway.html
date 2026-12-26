@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — nDeck · gateway</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<link rel="stylesheet" href="ndeck.css">
+	<script type="module" src="mock.js"></script>
+</head>
+<body>
+
+<!--
+	nDeck control plane, Gateway. One of three peer pages; Database and Services
+	are the other two, and the rail moves between them.
+
+	Task routing is one layer down from here, reached from this page only.
+-->
+
+<script type="application/json" id="nd-rail">
+[
+	{ "label": "Database", "href": "ndeck-database.html", "icon": "database" },
+	{ "label": "Gateway", "href": "ndeck-gateway.html", "icon": "cognition" },
+	{ "label": "Services", "href": "ndeck-services.html", "icon": "layers" },
+	{ "separator": true },
+	{ "label": "All mockups", "href": "index.html", "icon": "grid_on" }
+]
+</script>
+
+<nui-app sidebar-width="18rem" content-width="72rem" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header class="nd-top">
+			<div slot="left">
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nDeck</span>
+			</div>
+
+			<div slot="right">
+				<span class="nd-demo">Demo</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="primary">
+		<div class="mk-rail nd-rail">
+			<nui-link-list mode="fold" data-mk-tree="nd-rail"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<nui-page>
+
+				<header>
+					<h1>Gateway</h1>
+				</header>
+
+				<section class="nd-zone" aria-labelledby="h-sessions">
+					<h2 id="h-sessions">Active sessions</h2>
+
+					<div class="nd-meter">
+						<div class="nd-meter__head">
+							<span class="nd-meter__label">Sessions</span>
+							<span class="nd-meter__value">4 of 50</span>
+						</div>
+						<nui-progress value="8" size="0.3rem" hide-text></nui-progress>
+					</div>
+
+					<nui-table>
+						<table aria-label="Active sessions">
+							<thead>
+								<tr>
+									<th>Task</th>
+									<th>Model</th>
+									<th>Age</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr>
+									<td>Document Chat</td>
+									<td>mistral/mistral-large</td>
+									<td>12 min</td>
+								</tr>
+								<tr>
+									<td>Pass 2 Fact Extraction</td>
+									<td>mistral/mistral-small</td>
+									<td>3 min</td>
+								</tr>
+								<tr>
+									<td>Vision OCR</td>
+									<td>local/vision-4b</td>
+									<td>8 min</td>
+								</tr>
+								<tr>
+									<td>Embeddings</td>
+									<td>local/nbed-embed</td>
+									<td>1 min</td>
+								</tr>
+							</tbody>
+						</table>
+					</nui-table>
+				</section>
+
+				<section class="nd-zone" aria-labelledby="h-routing">
+					<h2 id="h-routing">Routing</h2>
+
+					<ul class="nd-rows">
+						<li class="nd-row">
+							<a class="nd-row__link" href="ndeck-routing.html">
+								<span class="nd-row__lead">Task routing<nui-icon name="chevron_right" decorative></nui-icon></span>
+							</a>
+						</li>
+					</ul>
+
+					<p class="nd-policy"><nui-icon name="public" decorative></nui-icon>EU sovereign</p>
+				</section>
+
+			</nui-page>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>

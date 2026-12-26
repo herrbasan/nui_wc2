@@ -4,7 +4,7 @@
   "@type": "Component",
   "name": "nui-badge",
   "group": "ui",
-  "description": "Status badges and notification indicators: variants (primary, success, danger, warning, info), a connection-status dot (status) and data-badge overlay mode.",
+  "description": "Status badges and notification indicators: variants (primary, success, danger, warning, info), a connection-status dot (status), a dot-only status form (dot) and data-badge overlay mode.",
   "events": [],
   "innerElement": null,
   "imports": null
@@ -98,6 +98,7 @@
 <nui-badge status="online">Online</nui-badge>
 <nui-badge status="away">Away</nui-badge>
 <nui-badge status="offline">Offline</nui-badge>
+<nui-badge status="neutral">Not deployed</nui-badge>
 <nui-badge status="connecting">Connecting…</nui-badge>
 <nui-badge status="retrying">Retrying…</nui-badge>
 </div>
@@ -108,6 +109,7 @@
 <nui-badge status="online">Online</nui-badge>
 <nui-badge status="away">Away</nui-badge>
 <nui-badge status="offline">Offline</nui-badge>
+<nui-badge status="neutral">Not deployed</nui-badge>
 <nui-badge status="connecting">Connecting…</nui-badge>
 <nui-badge status="retrying">Retrying…</nui-badge>
 
@@ -119,6 +121,46 @@
 <div class="demo-callout demo-mt-1">
 <nui-icon name="info"></nui-icon>
 <p>The label carries the meaning — the dot is a pseudo-element, so it is invisible to screen readers and needs no <code>aria-label</code>. Update it with <code>el.setAttribute('status', 'online')</code>. The pulse is suppressed under <code>prefers-reduced-motion</code>, where colour alone still distinguishes the states.</p>
+</div>
+</section>
+
+<section>
+<h2>Dot-only status (<code>dot</code>)</h2>
+<p>For quiet monitoring surfaces where a row's only job is to say whether something is running, <code>dot</code> removes the badge shell — no border, no background, no padding, no leftover dot margin. The status dot becomes the whole element.</p>
+
+<div class="demo-area">
+<div class="demo-flex-center" style="gap: 2rem;">
+<span tabindex="0" role="img" aria-label="Running" id="demo-dot-online"><nui-badge status="online" dot></nui-badge></span>
+<nui-tooltip for="demo-dot-online">Running</nui-tooltip>
+
+<span tabindex="0" role="img" aria-label="Running, jobs waiting" id="demo-dot-away"><nui-badge status="away" dot></nui-badge></span>
+<nui-tooltip for="demo-dot-away">Running · jobs waiting</nui-tooltip>
+
+<span tabindex="0" role="img" aria-label="Failed" id="demo-dot-offline"><nui-badge status="offline" dot></nui-badge></span>
+<nui-tooltip for="demo-dot-offline">Failed</nui-tooltip>
+
+<span tabindex="0" role="img" aria-label="Not deployed" id="demo-dot-neutral"><nui-badge status="neutral" dot></nui-badge></span>
+<nui-tooltip for="demo-dot-neutral">Not deployed</nui-tooltip>
+
+<span tabindex="0" role="img" aria-label="Connecting" id="demo-dot-connecting"><nui-badge status="connecting" dot></nui-badge></span>
+<nui-tooltip for="demo-dot-connecting">Connecting…</nui-tooltip>
+</div>
+</div>
+
+<nui-code>
+<script type="example" data-lang="html">
+<!-- A dot-only badge carries no text, so name it and pair it with nui-tooltip.
+     The wrapper exists only to give the 0.5rem dot a hit area and a focus ring. -->
+<span tabindex="0" role="img" aria-label="Running" id="dot-online">
+  <nui-badge status="online" dot></nui-badge>
+</span>
+<nui-tooltip for="dot-online">Running</nui-tooltip>
+</script>
+</nui-code>
+
+<div class="demo-callout demo-mt-1">
+<nui-icon name="info"></nui-icon>
+<p><code>dot</code> is a modifier on <code>status</code> — without a status there is no dot to draw. Because the element is exactly the dot, wrap it in something with a comfortable size for the hit area, and give that wrapper <code>role="img"</code> and an <code>aria-label</code>. A variant cannot leak in: <code>dot</code> resets the border.</p>
 </div>
 </section>
 

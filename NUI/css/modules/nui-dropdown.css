@@ -10,8 +10,8 @@
 .nui-menu-dropdown {
 	position: absolute;
 	min-width: 12rem;
-	background: var(--color-shade2);
-	border: var(--border-thickness) solid var(--border-shade2);
+	background: var(--surface-float);
+	border: var(--border-thickness) solid var(--border-shade3);
 	border-radius: var(--border-radius2);
 	box-shadow: 0 var(--shadow-radius0) var(--shadow-radius1) var(--shadow-color);
 	z-index: 1000;

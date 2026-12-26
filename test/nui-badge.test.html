@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NUI — nui-badge regression</title>
+<link rel="icon" href="data:,">
+<style>
+	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+	h1 { font-size: 1.2rem; }
+	#summary { padding: .75rem 1rem; border-radius: .5rem; margin: 1rem 0; font-weight: 600; }
+	#summary.pass { background: #e6f4ea; color: #14532d; }
+	#summary.fail { background: #fdecea; color: #7f1d1d; }
+	ol { padding-left: 1.5rem; }
+	li { margin: .35rem 0; }
+	li.pass::marker { color: #16a34a; }
+	li.fail { color: #b91c1c; }
+	code { background: #f1f3f4; padding: .1rem .3rem; border-radius: .25rem; }
+	.detail { color: #666; font-size: .9em; }
+	#stage { display: flex; gap: 1rem; align-items: center; padding: 1rem 0; }
+</style>
+</head>
+<body>
+<h1>nui-badge — regression checks</h1>
+<p>Focused assertions on the shell and the dot-only form of <code>&lt;nui-badge&gt;</code>. Not
+snapshots: each check states the one thing it expects, so a failure says what broke rather than that
+a string changed. Open through the dev server:
+<a href="http://127.0.0.1:5500/test/nui-badge.test.html">http://127.0.0.1:5500/test/nui-badge.test.html</a></p>
+<div id="summary">running…</div>
+<ol id="results"></ol>
+<div id="stage"></div>
+
+<script type="module">
+// The component is a pure layout component, so every assertion here is about computed
+// style. nui.js injects css/nui-theme.css itself when the page does not already carry
+// the theme, and that stylesheet loads asynchronously — so wait for it before
+// measuring. The first check proves it arrived, because every other check is
+// meaningless without it.
+const { nui } = await import('../NUI/nui.js');
+await nui.ready();
+for (let i = 0; i < 60; i++) {
+	if (getComputedStyle(document.documentElement).getPropertyValue('--nui-space').trim() !== '') break;
+	await new Promise(resolve => setTimeout(resolve, 100));
+}
+
+// The attribute-typo validator lives in the debug addon, which is not auto-loaded.
+try { await import('../NUI/lib/modules/nui-debug.js'); } catch { /* the check below reports it */ }
+
+const results = [];
+const runtimeErrors = [];
+window.addEventListener('error', e => runtimeErrors.push(e.message));
+
+function check(name, fn) {
+	try {
+		const problem = fn();
+		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
+		results.push({ name, ok: true, detail: '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+const stage = document.getElementById('stage');
+const mount = (html) => {
+	const host = document.createElement('div');
+	host.innerHTML = html;
+	const el = host.firstElementChild;
+	stage.appendChild(el);
+	return el;
+};
+const cs = (el, pseudo) => getComputedStyle(el, pseudo);
+const px = (v) => parseFloat(v) || 0;
+
+// ── the theme is actually applied ───────────────────────────────────────────
+check('the theme stylesheet is present', () => {
+	const space = getComputedStyle(document.documentElement).getPropertyValue('--nui-space').trim();
+	if (!space) return 'no --nui-space on :root — nui.js did not inject the theme, so every check below would read unstyled values';
+	return null;
+});
+
+// ── the shell form is unchanged ─────────────────────────────────────────────
+check('a status badge still renders its shell', () => {
+	const el = mount('<nui-badge status="online">Online</nui-badge>');
+	const s = cs(el);
+	if (px(s.paddingLeft) === 0) return `expected horizontal padding, got ${s.paddingLeft}`;
+	if (px(s.borderTopWidth) === 0) return `expected a border, got ${s.borderTopWidth}`;
+	if (s.backgroundColor === 'rgba(0, 0, 0, 0)') return 'expected a background, got transparent';
+	return null;
+});
+
+check('the shell keeps its dot margin', () => {
+	const el = mount('<nui-badge status="online">Online</nui-badge>');
+	const m = cs(el, '::before').marginRight;
+	return px(m) > 0 ? null : `expected a right margin on the dot, got ${m}`;
+});
+
+// ── the dot-only form ───────────────────────────────────────────────────────
+check('dot removes the padding', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	const s = cs(el);
+	for (const side of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft']) {
+		if (px(s[side]) !== 0) return `expected ${side} 0, got ${s[side]}`;
+	}
+	return null;
+});
+
+check('dot removes the border', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	const s = cs(el);
+	for (const side of ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth']) {
+		if (px(s[side]) !== 0) return `expected ${side} 0, got ${s[side]}`;
+	}
+	return null;
+});
+
+check('dot removes the background', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	const bg = cs(el).backgroundColor;
+	return bg === 'rgba(0, 0, 0, 0)' ? null : `expected a transparent background, got ${bg}`;
+});
+
+check('dot removes the leftover dot margin, so the dot is centred', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	const m = cs(el, '::before').marginRight;
+	return px(m) === 0 ? null : `expected no right margin on the dot, got ${m}`;
+});
+
+check('a dot-only badge is exactly its dot', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+	const expected = 0.5 * rem;
+	const rect = el.getBoundingClientRect();
+	if (Math.abs(rect.width - expected) > 1.5) return `expected ~${expected}px wide, got ${rect.width}px`;
+	if (Math.abs(rect.height - expected) > 1.5) return `expected ~${expected}px tall, got ${rect.height}px`;
+	return null;
+});
+
+check('a dot-only badge carries no text', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	return el.textContent.trim() === '' ? null : `expected no text, got "${el.textContent.trim()}"`;
+});
+
+check('a variant cannot leak a border into the dot-only form', () => {
+	const el = mount('<nui-badge status="online" variant="success" dot></nui-badge>');
+	const w = cs(el).borderLeftWidth;
+	return px(w) === 0 ? null : `expected no accent border, got ${w}`;
+});
+
+check('dot without a status draws nothing, as documented', () => {
+	const el = mount('<nui-badge dot></nui-badge>');
+	const rect = el.getBoundingClientRect();
+	return rect.width === 0 && rect.height === 0
+		? null
+		: `expected an empty box, got ${rect.width}x${rect.height}`;
+});
+
+// ── the named neutral state ─────────────────────────────────────────────────
+const isGrey = (color) => {
+	const m = color.match(/\d+/g);
+	if (!m || m.length < 3) return false;
+	return Math.abs(m[0] - m[1]) < 6 && Math.abs(m[1] - m[2]) < 6;
+};
+
+check('neutral paints a grey dot, and the fallback still paints one', () => {
+	const named = cs(mount('<nui-badge status="neutral" dot></nui-badge>'), '::before').backgroundColor;
+	const unknown = cs(mount('<nui-badge status="not-a-real-state" dot></nui-badge>'), '::before').backgroundColor;
+	if (named === 'rgba(0, 0, 0, 0)') return 'the neutral dot is transparent';
+	if (!isGrey(named)) return `neutral is not a grey: ${named}`;
+	if (!isGrey(unknown)) return `the unrecognised-status fallback is not a grey: ${unknown}`;
+	return null;
+});
+
+check('neutral differs from every other status', () => {
+	const neutral = cs(mount('<nui-badge status="neutral" dot></nui-badge>'), '::before').backgroundColor;
+	for (const status of ['online', 'away', 'offline', 'connecting', 'retrying']) {
+		const other = cs(mount(`<nui-badge status="${status}" dot></nui-badge>`), '::before').backgroundColor;
+		if (other === neutral) return `neutral and ${status} paint the same colour (${neutral})`;
+	}
+	return null;
+});
+
+check('the debug addon accepts neutral as a known status', () => {
+	// The attribute-typo validator warns on any status value outside its list, so a
+	// named state that is missing there would warn on every render.
+	const issues = (nui.debug && typeof nui.debug.run === 'function') ? (nui.debug.run().issues || []) : null;
+	if (!issues) return 'nui.debug.run() is unavailable — the validator could not be exercised';
+	const hit = issues.find(i => /status="neutral"/.test(i.message || ''));
+	return hit ? `the validator still rejects neutral: ${hit.message}` : null;
+});
+
+check('the debug addon still rejects an unrecognised status', () => {
+	// Paired with the check above: without this, a validator that never runs would
+	// make the neutral check pass for the wrong reason.
+	const issues = (nui.debug && typeof nui.debug.run === 'function') ? (nui.debug.run().issues || []) : null;
+	if (!issues) return 'nui.debug.run() is unavailable';
+	const hit = issues.find(i => /status="not-a-real-state"/.test(i.message || ''));
+	return hit ? null : 'the validator did not warn about an unrecognised status, so the neutral check proves nothing';
+});
+
+// ── the dot-only form keeps the rest of the contract ────────────────────────
+check('a dot-only status still repaints when the attribute changes', () => {
+	const el = mount('<nui-badge status="online" dot></nui-badge>');
+	const before = cs(el, '::before').backgroundColor;
+	el.setAttribute('status', 'offline');
+	const after = cs(el, '::before').backgroundColor;
+	return before !== after ? null : `the dot did not repaint (${before} -> ${after})`;
+});
+
+check('a transitional status still pulses in the dot-only form', () => {
+	if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+	const el = mount('<nui-badge status="connecting" dot></nui-badge>');
+	const name = cs(el, '::before').animationName;
+	return /nui-status-pulse/.test(name) ? null : `expected the pulse animation, got "${name}"`;
+});
+
+// ── report ───────────────────────────────────────────────────────────────────
+if (runtimeErrors.length) results.push({ name: 'no runtime errors', ok: false, detail: runtimeErrors.join(' | ') });
+
+const list = document.getElementById('results');
+for (const r of results) {
+	const li = document.createElement('li');
+	li.className = r.ok ? 'pass' : 'fail';
+	li.textContent = r.name + (r.detail ? ' — ' + r.detail : '');
+	list.appendChild(li);
+}
+const failed = results.filter(r => !r.ok).length;
+const summary = document.getElementById('summary');
+summary.textContent = failed
+	? `${failed} of ${results.length} checks FAILED`
+	: `all ${results.length} checks passed`;
+summary.className = failed ? 'fail' : 'pass';
+globalThis.__regression = { total: results.length, failed, results };
+</script>
+</body>
+</html>

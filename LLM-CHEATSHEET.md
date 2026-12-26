@@ -174,15 +174,25 @@ If you MUST apply CSS (spacing on your own wrappers, very rare theming), use ONL
 | `--nui-space-triple` | `calc(1rem * 3)` |
 | `--nui-space-quadruple` | `calc(1rem * 4)` |
 
-### Surfaces (light → dark gradient)
+### Semantic Surfaces (prefer these over raw shades)
 | Variable | Role |
 |----------|------|
-| `--color-base` | Page background |
-| `--color-shade1` | Slightly elevated |
-| `--color-shade2` | Card, input backgrounds |
-| `--color-shade3` | Hover states |
-| `--color-shade4` | Active/pressed states |
-| `--color-shade5`–`--color-shade9` | Borders, dim text, disabled |
+| `--surface-canvas` | Page ground (`body`) — `light-dark(shade2, shade1)`. **Apps must not override `body` background with `--color-base`.** |
+| `--surface-well` | Inlaid / recessed content (`--color-base`) — accordion body, file tree, code blocks, editor sheets |
+| `--surface-raised` | Raised containers — `nui-card`, `nui-dialog`, `nui-sidebar`, accordion headers, callouts |
+| `--surface-chrome` | Shell header bar (`nui-app-header`) — dark slate in light (`shade6`), elevated (`shade2`) in dark (pair with `--text-on-chrome`) |
+| `--surface-float` | Floating menus & panels — `nui-context-menu`, `nui-popover`, `.nui-select-popup` |
+| `--surface-pop` | High-contrast pop chrome — `nui-tooltip`, `nui-context-toolbar` (pair with `--text-on-pop`, `--text-on-pop-dim`) |
+
+### Raw Shade Ramp (light → dark gradient)
+| Variable | Role |
+|----------|------|
+| `--color-base` | Extreme base (`255` light / `20` dark) — used by `--surface-well`, **NOT** page ground |
+| `--color-shade1` | Step 1 (`250` / `30`) |
+| `--color-shade2` | Step 2 (`240` / `40`) |
+| `--color-shade3` | Step 3 (`230` / `60`) — hover / active fills |
+| `--color-shade4` | Step 4 (`210` / `80`) — pressed states, tracks |
+| `--color-shade5`–`--color-shade9` | Borders, dim text, inverted surfaces |
 
 ### Text
 | Variable | Use |
@@ -206,8 +216,9 @@ If you MUST apply CSS (spacing on your own wrappers, very rare theming), use ONL
 ### Accent / Highlight
 | Variable | Use |
 |----------|-----|
-| `--color-highlight` | Accent **outline / ring / focus / marks / accent text**. NOT a fill under text — white on it is 3.66:1 and fails AA |
-| `--color-highlight-dim` | The **fill** token: a solid accent surface carrying text (button fill, active segment, wizard step, skip link). White on it is 4.87:1 |
+| `--color-highlight` | Accent **outline / ring / focus / marks**. NOT a fill under white text (3.66:1) and NOT text on light surfaces (3.2–3.7:1) |
+| `--color-highlight-dim` | The **fill** token: a solid accent surface carrying white text (button fill, active segment, wizard step, skip link — 4.87:1) |
+| `--color-highlight-text` | The **text** token: accent headings, active tabs, open accordion summaries, fold-mode active nav items (≥ 4.5:1 on all standard surfaces in both themes) |
 | `--color-accent` | Alias for `--color-highlight` |
 
 ⚠️ **Fill under text = `--color-highlight-dim`.** A rule that sets a `--color-highlight` background *and* white text is wrong by default: it has been the same 3.66:1 failure in `nui-date-range`, the segmented button's active state, the wizard step number and `nui-skip-links` (issue #73). Components that are an `<a>` with a coloured fill must also restate `color` for `:hover`/`:focus` at higher specificity — `a:hover, a:focus { color: var(--color-highlight) }` later in `nui-theme.css` wins a specificity tie.
@@ -871,9 +882,14 @@ nui.components.notifications.list() / unread() / markAllRead() / clear()
 <!-- Connection / presence status: coloured dot + pulse while transitional -->
 <nui-badge status="online">Online</nui-badge>
 <nui-badge status="connecting">Connecting…</nui-badge>
+
+<!-- Dot-only: no shell, the dot is the whole element. Carries no text, so name
+     it and pair it with nui-tooltip. -->
+<nui-badge status="online" dot role="img" aria-label="Running"></nui-badge>
 ```
 | Variants | `primary`, `success`, `danger`, `warning`, `info` |
-| Status | `status="online|away|offline|connecting|retrying"` — leading dot; `connecting`/`retrying` pulse. The label carries the meaning (the dot is a pseudo-element, invisible to screen readers) |
+| Status | `status="online|away|offline|neutral|connecting|retrying"` — leading dot; `connecting`/`retrying` pulse. `neutral` is the named gray. The label carries the meaning (the dot is a pseudo-element, invisible to screen readers) |
+| Dot-only | `dot` — removes the badge shell (border, background, padding, dot margin) so the status dot is the whole element. A modifier on `status`; it carries no text, so give it `role="img"` + `aria-label` and pair it with `nui-tooltip` |
 
 📖 **Full docs:** [`documentation/components/badge.md`](documentation/components/badge.md)
 

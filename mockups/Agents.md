@@ -26,6 +26,10 @@ Everything below is that sentence applied.
 | `n000b/ingest-02-steps.html` | Ingest in progress: one card, four steps |
 | `n000b/ingest-03-curate.html` | Reading and curating: tabs, facts, one context bar |
 | `n000b/pane-exploration/` | The workspace: session and panes, docks, tabs, the file browser, the chat |
+| `n000b/ndeck-database.html` | The control plane, Database: stored work, both engines, storage, backfill indexing |
+| `n000b/ndeck-gateway.html` | The control plane, Gateway: active sessions, and the way down to task routing |
+| `n000b/ndeck-services.html` | The control plane, Services: every service with its own pause and restart controls |
+| `n000b/ndeck-routing.html` | One layer below Gateway: which model runs which task, its fallback, and that task's own controls |
 
 `n000b/mock.css` and `n000b/mock.js` are shared by the three ingest screens;
 `pane-exploration/` has its own, because it is a different shell.
@@ -55,11 +59,12 @@ Not a parallel token layer, not a bespoke CSS framework. **Why:** a mockup that
 invents its own look hides exactly the problems we want to find — and the
 library's constraints are part of what is being evaluated. **Cost:** the
 library's typography (accent-coloured headings) and component look are part of
-the picture, and its gaps show up as findings. Three so far: `nui-app` cannot
+the picture, and its gaps show up as findings. Four so far: `nui-app` cannot
 fold a sidebar away at desktop width, `nui-badge` is too heavy to be a status,
-and `nui-button-container[variant="segmented"]` sets `display: inline-flex` but
+`nui-button-container[variant="segmented"]` sets `display: inline-flex` but
 never resets the base container's `width: 100%`, so it cannot sit inline in a
-head without crushing what is beside it.
+head without crushing what is beside it, and `nui-doc-studio` has no way to
+apply an operation to a node — only `load` and `serialize`.
 
 ### The mockup never styles a NUI component
 
@@ -229,6 +234,15 @@ always states what moved and what did not.
 **Cost:** one proposal at a time, on one file. A revision is a number on the
 file, not a history you can browse.
 
+**What is real and what is not:** the surface is the real editor —
+`nui-doc-studio`, reduced by closing its rail and inspector. You can type in it,
+and edits survive a tab switch. But the studio exposes no way to apply an
+operation to a node: `load`, `serialize`, `undo`, `redo`, `getElement`,
+`destroy`, and nothing else. So accepting a proposal edits the serialized source
+and reloads the editor — a full regeneration behind a card that claims a
+surgical edit. That is a library gap, and it is why this mockup says so instead
+of pretending otherwise.
+
 ### The pane exploration has its own shell
 
 Not `nui-app`. **Why:** `nui-app` forces its sidebars open at desktop width and
@@ -291,6 +305,10 @@ Which ones govern which screen:
 | `ingest-02-steps.html` | `concept.md` §3 Stage 1, including the *Settled in the UI PoC* notes |
 | `ingest-03-curate.html` | `concept.md` §3 Stage 2 and §4 (the fact atom) |
 | `pane-exploration/` | `workspace-layout.md`, `native-workspace.md`, `knowledge-domains.md`, `fileserver.md` |
+| `ndeck-database.html` | `concept.md` (the *State as built* block, the storage-roots rule, the worker-isolation rule), `website/ndeck.md`, `website/ndeck-architecture.md` |
+| `ndeck-gateway.html` | `concept.md` §12 (ten concurrent users, the session and slot model), the sovereignty routing rules, `vision-overview.md` (the three workload slots) |
+| `ndeck-services.html` | `concept.md` (the *State as built* block, the shared nHttp/nLogger contract), `vision-overview.md` (the working daily prototypes) |
+| `ndeck-routing.html` | `concept.md` §2 and the sovereignty routing rules (which tasks may use which models, and what a fallback may never cross), `vision-overview.md` (the three workload slots) |
 
 Anything you find, **say so in the reply** rather than writing it down here.
 
@@ -298,6 +316,17 @@ Anything you find, **say so in the reply** rather than writing it down here.
 
 - The theme gives **every `<button>` a 2rem minimum**. Small controls need
   `min-width: 0; min-height: 0`.
+- `nui-doc-studio` reserves roughly **166px of gutter lanes** for its `+`, pencil,
+  drag and delete controls in its standalone form. The workspace editor drops
+  those lanes and its page frame, so this only bites the standalone reference.
+- **At 1280px the session dock crushes the document.** Opening the sessions dock
+  leaves the workspace pane too narrow: the text column falls to roughly 200px
+  and headings break mid-word. At 2560px there is room. This is a real workspace
+  issue, not a capture artefact — the shell has three docks and the editor needs a
+  minimum width. Not redesigned here.
+- Rebuilding a pane re-creates its editor. The text survives, because every edit
+  is written back to the serialized source — the caret and the editor's own undo
+  stack do not.
 - A flex child with only `aspect-ratio` collapses to **zero height** — give it a
   width.
 - A generated `url("…")` inside a `style=""` attribute **closes the attribute** —

@@ -9,11 +9,11 @@ nui-context-toolbar {
 	width: fit-content;
 	max-width: 100%;
 	padding: calc(var(--nui-space-eighth) * 3);
-	background-color: var(--color-base);
-	color: var(--text-color);
-	border: var(--border-thickness) solid var(--border-shade2);
+	background-color: var(--surface-pop);
+	color: var(--text-on-pop);
+	border: var(--border-thickness) solid light-dark(rgba(0, 0, 0, 0.25), var(--border-shade3));
 	border-radius: var(--border-radius3);
-	box-shadow: 0 1px 2px var(--shadow-color), 0 4px 12px var(--shadow-color);
+	box-shadow: 0 2px 6px var(--shadow-color), 0 8px 20px var(--shadow-color);
 	font-size: var(--font-size-small);
 	opacity: 0;
 	transform: translateY(var(--nui-space-quarter));
@@ -45,7 +45,7 @@ nui-context-toolbar .nct-btn {
 	padding: 0 var(--nui-space-half);
 	appearance: none;
 	background-color: transparent;
-	color: var(--text-color-dim);
+	color: var(--text-on-pop-dim);
 	border: 0;
 	border-radius: var(--border-radius2);
 	cursor: pointer;
@@ -61,22 +61,22 @@ nui-context-toolbar .nct-icon-btn {
 }
 
 nui-context-toolbar .nct-btn:hover {
-	background-color: var(--color-shade2);
-	color: var(--text-color);
+	background-color: rgba(255, 255, 255, 0.14);
+	color: var(--text-on-pop);
 }
 
 nui-context-toolbar .nct-btn[aria-pressed="true"] {
-	background-color: var(--color-shade4);
-	color: var(--text-color);
+	background-color: rgba(255, 255, 255, 0.24);
+	color: var(--text-on-pop);
 }
 
 nui-context-toolbar .nct-btn:focus-visible {
-	outline: var(--border-thickness) solid var(--text-color-dim);
+	outline: 2px solid var(--color-highlight);
 	outline-offset: var(--nui-space-eighth);
 }
 
 nui-context-toolbar .nct-btn:disabled {
-	opacity: 0.35;
+	opacity: 0.45;
 	cursor: default;
 	pointer-events: none;
 }
@@ -99,7 +99,7 @@ nui-context-toolbar .nct-seg {
 	align-items: center;
 	gap: 1px;
 	padding: var(--nui-space-eighth);
-	background-color: var(--color-shade1);
+	background-color: rgba(0, 0, 0, 0.22);
 	border-radius: var(--border-radius2);
 }
 
@@ -112,7 +112,7 @@ nui-context-toolbar .nct-sep {
 	width: 1px;
 	align-self: stretch;
 	margin: calc(var(--nui-space-eighth) * 2);
-	background-color: var(--border-shade1);
+	background-color: rgba(255, 255, 255, 0.2);
 	flex: none;
 }
 
@@ -120,9 +120,9 @@ nui-context-toolbar input {
 	min-width: 0;
 	height: 1.75rem;
 	padding: 0 var(--nui-space-half);
-	background-color: var(--color-shade1);
-	color: var(--text-color);
-	border: var(--border-thickness) solid var(--border-shade2);
+	background-color: rgba(0, 0, 0, 0.28);
+	color: var(--text-on-pop);
+	border: var(--border-thickness) solid rgba(255, 255, 255, 0.24);
 	border-radius: var(--border-radius2);
 	font: inherit;
 	font-size: var(--font-size-small);
@@ -130,7 +130,7 @@ nui-context-toolbar input {
 }
 
 nui-context-toolbar input:focus {
-	border-color: var(--text-color-dim);
+	border-color: var(--color-highlight);
 }
 
 @media (prefers-reduced-motion: reduce) {

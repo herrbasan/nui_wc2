@@ -965,6 +965,50 @@ body {
 	margin: 0 auto;
 }
 
+.ex-doc {
+	display: block;
+	min-height: 100%;
+}
+
+/* The workspace pane already supplies the boundary, so the editor drops its own
+   page frame and its reserved gutter lanes: the document keeps a readable
+   measure and a modest inset so glyphs never touch the chrome, and the controls
+   float over it on demand instead of consuming layout width.
+   `overflow: visible` on the wrapper and the host is what lets those floating
+   controls show at all — the library clips them otherwise. */
+nui-doc-studio.ex-doc {
+	overflow: visible;
+}
+
+nui-doc-studio.ex-doc .nds-canvas-wrap {
+	padding: 0;
+	margin-left: var(--nui-space-double);
+	background: none;
+	overflow: visible;
+}
+
+nui-doc-studio.ex-doc .nds-surface {
+	max-width: 864px;
+	margin: 0;
+	padding: var(--nui-space-double) 0;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+
+/* Only the persistent controls David named come off the header: undo/redo, the
+   view profiles and the diagnosis check. Everything else stays — hiding a
+   control removes the capability behind it. Undo and redo remain reachable on
+   the keyboard; the outline, source, layout and settings controls stay put, and
+   the breadcrumb dominates because it is the only labelled chip left. */
+nui-doc-studio.ex-doc .nds-topbar nui-button:has(> button[aria-label="Undo"]),
+nui-doc-studio.ex-doc .nds-topbar nui-button:has(> button[aria-label="Redo"]),
+nui-doc-studio.ex-doc .nds-topbar nui-button:has(> button.nds-diag-btn),
+nui-doc-studio.ex-doc .nds-topbar .nds-seg {
+	display: none;
+}
+
 /* A table in a narrow pane scrolls instead of crushing its columns. */
 .ex-table-scroll {
 	overflow-x: auto;
@@ -1188,6 +1232,11 @@ body {
 .ex-session-row__activity {
 	font-size: var(--font-size-xsmall);
 	color: var(--text-color-dim);
+	min-width: 0;
+
+	/* The UA sheet gives buttons nowrap, and this row is a button. */
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 /* The one row that wants you does not get a colour — it gets weight. */

@@ -14,9 +14,9 @@
 <body>
 
 <!--
-	Six screens, two subjects. Built on the NUI library; the invented controls are
-	the ones the library does not have yet. Every screen is static — nothing here
-	reads or writes anything.
+	Three subjects. Built on the NUI library; the invented controls are the ones the
+	library does not have yet. Every screen is static — nothing here reads or writes
+	anything.
 -->
 
 <div class="mk-top">
@@ -30,7 +30,7 @@
 
 <main class="mk-index">
 	<h1>Mockups</h1>
-	<p class="lead">The document ingest, and the workspace it lands in. At rest every screen is content; controls arrive with the thing they act on.</p>
+	<p class="lead">The document ingest, the workspace it lands in, and the control plane that runs it. At rest every screen is content; controls arrive with the thing they act on.</p>
 
 	<h2>Ingest</h2>
 	<ul class="mk-index__list">
@@ -60,6 +60,28 @@
 			<a class="mk-index__link" href="pane-exploration/index.html">
 				<span class="mk-index__name">Session and panes</span>
 				<span class="mk-index__what">Two docks that fold, panes with tabs, a file browser over the spaces the session can reach, and the chat. Switch sessions and everything changes.</span>
+			</a>
+		</li>
+	</ul>
+
+	<h2>Control plane</h2>
+	<ul class="mk-index__list">
+		<li>
+			<a class="mk-index__link" href="ndeck-database.html">
+				<span class="mk-index__name">nDeck · Database</span>
+				<span class="mk-index__what">Stored work, both engines, storage, and whether backfill indexing is running.</span>
+			</a>
+		</li>
+		<li>
+			<a class="mk-index__link" href="ndeck-gateway.html">
+				<span class="mk-index__name">nDeck · Gateway</span>
+				<span class="mk-index__what">Active sessions and what each one is running. Task routing is one layer down from here.</span>
+			</a>
+		</li>
+		<li>
+			<a class="mk-index__link" href="ndeck-services.html">
+				<span class="mk-index__name">nDeck · Services</span>
+				<span class="mk-index__what">Every service with what it does, its state, and its own pause and restart controls.</span>
 			</a>
 		</li>
 	</ul>

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>n000b — nDeck · services</title>
+	<link rel="icon" href="data:,">
+
+	<link rel="stylesheet" href="../../NUI/css/nui-theme.css">
+	<link rel="stylesheet" href="mock.css">
+	<link rel="stylesheet" href="ndeck.css">
+	<script type="module" src="mock.js"></script>
+	<script type="module" src="ndeck-services.js"></script>
+</head>
+<body>
+
+<!--
+	nDeck control plane, Services. One of three peer pages; Database and Gateway
+	are the other two, and the rail moves between them.
+
+	Every service is independently managed: pause and play change its state, and a
+	restart shows a brief transitional state before it runs again. The state is the
+	library's own nui-badge in its dot-only form — a bare dot, no shell, no text —
+	and hovering or focusing it says what it means.
+-->
+
+<script type="application/json" id="nd-rail">
+[
+	{ "label": "Database", "href": "ndeck-database.html", "icon": "database" },
+	{ "label": "Gateway", "href": "ndeck-gateway.html", "icon": "cognition" },
+	{ "label": "Services", "href": "ndeck-services.html", "icon": "layers" },
+	{ "separator": true },
+	{ "label": "All mockups", "href": "index.html", "icon": "grid_on" }
+]
+</script>
+
+<nui-app sidebar-width="18rem" content-width="72rem" content-min-width="34rem">
+	<nui-skip-links></nui-skip-links>
+
+	<nui-app-header>
+		<header class="nd-top">
+			<div slot="left">
+				<a class="mk-wordmark" href="index.html" title="All mockups">n<strong>000</strong>b</a>
+				<span class="mk-product">nDeck</span>
+			</div>
+
+			<div slot="right">
+				<span class="nd-demo">Demo</span>
+				<nui-button variant="icon">
+					<button type="button" data-action="toggle-theme" aria-label="Toggle color scheme">
+						<nui-icon name="brightness"></nui-icon>
+					</button>
+				</nui-button>
+			</div>
+		</header>
+	</nui-app-header>
+
+	<nui-sidebar behavior="primary">
+		<div class="mk-rail nd-rail">
+			<nui-link-list mode="fold" data-mk-tree="nd-rail"></nui-link-list>
+		</div>
+	</nui-sidebar>
+
+	<nui-content>
+		<nui-main>
+			<nui-page>
+
+				<header class="nd-head">
+					<h1>Services</h1>
+					<nui-button variant="outline">
+						<button type="button" data-mk-say="Mockup — adding a service is not wired"><nui-icon name="add" decorative></nui-icon>Add service</button>
+					</nui-button>
+				</header>
+
+				<ul class="nd-services">
+
+					<li class="nd-service" data-service="nMedia">
+						<span class="nd-service__name">nMedia</span>
+						<span class="nd-service__dot nd-dot" id="st-nmedia" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+						<nui-tooltip for="st-nmedia" data-role="state">Running</nui-tooltip>
+						<span class="nd-service__desc">Image, audio and video processing</span>
+						<span class="nd-service__acts">
+							<nui-button variant="icon">
+								<button type="button" id="pp-nmedia" data-role="toggle" aria-label="Pause nMedia"><nui-icon name="pause" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="pp-nmedia" data-role="toggle">Pause nMedia</nui-tooltip>
+							<nui-button variant="icon">
+								<button type="button" id="rs-nmedia" data-role="restart" aria-label="Restart nMedia"><nui-icon name="sync" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="rs-nmedia" data-role="restart">Restart nMedia</nui-tooltip>
+						</span>
+					</li>
+
+					<li class="nd-service" data-service="nConvert">
+						<span class="nd-service__name">nConvert</span>
+						<span class="nd-service__dot nd-dot" id="st-nconvert" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+						<nui-tooltip for="st-nconvert" data-role="state">Running</nui-tooltip>
+						<span class="nd-service__desc">Documents to Markdown, in isolated workers</span>
+						<span class="nd-service__acts">
+							<nui-button variant="icon">
+								<button type="button" id="pp-nconvert" data-role="toggle" aria-label="Pause nConvert"><nui-icon name="pause" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="pp-nconvert" data-role="toggle">Pause nConvert</nui-tooltip>
+							<nui-button variant="icon">
+								<button type="button" id="rs-nconvert" data-role="restart" aria-label="Restart nConvert"><nui-icon name="sync" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="rs-nconvert" data-role="restart">Restart nConvert</nui-tooltip>
+						</span>
+					</li>
+
+					<li class="nd-service" data-service="nCharts">
+						<span class="nd-service__name">nCharts</span>
+						<span class="nd-service__dot nd-dot" id="st-ncharts" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+						<nui-tooltip for="st-ncharts" data-role="state">Running</nui-tooltip>
+						<span class="nd-service__desc">Semantic SVG diagrams</span>
+						<span class="nd-service__acts">
+							<nui-button variant="icon">
+								<button type="button" id="pp-ncharts" data-role="toggle" aria-label="Pause nCharts"><nui-icon name="pause" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="pp-ncharts" data-role="toggle">Pause nCharts</nui-tooltip>
+							<nui-button variant="icon">
+								<button type="button" id="rs-ncharts" data-role="restart" aria-label="Restart nCharts"><nui-icon name="sync" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="rs-ncharts" data-role="restart">Restart nCharts</nui-tooltip>
+						</span>
+					</li>
+
+					<li class="nd-service" data-service="nSpeech">
+						<span class="nd-service__name">nSpeech</span>
+						<span class="nd-service__dot nd-dot" id="st-nspeech" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+						<nui-tooltip for="st-nspeech" data-role="state">Running</nui-tooltip>
+						<span class="nd-service__desc">Text to speech</span>
+						<span class="nd-service__acts">
+							<nui-button variant="icon">
+								<button type="button" id="pp-nspeech" data-role="toggle" aria-label="Pause nSpeech"><nui-icon name="pause" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="pp-nspeech" data-role="toggle">Pause nSpeech</nui-tooltip>
+							<nui-button variant="icon">
+								<button type="button" id="rs-nspeech" data-role="restart" aria-label="Restart nSpeech"><nui-icon name="sync" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="rs-nspeech" data-role="restart">Restart nSpeech</nui-tooltip>
+						</span>
+					</li>
+
+					<li class="nd-service" data-service="nPort">
+						<span class="nd-service__name">nPort</span>
+						<span class="nd-service__dot nd-dot" id="st-nport" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+						<nui-tooltip for="st-nport" data-role="state">Running</nui-tooltip>
+						<span class="nd-service__desc">TLS and authentication edge</span>
+						<span class="nd-service__acts">
+							<nui-button variant="icon">
+								<button type="button" id="pp-nport" data-role="toggle" aria-label="Pause nPort"><nui-icon name="pause" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="pp-nport" data-role="toggle">Pause nPort</nui-tooltip>
+							<nui-button variant="icon">
+								<button type="button" id="rs-nport" data-role="restart" aria-label="Restart nPort"><nui-icon name="sync" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="rs-nport" data-role="restart">Restart nPort</nui-tooltip>
+						</span>
+					</li>
+
+					<li class="nd-service" data-service="Browser">
+						<span class="nd-service__name">Browser</span>
+						<span class="nd-service__dot nd-dot" id="st-browser" tabindex="0" role="img" aria-label="Running"><nui-badge status="online" dot></nui-badge></span>
+						<nui-tooltip for="st-browser" data-role="state">Running</nui-tooltip>
+						<span class="nd-service__desc">Web automation, fetch and research</span>
+						<span class="nd-service__acts">
+							<nui-button variant="icon">
+								<button type="button" id="pp-browser" data-role="toggle" aria-label="Pause Browser"><nui-icon name="pause" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="pp-browser" data-role="toggle">Pause Browser</nui-tooltip>
+							<nui-button variant="icon">
+								<button type="button" id="rs-browser" data-role="restart" aria-label="Restart Browser"><nui-icon name="sync" decorative></nui-icon></button>
+							</nui-button>
+							<nui-tooltip for="rs-browser" data-role="restart">Restart Browser</nui-tooltip>
+						</span>
+					</li>
+
+				</ul>
+
+				<!-- State changes are announced here and nowhere else: the dot is the
+				     only place a service's state is shown. -->
+				<div class="mk-sr" id="nd-announce" aria-live="polite" aria-atomic="true"></div>
+
+			</nui-page>
+		</nui-main>
+	</nui-content>
+</nui-app>
+
+</body>
+</html>
