@@ -173,9 +173,11 @@ for (const mode of ['light', 'dark']) {
 	});
 }
 
-test('core shell and floating chrome bind to semantic surface tokens', () => {
+test('core shell, dialog chrome, and floating chrome bind to semantic surface tokens', () => {
 	assert.match(themeCss, /body\s*\{[^}]*background:\s*var\(--surface-canvas\)/);
 	assert.match(themeCss, /nui-app-header[^}]*background:\s*var\(--surface-chrome\)/);
+	assert.match(themeCss, /nui-dialog\[mode="page"\] dialog > header\s*\{[^}]*background-color:\s*var\(--surface-canvas\)/);
+	assert.match(themeCss, /nui-dialog\[mode="page"\] dialog > footer\s*\{[^}]*background-color:\s*var\(--surface-canvas\)/);
 	assert.match(themeCss, /nui-accordion\s+\.accordion-content\s*\{[^}]*background:\s*var\(--surface-well\)/);
 	assert.match(themeCss, /nui-popover\s*\{[^}]*background-color:\s*var\(--surface-float\)/);
 	assert.match(toolbarCss, /nui-context-toolbar\s*\{[^}]*background-color:\s*var\(--surface-pop\)/);

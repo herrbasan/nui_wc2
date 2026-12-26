@@ -11,8 +11,8 @@ Why semantic roles exist: **elevation flips polarity between light and dark them
 | Tier | Token | Light | Dark | Use for |
 |------|-------|-------|------|---------|
 | **L-1 · Inlaid Well** | `--surface-well` | `255` (`--color-base`) | `20` (`--color-base`) | `nui-accordion .accordion-content`, `nui-file-tree`, `nui-file-list`, `nui-code`, editor sheets, checkbox/radio wells |
-| **L0 · Page Canvas** | `--surface-canvas` | `240` (`--color-shade2`) | `30` (`--color-shade1`) | `body` page ground. **Apps must not override `body` background.** |
-| **L+1 · Raised Container** | `--surface-raised` | `250` (`--color-shade1`) | `40` (`--color-shade2`) | `nui-card`, `nui-dialog`, `nui-sidebar`, `nui-accordion details` header, callouts |
+| **L0 · Page Canvas** | `--surface-canvas` | `240` (`--color-shade2`) | `30` (`--color-shade1`) | `body` page ground and page-dialog header/footer. **Apps must not override `body` background.** |
+| **L+1 · Raised Container** | `--surface-raised` | `250` (`--color-shade1`) | `40` (`--color-shade2`) | `nui-card`, `nui-dialog` body, `nui-sidebar`, `nui-accordion details` header, callouts |
 | **L+1 · Shell Chrome** | `--surface-chrome` | `100` (`--color-shade6`) | `40` (`--color-shade2`) | `nui-app-header` — dark-slate bar that pops against light pages and sits above dark canvases (pair with `--text-on-chrome`) |
 | **L+2 · Floating Surface** | `--surface-float` | `255` (`--color-base`) | `rgb(50, 50, 50)` | `nui-context-menu` / `.nui-menu-dropdown`, `nui-popover`, `.nui-select-popup` — strictly brighter than L0 and L+1 in both modes, paired with `--border-shade3` and shadow |
 | **L+3 · High-Contrast Pop** | `--surface-pop` | `60` (`--color-shade8`) | `60` (`--color-shade3`) | `nui-tooltip`, `nui-context-toolbar` — guaranteed to pop over L0, L-1 (white sheets), and L+1 alike. Pair with `--text-on-pop` and `--text-on-pop-dim` |

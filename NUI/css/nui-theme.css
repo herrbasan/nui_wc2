@@ -2348,7 +2348,7 @@ nui-dialog[mode="page"] dialog {
 nui-dialog[mode="page"] dialog > header {
 	flex-shrink: 0;
 	padding: var(--nui-space) var(--nui-space-double);
-	background-color: var(--color-shade2);
+	background-color: var(--surface-canvas);
 	border-bottom: var(--border-thickness) solid var(--border-shade2);
 	display: flex;
 	justify-content: space-between;
@@ -2380,7 +2380,7 @@ nui-dialog[mode="page"] dialog > footer {
 	flex-shrink: 0;
 	padding: var(--nui-space) var(--nui-space-double);
 	border-top: var(--border-thickness) solid var(--border-shade2);
-	background-color: var(--color-shade2);
+	background-color: var(--surface-canvas);
 }
 
 /* Non-modal dialogs need fixed positioning (modal dialogs use top-layer) */

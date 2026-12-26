@@ -167,6 +167,8 @@ For fully custom layouts, define the dialog in HTML.
 | `<main>` | Everything you authored inside `<nui-dialog>`. Scrolls by default. |
 | `<footer>` | One `<nui-button>` per entry in `data-buttons`. Each closes the dialog with its `value`. |
 
+The dialog body uses `--surface-raised`; the generated header and footer use `--surface-canvas`, keeping those regions visually distinct in both light and dark modes. Text inherits the normal foreground tokens.
+
 ### ⚠️ The inner `<dialog>` must be absent
 
 Page mode is built **only when there is no inner `<dialog>`**. The entire page-mode branch lives inside `if (!dialog)`:
