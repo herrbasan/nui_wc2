@@ -4107,6 +4107,304 @@ nui.registerPage('experiments/doc-studio', {
 	}
 });
 
+nui.registerPage('experiments/canvas-studio', {
+	html: 'experiments/canvas-studio.html',
+	async init(element, params, nui) {
+		// Stylesheets are separate concerns from the element module: the module
+		// defines the custom element, these files paint it.
+		const ensureStylesheet = (href, flag) => {
+			if (document.querySelector('link[' + flag + ']')) return;
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = href;
+			link.setAttribute(flag, '');
+			document.head.appendChild(link);
+		};
+		ensureStylesheet('../NUI/css/modules/nui-context-toolbar.css', 'data-context-toolbar-css');
+		ensureStylesheet('../NUI/css/modules/nui-canvas-studio.css', 'data-canvas-studio-css');
+
+		// The shared Markdown renderer refuses `data:` destinations. Inline SVG backdrops
+		// and FileReader image uploads are data URLs authored by this page, so vouch for
+		// the image MIME families only — every other refused scheme stays refused.
+		nui.util.setMarkdownMediaTrust((raw) => (
+			/^data:image\/(?:svg\+xml|png|jpe?g|webp|gif)[;,]/i.test(raw) ? raw : null
+		));
+
+		if (!customElements.get('nui-canvas-studio')) {
+			await import('../../NUI/lib/modules/nui-canvas-studio.js');
+		}
+		await customElements.whenDefined('nui-canvas-studio');
+
+		const studio = element.querySelector('#cs-main');
+		const sampleSelect = element.querySelector('#cs-sample select');
+		const copyButton = element.querySelector('#cs-copy');
+		const mdCode = element.querySelector('#cs-md code');
+		const log = element.querySelector('#cs-log');
+
+		// encodeURIComponent leaves `(` and `)` alone — an SVG `url(#id)` reference would end
+		// the Markdown image destination early and the renderer would print the line as text.
+		const svgUrl = (svg) => 'data:image/svg+xml,' + encodeURIComponent(svg.replace(/\s+/g, ' ').trim())
+			.replace(/\(/g, '%28')
+			.replace(/\)/g, '%29');
+
+		const DECK_BACKDROP = svgUrl([
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1778 1000" preserveAspectRatio="xMidYMid slice">',
+			'<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">',
+			'<stop offset="0" stop-color="#1e1b4b"/><stop offset="0.55" stop-color="#312e81"/><stop offset="1" stop-color="#4c1d95"/>',
+			'</linearGradient></defs>',
+			'<rect width="1778" height="1000" fill="url(#bg)"/>',
+			'<circle cx="1420" cy="210" r="380" fill="#6366f1" opacity="0.35"/>',
+			'<circle cx="1620" cy="760" r="300" fill="#a855f7" opacity="0.28"/>',
+			'<path d="M980 1000 L1330 380 L1680 1000 Z" fill="#818cf8" opacity="0.22"/>',
+			'<rect x="1010" y="120" width="220" height="220" rx="48" fill="none" stroke="#c7d2fe" stroke-width="4" opacity="0.5" transform="rotate(18 1120 230)"/>',
+			'</svg>'
+		].join(''));
+
+		const DECK_CHART = svgUrl([
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 320">',
+			'<g fill="#6366f1">',
+			'<rect x="40" y="170" width="48" height="110" rx="8"/>',
+			'<rect x="130" y="120" width="48" height="160" rx="8"/>',
+			'<rect x="220" y="80" width="48" height="200" rx="8"/>',
+			'<rect x="310" y="50" width="48" height="230" rx="8"/>',
+			'</g>',
+			'<g fill="#c7d2fe">',
+			'<rect x="94" y="210" width="24" height="70" rx="6"/>',
+			'<rect x="184" y="170" width="24" height="110" rx="6"/>',
+			'<rect x="274" y="140" width="24" height="140" rx="6"/>',
+			'<rect x="364" y="100" width="24" height="180" rx="6"/>',
+			'</g>',
+			'<line x1="20" y1="282" x2="500" y2="282" stroke="#9ca3af" stroke-width="3"/>',
+			'</svg>'
+		].join(''));
+
+		const SPLIT_BACKDROP = svgUrl([
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1778 1000" preserveAspectRatio="xMidYMid slice">',
+			'<rect width="960" height="1000" fill="#1e1b4b"/>',
+			'<rect x="960" width="818" height="1000" fill="#0f172a"/>',
+			'<circle cx="480" cy="520" r="300" fill="#4f46e5" opacity="0.45"/>',
+			'<circle cx="820" cy="220" r="180" fill="#818cf8" opacity="0.3"/>',
+			'<path d="M0 1000 L480 360 L960 1000 Z" fill="#3730a3" opacity="0.55"/>',
+			'<rect x="1080" y="120" width="560" height="260" rx="36" fill="#312e81" opacity="0.5"/>',
+			'<rect x="1080" y="680" width="460" height="200" rx="36" fill="#1e293b" opacity="0.7"/>',
+			'</svg>'
+		].join(''));
+
+		const ROADMAP_STRIP = svgUrl([
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 160">',
+			'<line x1="40" y1="70" x2="820" y2="70" stroke="#6366f1" stroke-width="6" stroke-linecap="round" opacity="0.4"/>',
+			'<circle cx="80" cy="70" r="22" fill="#6366f1"/>',
+			'<circle cx="300" cy="70" r="18" fill="#818cf8"/>',
+			'<circle cx="520" cy="70" r="18" fill="#a78bfa"/>',
+			'<circle cx="760" cy="70" r="22" fill="#4f46e5"/>',
+			'<rect x="44" y="116" width="120" height="10" rx="5" fill="#c7d2fe"/>',
+			'<rect x="264" y="116" width="120" height="10" rx="5" fill="#c7d2fe"/>',
+			'<rect x="484" y="116" width="120" height="10" rx="5" fill="#c7d2fe"/>',
+			'<rect x="700" y="116" width="120" height="10" rx="5" fill="#c7d2fe"/>',
+			'</svg>'
+		].join(''));
+
+		const SAMPLES = {
+			deck: `---
+title: "Canvas Studio Deck"
+surface: 16:9 landscape
+---
+
+<!-- mb:section data:surface="16:9 landscape" -->
+
+<!-- mb:block data:box=[0,0,1778,1000] data:z=1 data:lock=true data:fill=none data:radius=none data:pad=none data:mode=dark data:fit=cover -->
+![Indigo geometric backdrop](${DECK_BACKDROP})
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[96,88,540,72] data:z=2 data:fill=accent data:radius=pill data:pad=sm data:align=center data:valign=center -->
+**DESIGN SYSTEMS** · 2027
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[96,210,1120,320] data:z=2 data:fill=none data:pad=none -->
+# Editorial Cover
+
+A ratio-native slide built directly on the canvas — no CSS, just boxes.
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[96,576,680,352] data:z=2 data:fill=scrim data:border=subtle data:shadow=md data:radius=lg data:pad=lg data:mode=dark -->
+### Built on MD-Blocks
+
+Every box is Markdown. Drag, snap, resize — then copy the serialized source.
+<!-- mb:/block -->
+
+---
+
+<!-- mb:section data:surface="16:9 landscape" -->
+
+<!-- mb:block data:box=[96,48,1200,140] data:z=1 data:fill=none data:pad=sm -->
+# Bento Executive Dashboard
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[96,220,480,230] data:z=1 data:fill=subtle data:border=subtle data:radius=md data:pad=md -->
+# $4.2M
+
+**ARR** · +38% year over year
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[640,220,480,230] data:z=1 data:fill=subtle data:border=subtle data:radius=md data:pad=md -->
+# 1,284
+
+**Active teams** · +21% quarter over quarter
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[1184,220,480,230] data:z=1 data:fill=subtle data:border=subtle data:radius=md data:pad=md -->
+# 97.4%
+
+**Gross retention** · best in class
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[96,500,900,420] data:z=1 data:fill=card data:border=subtle data:radius=md data:pad=sm -->
+| Segment | FY26 | FY27 | Growth |
+| --- | --- | --- | --- |
+| Enterprise | $1.9M | $2.7M | +42% |
+| Mid-market | $1.4M | $1.9M | +36% |
+| Self-serve | $0.5M | $0.7M | +40% |
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[1040,500,640,420] data:z=1 data:fill=card data:border=subtle data:radius=md data:pad=md -->
+![Quarterly throughput bars](${DECK_CHART})
+<!-- mb:/block -->
+
+---
+
+<!-- mb:section data:surface="16:9 landscape" -->
+
+<!-- mb:block data:box=[0,0,1778,1000] data:z=1 data:lock=true data:fill=none data:radius=none data:pad=none data:mode=dark data:fit=cover -->
+![Layered split backdrop](${SPLIT_BACKDROP})
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[1020,120,360,64] data:z=2 data:fill=accent data:radius=pill data:pad=sm data:align=center data:valign=center -->
+**LAYERED SPLIT**
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[1020,210,660,240] data:z=2 data:fill=none data:pad=none -->
+# Overlap with intent
+
+Scrim quote floats above the panel artwork.
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[760,500,800,260] data:z=5 data:fill=scrim data:border=subtle data:shadow=md data:radius=lg data:pad=lg data:mode=dark -->
+> “Boxes are not layout guesses — they are the serialized truth.”
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[1020,820,660,100] data:z=2 data:fill=none data:pad=sm -->
+— Design Systems Review
+<!-- mb:/block -->
+`,
+			a4: `---
+title: "Executive Brief"
+surface: a4 portrait
+---
+
+<!-- mb:section data:surface="a4 portrait" -->
+
+<!-- mb:block data:box=[0,0,1000,220] data:z=1 data:fill=accent data:radius=none data:pad=lg data:align=start data:valign=center -->
+### Executive Brief
+
+Strategy · Operations · FY2027
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[60,280,272,190] data:z=1 data:fill=subtle data:border=subtle data:radius=md data:pad=md data:align=center data:valign=center -->
+# $4.2M
+
+ARR
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[364,280,272,190] data:z=1 data:fill=subtle data:border=subtle data:radius=md data:pad=md data:align=center data:valign=center -->
+# 98%
+
+Renewal rate
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[668,280,272,190] data:z=1 data:fill=subtle data:border=subtle data:radius=md data:pad=md data:align=center data:valign=center -->
+# 12 wks
+
+Time to value
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[60,530,580,420] data:z=1 data:fill=card data:border=subtle data:shadow=sm data:radius=md data:pad=lg -->
+## Key Findings
+
+- Enterprise renewals closed **9% ahead** of plan.
+- Time to value fell from 18 to 12 weeks.
+- Self-serve conversion holds at 4.1%.
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[672,530,268,420] data:z=1 data:fill=accent data:radius=md data:pad=md data:mode=dark -->
+### Decision
+
+Approve the **platform investment** for FY2027.
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[60,990,880,260] data:z=1 data:fill=card data:border=subtle data:radius=md data:pad=sm -->
+| Milestone | Quarter | Status |
+| --- | --- | --- |
+| Pilot rollout | Q1 | On track |
+| Enterprise GA | Q2 | Planned |
+| Self-serve v2 | Q3 | Planned |
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[60,1260,880,120] data:z=1 data:fill=none data:pad=none -->
+![Roadmap milestones](${ROADMAP_STRIP})
+<!-- mb:/block -->
+`,
+			blank: '---\ntitle: Untitled Deck\nsurface: 16:9 landscape\n---\n\n<!-- mb:section data:surface="16:9 landscape" -->\n'
+		};
+
+		const SAMPLE_LABELS = {
+			deck: '3-Slide Presentation',
+			a4: 'Executive Brief',
+			blank: 'Blank Slide'
+		};
+
+		function renderMarkdown() {
+			if (mdCode) mdCode.textContent = studio.serialize();
+		}
+
+		function loadSample(key) {
+			const source = SAMPLES[key];
+			if (source === undefined) throw new RangeError('canvas-studio: unknown sample "' + key + '"');
+			studio.load(source);
+			renderMarkdown();
+			if (log) {
+				const pages = studio.getPageCount();
+				log.textContent = 'Loaded ' + SAMPLE_LABELS[key] + ' — ' + pages + ' page' + (pages === 1 ? '' : 's') + '.';
+			}
+		}
+
+		// `nui-change` is the generic page-level signal; the studio's own event carries
+		// page counts. Both refresh the source drawer so the demo never shows stale text.
+		const onStudioChange = () => {
+			renderMarkdown();
+			if (log) {
+				const pages = studio.getPageCount();
+				log.textContent = 'Canvas changed — ' + pages + ' page' + (pages === 1 ? '' : 's') + ', ' + studio.serialize().length + ' characters.';
+			}
+		};
+		studio.addEventListener('nui-canvas-studio-change', onStudioChange);
+		studio.addEventListener('nui-change', onStudioChange);
+
+		sampleSelect.addEventListener('change', () => loadSample(sampleSelect.value));
+
+		copyButton.addEventListener('nui-click', async () => {
+			const markdown = studio.serialize();
+			try {
+				await navigator.clipboard.writeText(markdown);
+				if (log) log.textContent = 'Copied ' + markdown.length + ' characters to the clipboard.';
+			} catch (error) {
+				if (log) log.textContent = 'Clipboard unavailable: ' + error.message;
+			}
+		});
+
+		loadSample('deck');
+	}
+});
+
 // ── Documentation ──
 
 nui.registerPage('documentation/cheatsheet', {

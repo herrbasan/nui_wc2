@@ -1276,6 +1276,59 @@ background: var(--color-shade2);
 }
 
 /* ==========================================================================
+   Page: Canvas Studio (experiments/canvas-studio)
+   Page chrome only — the studio component styles live in
+   NUI/css/modules/nui-canvas-studio.css.
+   ========================================================================== */
+
+.content-page.page-canvas-studio {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	overflow: hidden;
+}
+
+.content-page.page-canvas-studio > .cs-workspace {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	padding: 0;
+}
+
+.page-canvas-studio .cs-toolbar {
+	flex: none;
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+	background: var(--color-shade1);
+}
+
+.page-canvas-studio .cs-toolbar nui-form-row {
+	align-items: center;
+}
+
+.page-canvas-studio .cs-stage {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+	margin: 0;
+}
+
+.page-canvas-studio .cs-stage nui-canvas-studio {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	height: 100%;
+	border: 0;
+	border-radius: 0;
+}
+
+.page-canvas-studio #cs-status[status="online"] {
+	color: var(--palette-activate);
+	border-color: color-mix(in srgb, var(--palette-activate) 35%, transparent);
+}
+
+/* ==========================================================================
    Page: Visual Cheatsheet
    ========================================================================== */
 

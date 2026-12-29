@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NUI — nui-canvas-studio surfaces, boxes, gestures, round-trip</title>
+<link rel="stylesheet" href="../NUI/css/nui-theme.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-context-toolbar.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-canvas-studio.css">
+<style>
+	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 2rem 6rem; color-scheme: dark; background: #141414; color: #e6e6e6; }
+	h1 { font-size: 1.2rem; }
+	#summary { padding: .75rem 1rem; border-radius: .5rem; margin: 1rem 0; font-weight: 600; }
+		#summary.pass { background: #17351f; color: #b7e4c7; }
+		#summary.fail { background: #3f1d1d; color: #fecaca; }
+	ul { padding-left: 1.5rem; }
+	li { margin: .35rem 0; }
+		li.pass::marker { color: #4ade80; }
+		li.fail { color: #f87171; }
+	code { background: #2a2a2a; padding: .1rem .3rem; border-radius: .25rem; }
+	/* The studio has to lay out for real (pointer maths read the surface rect), so
+	   the stage stays in flow at full size but is painted out of the reading flow. */
+	#stage { position: fixed; left: 0; top: 0; width: 1200px; height: 900px; opacity: 0; pointer-events: none; z-index: -1; overflow: hidden; }
+</style>
+</head>
+<body>
+<h1>nui-canvas-studio — surfaces, boxes, gestures, round-trip</h1>
+<p>The real component, mounted against the real stylesheets: ratio surfaces, the always-visible
+dock, page operations, drag + snap + undo/redo, 8-handle resize, honest overflow, inline editing,
+locking, grouping, the image dropzone and the full load(serialize()) round-trip. Open through the
+dev server: <code>http://127.0.0.1:5500/test/nui-canvas-studio.test.html</code></p>
+<p id="summary">running…</p>
+<ul id="results"></ul>
+<div id="stage"></div>
+
+<script type="module">
+import { nui } from '../NUI/nui.js';
+import '../NUI/lib/modules/nui-canvas-studio.js';
+import { SURFACE_VIEWBOXES, parseBoxAttr } from '../NUI/lib/modules/nui-canvas-studio.js';
+
+// Same trust seam the Playground page installs: data: image URLs (inline SVG demos and
+// FileReader uploads) are vouched for, every other refusing scheme stays refused.
+nui.util.setMarkdownMediaTrust((raw) => (
+	/^data:image\/(?:svg\+xml|png|jpe?g|webp|gif)[;,]/i.test(raw) ? raw : null
+));
+
+const results = [];
+function check(name, fn) {
+	try {
+		const problem = fn();
+		if (problem) { results.push({ name, ok: false, detail: problem }); return; }
+		results.push({ name, ok: true, detail: '' });
+	} catch (err) {
+		results.push({ name, ok: false, detail: err && err.message ? err.message : String(err) });
+	}
+}
+
+const stage = document.getElementById('stage');
+let activeHost = null;
+
+function mount(markdown, { resetHistory = true } = {}) {
+	if (activeHost) activeHost.remove();
+	const host = document.createElement('nui-canvas-studio');
+	stage.appendChild(host);
+	host.load(markdown, { resetHistory });
+	activeHost = host;
+	return host;
+}
+
+function pointer(type, target, x, y, init = {}) {
+	return target.dispatchEvent(new PointerEvent(type, {
+		bubbles: true,
+		cancelable: true,
+		composed: true,
+		clientX: x,
+		clientY: y,
+		button: 0,
+		buttons: type === 'pointerup' ? 0 : 1,
+		pointerId: 1,
+		isPrimary: true,
+		...init
+	}));
+}
+
+function pxForUnits(host, units, axis = 'x') {
+	const rect = host.querySelector('.ncs-surface').getBoundingClientRect();
+	const viewBox = host.viewBox();
+	return units * (axis === 'x' ? rect.width / viewBox.w : rect.height / viewBox.h);
+}
+
+function clickBox(host, boxEl, init = {}) {
+	const rect = boxEl.getBoundingClientRect();
+	const x = rect.left + Math.min(rect.width / 2, 12);
+	const y = rect.top + Math.min(rect.height / 2, 12);
+	pointer('pointerdown', boxEl, x, y, init);
+	pointer('pointerup', document, x, y, init);
+}
+
+function dragBox(host, boxEl, unitsX, unitsY, init = {}) {
+	const rect = boxEl.getBoundingClientRect();
+	const x = rect.left + Math.min(rect.width / 2, 12);
+	const y = rect.top + Math.min(rect.height / 2, 12);
+	pointer('pointerdown', boxEl, x, y, init);
+	pointer('pointermove', document, x + pxForUnits(host, unitsX, 'x'), y + pxForUnits(host, unitsY, 'y'), init);
+	pointer('pointerup', document, x + pxForUnits(host, unitsX, 'x'), y + pxForUnits(host, unitsY, 'y'), init);
+}
+
+const BLANK = [
+	'---',
+	'title: Untitled Deck',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	''
+].join('\n');
+
+const ONE_PAGE = [
+	'---',
+	'title: "Paged"',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	'',
+	'<!-- mb:block data:box=[100,100,400,200] -->',
+	'## Page one',
+	'<!-- mb:/block -->',
+	''
+].join('\n');
+
+const ONE_BOX = [
+	'---',
+	'title: "Single Box"',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	'',
+	'<!-- mb:block data:box=[300,300,400,200] data:fill=card -->',
+	'### Card Title',
+	'',
+	'Supporting copy.',
+	'<!-- mb:/block -->',
+	''
+].join('\n');
+
+const TWO_BOXES = [
+	'---',
+	'title: "Two Boxes"',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	'',
+	'<!-- mb:block data:box=[120,120,360,220] data:fill=card -->',
+	'### Alpha',
+	'<!-- mb:/block -->',
+	'',
+	'<!-- mb:block data:box=[620,360,360,220] data:fill=subtle -->',
+	'### Beta',
+	'<!-- mb:/block -->',
+	''
+].join('\n');
+
+const OVERFLOW_DOC = [
+	'---',
+	'title: "Overflow"',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	'',
+	'<!-- mb:block data:box=[80,80,420,60] -->',
+	'# Very large heading',
+	'<!-- mb:/block -->',
+	'',
+	'<!-- mb:block data:box=[80,400,1200,600] -->',
+	'Short.',
+	'<!-- mb:/block -->',
+	''
+].join('\n');
+
+const PIXEL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+const ROUNDTRIP_DOC = [
+	'---',
+	'title: "Round Trip"',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	'',
+	'<!-- mb:block data:box=[100,100,500,300] data:fill=card data:border=subtle data:shadow=md data:radius=lg data:pad=lg data:align=center data:valign=center data:mode=dark data:group=g-alpha data:lock=true -->',
+	'### Locked card',
+	'',
+	'Body text.',
+	'<!-- mb:/block -->',
+	'',
+	`<!-- mb:block data:box=[640,100,500,300] data:group=g-alpha data:fill=accent data:fit=contain preset=image -->`,
+	`![Pixel](${PIXEL_PNG})`,
+	'<!-- mb:/block -->',
+	'',
+	'---',
+	'',
+	'<!-- mb:section data:surface="a4 portrait" -->',
+	'',
+	'<!-- mb:block data:box=[80,80,800,160] data:z=3 -->',
+	'## Second page',
+	'<!-- mb:/block -->',
+	''
+].join('\n');
+
+(async () => {
+	if (document.readyState !== 'complete') {
+		await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+	}
+
+	// ── 1. surface table + box attribute parser ────────────────────────────
+
+	check('SURFACE_VIEWBOXES lists all six ratio surfaces and parseBoxAttr parses box rects', () => {
+		const expected = {
+			'16:9:landscape': [1778, 1000],
+			'16:9:portrait': [1000, 1778],
+			'a4:portrait': [1000, 1414],
+			'a4:landscape': [1414, 1000],
+			'letter:portrait': [1000, 1294],
+			'letter:landscape': [1294, 1000]
+		};
+		const keys = Object.keys(SURFACE_VIEWBOXES);
+		if (keys.length !== 6) return `expected 6 surfaces, got ${keys.length}`;
+		for (const [key, [w, h]] of Object.entries(expected)) {
+			const viewBox = SURFACE_VIEWBOXES[key];
+			if (!viewBox) return `missing surface "${key}"`;
+			if (viewBox.w !== w || viewBox.h !== h) return `${key} was ${viewBox.w}×${viewBox.h}, expected ${w}×${h}`;
+		}
+		const cases = [
+			['[10,20,30,40]', [10, 20, 30, 40]],
+			['10, 20, 30, 40', [10, 20, 30, 40]],
+			[[1.4, 2.6, 3, 4], [1, 3, 3, 4]],
+			['[10,20,30]', null],
+			['', null],
+			[null, null],
+			['[a,b,c,d]', null]
+		];
+		for (const [raw, want] of cases) {
+			const got = parseBoxAttr(raw);
+			if (JSON.stringify(got) !== JSON.stringify(want)) {
+				return `parseBoxAttr(${JSON.stringify(raw)}) → ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`;
+			}
+		}
+		return null;
+	});
+
+	// ── 2. blank start, empty hint, always-visible dock ────────────────────
+
+	check('blank start renders one page, empty-state hint, and the always-visible 6-preset dock', () => {
+		const host = mount(BLANK);
+		if (host.getPageCount() !== 1) return `page count was ${host.getPageCount()}`;
+		if (host.getActivePageIndex() !== 0) return `active page was ${host.getActivePageIndex()}`;
+		if (host.querySelectorAll('.ncs-page-card').length !== 1) return 'rail did not render one page card';
+
+		const empty = host.querySelector('.ncs-surface .ncs-empty');
+		if (!empty) return 'empty-state hint is missing on a blank page';
+		if (!empty.textContent.includes('Click any item below')) return `empty hint text was "${empty.textContent}"`;
+
+		const dock = host.querySelector('.ncs-dock');
+		if (!dock) return 'dock is missing';
+		const labels = [...dock.querySelectorAll('[data-ncs-dock]')].map(el => el.textContent.trim());
+		const wanted = ['Heading', 'Card', 'Stat', 'Quote', 'Table', 'Image'];
+		if (JSON.stringify(labels) !== JSON.stringify(wanted)) return `dock presets were ${JSON.stringify(labels)}`;
+
+		dock.querySelector('[data-ncs-dock="card"]').click();
+		if (host.state.pages[0].boxes.length !== 1) return 'dock click did not add a box';
+		if (host.querySelector('.ncs-surface .ncs-empty')) return 'empty-state hint is still visible after adding a box';
+		if (host.querySelectorAll('.ncs-surface .ncs-box').length !== 1) return 'the added box was not rendered';
+		return null;
+	});
+
+	// ── 3. page operations ─────────────────────────────────────────────────
+
+	check('addPage / duplicatePage / selectPage / deletePage update count, rail and serialized separators', () => {
+		const host = mount(ONE_PAGE);
+		const rootBreaks = () => host.serialize().split('\n').filter(line => line === '---').length;
+		const sections = () => host.serialize().split('\n').filter(line => line.startsWith('<!-- mb:section')).length;
+		if (host.getPageCount() !== 1) return `expected 1 page to start, got ${host.getPageCount()}`;
+		if (rootBreaks() !== 2) return `a one-page doc had ${rootBreaks()} root --- lines (expected 2 frontmatter fences)`;
+
+		const added = host.addPage();
+		if (added !== 1) return `addPage returned ${added}, expected 1`;
+		if (host.getPageCount() !== 2) return `page count after addPage was ${host.getPageCount()}`;
+		if (host.querySelectorAll('.ncs-page-card').length !== 2) return 'rail did not grow to 2 page cards';
+		if (host.querySelector('.ncs-page-indicator').textContent !== 'Page 2 / 2') return `indicator was "${host.querySelector('.ncs-page-indicator').textContent}"`;
+		if (sections() !== 2) return `expected 2 serialized sections, got ${sections()}`;
+		if (rootBreaks() !== 3) return `2 pages had ${rootBreaks()} root --- lines, expected 3`;
+
+		const dup = host.duplicatePage(0);
+		if (dup !== 1) return `duplicatePage(0) returned ${dup}, expected 1`;
+		if (host.getPageCount() !== 3) return `page count after duplicatePage was ${host.getPageCount()}`;
+		if (host.querySelectorAll('.ncs-page-card').length !== 3) return 'rail did not grow to 3 page cards';
+		if (host.state.pages[1].boxes.length !== 1) return 'duplicated page did not copy its box';
+		if (sections() !== 3) return `expected 3 serialized sections, got ${sections()}`;
+		if (rootBreaks() !== 4) return `3 pages had ${rootBreaks()} root --- lines, expected 4`;
+
+		host.selectPage(0);
+		if (host.getActivePageIndex() !== 0) return `selectPage(0) left active page at ${host.getActivePageIndex()}`;
+		if (host.querySelector('.ncs-page-indicator').textContent !== 'Page 1 / 3') return `indicator was "${host.querySelector('.ncs-page-indicator').textContent}"`;
+
+		const removed = host.deletePage(0);
+		if (removed !== true) return 'deletePage returned false';
+		if (host.getPageCount() !== 2) return `page count after deletePage was ${host.getPageCount()}`;
+		if (host.querySelectorAll('.ncs-page-card').length !== 2) return 'rail did not shrink to 2 page cards';
+		if (sections() !== 2) return `expected 2 serialized sections after delete, got ${sections()}`;
+		if (rootBreaks() !== 3) return `2 pages had ${rootBreaks()} root --- lines after delete, expected 3`;
+		return null;
+	});
+
+	// ── 4. surface switching ───────────────────────────────────────────────
+
+	check('setSurface("a4 portrait") updates the viewBox to 1000×1414 and serializes a4 portrait', () => {
+		const host = mount(BLANK);
+		host.setSurface('a4 portrait');
+		const viewBox = host.viewBox();
+		if (viewBox.w !== 1000 || viewBox.h !== 1414) return `viewBox was ${viewBox.w}×${viewBox.h}`;
+		const surface = host.querySelector('.ncs-surface');
+		if (surface.style.getPropertyValue('--ncs-vw').trim() !== '1000') return `--ncs-vw was "${surface.style.getPropertyValue('--ncs-vw')}"`;
+		if (surface.style.getPropertyValue('--ncs-vh').trim() !== '1414') return `--ncs-vh was "${surface.style.getPropertyValue('--ncs-vh')}"`;
+		if (host.getSurface() !== 'a4:portrait') return `getSurface() was "${host.getSurface()}"`;
+		if (host.querySelector('select[aria-label="Page surface"]').value !== 'a4:portrait') return 'surface select did not follow setSurface';
+		const markdown = host.serialize();
+		if (!markdown.includes('surface: a4 portrait')) return 'serialized frontmatter did not carry a4 portrait';
+		if (!markdown.includes('data:surface="a4 portrait"')) return 'serialized section did not carry data:surface="a4 portrait"';
+		return null;
+	});
+
+	// ── 5. drag + snap + 1-step undo/redo ──────────────────────────────────
+
+	check('dragging snaps in viewBox units and undo/redo restore and reapply in one step each', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		if (!boxEl) return 'box element not rendered';
+		// +87 units: no snap candidate within 14 of 387, so it rounds to the 20-unit grid → 380.
+		dragBox(host, boxEl, 87, 0);
+		const moved = host.state.pages[0].boxes[0].box;
+		if (moved[0] !== 380) return `x after drag was ${moved[0]}, expected snapped 380`;
+		if (moved[1] !== 300) return `y after drag was ${moved[1]}, expected 300`;
+		if (moved[2] !== 400 || moved[3] !== 200) return `size changed during move: ${moved[2]}×${moved[3]}`;
+		if (host.undoStack.length !== 1) return `drag pushed ${host.undoStack.length} history entries, expected 1`;
+
+		if (host.undo() !== true) return 'undo() returned false after a drag';
+		const restored = host.state.pages[0].boxes[0].box;
+		if (JSON.stringify(restored) !== JSON.stringify([300, 300, 400, 200])) return `one undo restored ${JSON.stringify(restored)}`;
+		if (host.undoStack.length !== 0) return `undo left ${host.undoStack.length} entries on the undo stack`;
+
+		if (host.redo() !== true) return 'redo() returned false after undo';
+		const reapplied = host.state.pages[0].boxes[0].box;
+		if (JSON.stringify(reapplied) !== JSON.stringify([380, 300, 400, 200])) return `redo restored ${JSON.stringify(reapplied)}`;
+		return null;
+	});
+
+	// ── 6. 8-handle resize + honest overflow ───────────────────────────────
+
+	check('single selection offers 8 handles and the edge-only e handle resizes width alone', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		clickBox(host, boxEl);
+		const handles = [...host.querySelectorAll('.ncs-handle')].map(el => el.getAttribute('data-ncs-handle')).sort();
+		const wanted = ['e', 'n', 'ne', 'nw', 's', 'se', 'sw', 'w'];
+		if (JSON.stringify(handles) !== JSON.stringify(wanted)) return `handles were ${JSON.stringify(handles)}`;
+		const frame = host.querySelector('.ncs-selection-box[data-ncs-id="b1"]');
+		if (!frame) return 'selection frame missing';
+
+		const handle = host.querySelector('.ncs-handle[data-ncs-handle="e"]');
+		const rect = handle.getBoundingClientRect();
+		const x = rect.left + 2;
+		const y = rect.top + 2;
+		pointer('pointerdown', handle, x, y);
+		pointer('pointermove', document, x + pxForUnits(host, 80), y);
+		pointer('pointerup', document, x + pxForUnits(host, 80), y);
+
+		const resized = host.state.pages[0].boxes[0].box;
+		if (resized[0] !== 300 || resized[1] !== 300) return `e resize moved the origin: ${JSON.stringify(resized)}`;
+		if (resized[2] !== 480) return `width after e drag was ${resized[2]}, expected 480`;
+		if (resized[3] !== 200) return `height changed during e resize: ${resized[3]}`;
+		if (host.undoStack.length !== 1) return `resize pushed ${host.undoStack.length} history entries, expected 1`;
+		return null;
+	});
+
+	check('overflow is detected honestly per box and badged on the selection frame', () => {
+		const host = mount(OVERFLOW_DOC);
+		const tight = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		const roomy = host.querySelector('.ncs-box[data-ncs-id="b2"]');
+		if (!tight || !roomy) return 'overflow test boxes did not render';
+		if (tight.getAttribute('data-ncs-overflow') !== 'true') return 'a 60-unit-high heading box was not flagged as overflowing';
+		if (roomy.hasAttribute('data-ncs-overflow')) return 'a 600-unit-high short-text box was falsely flagged as overflowing';
+		clickBox(host, tight);
+		const frame = host.querySelector('.ncs-selection-box[data-ncs-id="b1"]');
+		if (!frame) return 'selection frame missing for the overflowing box';
+		if (!frame.querySelector('.ncs-overflow-badge')) return 'selection frame did not show the overflow badge';
+		clickBox(host, roomy);
+		const roomyFrame = host.querySelector('.ncs-selection-box[data-ncs-id="b2"]');
+		if (!roomyFrame) return 'selection frame missing for the roomy box';
+		if (roomyFrame.querySelector('.ncs-overflow-badge')) return 'the roomy box frame showed an overflow badge';
+		return null;
+	});
+
+	// ── 7. inline editing + Escape commit ──────────────────────────────────
+
+	check('double-click enters inline editing and Escape commits via domToMarkdown', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		const body = boxEl.querySelector('.ncs-box-body');
+		clickBox(host, boxEl);
+		const rect = body.getBoundingClientRect();
+		body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 8 }));
+		if (host.editingId !== 'b1') return `editingId was ${host.editingId} after double-click`;
+		if (body.getAttribute('contenteditable') !== 'true') return 'box body is not contenteditable while editing';
+		if (boxEl.getAttribute('data-ncs-editing') !== 'true') return 'box element lacks data-ncs-editing';
+
+		body.innerHTML = '<h3>Edited Title</h3><p>Fresh body copy.</p>';
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+		if (host.editingId !== null) return `editingId was ${host.editingId} after Escape`;
+		if (body.hasAttribute('contenteditable')) return 'contenteditable survived the Escape commit';
+		const markdown = host.state.pages[0].boxes[0].markdown;
+		if (markdown !== '### Edited Title\n\nFresh body copy.') return `committed markdown was ${JSON.stringify(markdown)}`;
+		const serialized = host.serialize();
+		if (!serialized.includes('### Edited Title')) return 'serialize() lacks the edited heading';
+		if (!serialized.includes('Fresh body copy.')) return 'serialize() lacks the edited body';
+		return null;
+	});
+
+	// ── 8. locking ─────────────────────────────────────────────────────────
+
+	check('locking blocks drag and edit, offers Unlock, and unlocking clears data:lock from serialize()', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		clickBox(host, boxEl);
+		const lockButton = host.querySelector('.ncs-pill button[aria-label="Lock this box"]');
+		if (!lockButton) return 'pill did not offer a lock button';
+		lockButton.click();
+
+		if (host.state.pages[0].boxes[0].lock !== true) return 'lock button did not set lock=true';
+		if (host.querySelector('.ncs-box[data-ncs-id="b1"]').getAttribute('data-lock') !== 'true') return 'box element lacks data-lock';
+		if (!host.querySelector('.ncs-selection-box.is-locked')) return 'locked selection frame is not marked is-locked';
+		if (!host.querySelector('.ncs-lock-badge')) return 'locked selection frame lacks the lock badge';
+		if (host.querySelector('.ncs-handle')) return 'locked box still exposes resize handles';
+		if (!host.serialize().includes('data:lock=true')) return 'serialize() lacks data:lock=true';
+
+		const lockedEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		dragBox(host, lockedEl, 120, 40);
+		const afterDrag = host.state.pages[0].boxes[0].box;
+		if (JSON.stringify(afterDrag) !== JSON.stringify([300, 300, 400, 200])) return `locked box moved to ${JSON.stringify(afterDrag)}`;
+
+		const body = lockedEl.querySelector('.ncs-box-body');
+		body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		if (host.editingId !== null) return 'a locked box entered inline editing';
+		if (body.hasAttribute('contenteditable')) return 'a locked box became contenteditable';
+
+		const unlockButton = host.querySelector('.ncs-pill button[aria-label="Unlock this box"]');
+		if (!unlockButton) return 'pill did not offer Unlock for a locked box';
+		if (!unlockButton.textContent.includes('Unlock')) return `unlock button text was "${unlockButton.textContent}"`;
+		unlockButton.click();
+		if (host.state.pages[0].boxes[0].lock !== false) return 'Unlock did not clear lock';
+		if (host.serialize().includes('data:lock')) return 'serialize() still carries data:lock after unlock';
+		if (host.querySelector('.ncs-box[data-ncs-id="b1"]').hasAttribute('data-lock')) return 'box element still carries data-lock after unlock';
+		return null;
+	});
+
+	// ── 9. grouping ────────────────────────────────────────────────────────
+
+	check('multi-select grouping and ungrouping keeps exact box coordinates', () => {
+		const host = mount(TWO_BOXES);
+		const before = JSON.stringify(host.state.pages[0].boxes.map(box => box.box));
+		const first = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		const second = host.querySelector('.ncs-box[data-ncs-id="b2"]');
+		clickBox(host, first);
+		clickBox(host, second, { shiftKey: true });
+		if (host.selection.size !== 2) return `selection size was ${host.selection.size}, expected 2`;
+
+		const groupButton = host.querySelector('.ncs-pill button[aria-label="Group these boxes"]');
+		if (!groupButton) return 'pill did not offer a Group button for a multi-selection';
+		groupButton.click();
+		const groups = host.state.pages[0].boxes.map(box => box.group);
+		if (!groups[0] || groups[0] !== groups[1]) return `group ids were ${JSON.stringify(groups)}`;
+		if (!host.serialize().includes(`data:group=${groups[0]}`)) return 'serialize() lacks data:group';
+		if (JSON.stringify(host.state.pages[0].boxes.map(box => box.box)) !== before) return 'grouping moved the boxes';
+
+		const ungroupButton = host.querySelector('.ncs-pill button[aria-label="Ungroup these boxes"]');
+		if (!ungroupButton) return 'pill did not offer an Ungroup button for a grouped selection';
+		ungroupButton.click();
+		if (host.state.pages[0].boxes.some(box => box.group)) return 'ungroup left a group id on a box';
+		if (host.serialize().includes('data:group')) return 'serialize() still carries data:group after ungroup';
+		if (JSON.stringify(host.state.pages[0].boxes.map(box => box.box)) !== before) return 'ungrouping moved the boxes';
+		return null;
+	});
+
+	// ── 10. image dropzone + full round-trip ───────────────────────────────
+
+	check('image dropzone URL paste renders <img> and serializes cleanly', () => {
+		const host = mount(BLANK);
+		const imageBox = host.addBox('image');
+		if (!imageBox || imageBox.id !== 'b1') return `addBox('image') returned ${JSON.stringify(imageBox && imageBox.id)}`;
+		const zone = host.querySelector('.ncs-dropzone[data-ncs-dropzone="b1"]');
+		if (!zone) return 'fresh image box did not render a dropzone';
+		const input = zone.querySelector('[data-ncs-drop-url="b1"]');
+		if (!input) return 'dropzone has no URL input';
+		input.value = PIXEL_PNG;
+		const useButton = zone.querySelector('[data-ncs-drop-act="url"]');
+		if (!useButton) return 'dropzone has no Use URL button';
+		useButton.click();
+
+		const img = host.querySelector('.ncs-box[data-ncs-id="b1"] img');
+		if (!img) return 'URL paste did not render an <img>';
+		if (!img.getAttribute('src').startsWith('data:image/png')) return `img src was "${String(img.getAttribute('src')).slice(0, 48)}"`;
+		if (host.querySelector('.ncs-dropzone')) return 'dropzone survived after the image was set';
+		const markdown = host.serialize();
+		if (!markdown.includes(`![Image](${PIXEL_PNG})`)) return 'serialize() lacks the image markdown';
+		if (!markdown.includes('preset=image')) return 'serialize() lacks preset=image';
+		return null;
+	});
+
+	check('load(serialize()) round-trips pages, boxes, styles, groups, locks and images', () => {
+		const first = mount(ROUNDTRIP_DOC);
+		const serialized = first.serialize();
+		const second = mount('');
+		second.load(serialized, { resetHistory: true });
+		const again = second.serialize();
+		if (again !== serialized) return 'serialize() → load() → serialize() is not stable';
+		if (second.getPageCount() !== 2) return `page count was ${second.getPageCount()}, expected 2`;
+		const pages = second.state.pages;
+		const locked = pages[0].boxes[0];
+		const image = pages[0].boxes[1];
+		if (locked.lock !== true) return 'lock did not survive the round-trip';
+		if (locked.group !== 'g-alpha' || image.group !== 'g-alpha') return `group ids were ${JSON.stringify([locked.group, image.group])}`;
+		if (JSON.stringify(locked.box) !== JSON.stringify([100, 100, 500, 300])) return `locked box was ${JSON.stringify(locked.box)}`;
+		if (JSON.stringify(image.box) !== JSON.stringify([640, 100, 500, 300])) return `image box was ${JSON.stringify(image.box)}`;
+		for (const field of ['fill', 'border', 'shadow', 'radius', 'pad', 'align', 'valign', 'mode']) {
+			if (locked[field] !== { fill: 'card', border: 'subtle', shadow: 'md', radius: 'lg', pad: 'lg', align: 'center', valign: 'center', mode: 'dark' }[field]) {
+				return `style field ${field} was "${locked[field]}" after round-trip`;
+			}
+		}
+		if (image.kind !== 'image' || image.fill !== 'accent' || image.fit !== 'contain') return `image box style lost: kind=${image.kind} fill=${image.fill} fit=${image.fit}`;
+		if (!image.markdown.includes(PIXEL_PNG)) return 'image markdown was not preserved';
+		if (!second.querySelector('.ncs-box[data-ncs-id="b2"] img')) return 'reloaded image box did not render an <img>';
+		if (pages[1].surface !== 'a4:portrait') return `second page surface was ${pages[1].surface}`;
+		if (pages[1].boxes[0].z !== 3) return `second page box z was ${pages[1].boxes[0].z}`;
+		return null;
+	});
+
+	// ── report ─────────────────────────────────────────────────────────────
+
+	const list = document.getElementById('results');
+	const summary = document.getElementById('summary');
+	for (const result of results) {
+		const item = document.createElement('li');
+		item.className = result.ok ? 'pass' : 'fail';
+		item.textContent = result.ok ? result.name : `${result.name} — ${result.detail}`;
+		list.appendChild(item);
+	}
+	const failed = results.filter(result => !result.ok).length;
+	summary.className = failed ? 'fail' : 'pass';
+	summary.textContent = failed
+		? `${failed} of ${results.length} checks failed`
+		: `all ${results.length} checks passed`;
+	document.documentElement.dataset.result = failed ? 'fail' : 'pass';
+
+	if (activeHost) activeHost.remove();
+})();
+</script>
+</body>
+</html>

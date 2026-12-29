@@ -555,8 +555,17 @@ export function applyNodeAttr(el, key, value, sourceContext) {
 	// An empty value on a `data:` attribute means "not set", so the key is removed rather
 	// than written as `data:align=""` — an authored custom attribute with no value is noise
 	// in the source. The built-in keys keep their existing empty-string behaviour.
-	if ((value == null || value === '') && key.startsWith('data:')) delete attrs[key];
-	else attrs[key] = value == null || value === '' ? '' : value;
+	if ((value == null || value === '') && key.startsWith('data:')) {
+		// A key present in the parsed source must be tombstoned (null) — deleting it from
+		// meta.attrs alone would let the source's base attrs resurrect it on serialize.
+		const path = el.getAttribute('data-mb-path');
+		const sourceNode = path && sourceContext && typeof sourceContext.resolve === 'function'
+			? sourceContext.resolve(path)
+			: null;
+		const sourceAttrs = (sourceNode && sourceNode.attrs) || {};
+		if (Object.prototype.hasOwnProperty.call(sourceAttrs, key)) attrs[key] = null;
+		else delete attrs[key];
+	} else attrs[key] = value == null || value === '' ? '' : value;
 	el.setAttribute('data-nde-attrs', JSON.stringify(attrs));
 	// The renderer stamps a `data:<key>` attribute onto the element it renders, so the
 	// studio has to do the same on a live edit — otherwise the canvas keeps showing the
@@ -565,6 +574,7 @@ export function applyNodeAttr(el, key, value, sourceContext) {
 		const name = key.slice(5);
 		const mirror = `data-${name}`;
 		if (!/^[a-z][a-z0-9_-]*$/.test(name) || value == null || value === '') el.removeAttribute(mirror);
+		else if (Array.isArray(value) || (typeof value === 'object' && value !== null)) el.setAttribute(mirror, JSON.stringify(value));
 		else el.setAttribute(mirror, String(value));
 	}
 	if (key === 'id') {

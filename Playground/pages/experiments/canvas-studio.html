@@ -1,0 +1,18 @@
+<section breakout class="cs-workspace">
+	<div class="cs-toolbar">
+		<nui-form-row size="small">
+			<nui-select id="cs-sample">
+				<select aria-label="Sample document">
+					<option value="deck" selected>3-Slide Presentation (16:9)</option>
+					<option value="a4">Executive Brief (A4 Portrait)</option>
+					<option value="blank">Blank Slide (Start from scratch)</option>
+				</select>
+			</nui-select>
+			<nui-button size="small" id="cs-copy"><button type="button"><nui-icon name="content_copy"></nui-icon> Copy Markdown</button></nui-button>
+			<nui-badge id="cs-status" status="online">Ready</nui-badge>
+		</nui-form-row>
+	</div>
+	<div class="cs-stage">
+		<nui-canvas-studio id="cs-main"></nui-canvas-studio>
+	</div>
+</section>

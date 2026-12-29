@@ -1,0 +1,1156 @@
+/* ── <nui-canvas-studio> ───────────────────────────────────────────────────────
+   A standalone ratio-native canvas studio. Every page is a surface whose short edge
+   is pinned to 1000 viewBox units, so `1cqmin` is always exactly 10 viewBox units at
+   every zoom level — that is the whole geometry contract of this file. */
+
+nui-canvas-studio {
+	display: block;
+	height: 100%;
+	min-height: 24rem;
+	box-sizing: border-box;
+}
+
+.ncs-root {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	box-sizing: border-box;
+	background-color: var(--color-base);
+	color: var(--color-text);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-small);
+}
+
+/* ── top bar ──────────────────────────────────────────────────────────────── */
+
+.ncs-topbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--nui-space-half);
+	padding: var(--nui-space-eighth) var(--nui-space-half);
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+	background-color: var(--color-shade1);
+}
+
+.ncs-topbar-group {
+	display: flex;
+	align-items: center;
+	gap: var(--nui-space-eighth);
+	min-width: 0;
+}
+
+.ncs-topbar-center {
+	flex: 1 1 auto;
+	justify-content: center;
+}
+
+.ncs-page-indicator {
+	padding: 0 var(--nui-space-eighth);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-xsmall);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.ncs-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.875rem;
+	height: 1.875rem;
+	padding: 0;
+	appearance: none;
+	background-color: transparent;
+	color: var(--color-text-muted);
+	border: 0;
+	border-radius: var(--border-radius2);
+	cursor: pointer;
+	transition: background-color 100ms cubic-bezier(0.2, 0, 0, 1), color 100ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ncs-icon-btn:hover {
+	background-color: var(--color-shade2);
+	color: var(--color-text);
+}
+
+.ncs-icon-btn:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+.ncs-icon-btn[aria-pressed="true"] {
+	background-color: var(--color-shade3);
+	color: var(--color-text);
+}
+
+.ncs-icon-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+	pointer-events: none;
+}
+
+.ncs-icon-btn nui-icon {
+	display: block;
+	width: 1.125rem;
+	height: 1.125rem;
+	margin: 0;
+	color: inherit;
+}
+
+.ncs-select {
+	height: 1.875rem;
+	padding: 0 var(--nui-space-half);
+	appearance: none;
+	background-color: var(--color-base);
+	color: var(--color-text);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ncs-select:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+/* ── body: rail + stage ───────────────────────────────────────────────────── */
+
+.ncs-body {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+.ncs-rail {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	gap: var(--nui-space-half);
+	width: 13rem;
+	padding: var(--nui-space-half);
+	border-inline-end: var(--border-thickness) solid var(--border-shade1);
+	background-color: var(--color-shade1);
+	box-sizing: border-box;
+}
+
+.ncs-rail-list {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: var(--nui-space-eighth);
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.ncs-page-card {
+	display: flex;
+	align-items: stretch;
+	gap: var(--nui-space-eighth);
+	padding: var(--nui-space-eighth);
+	border: var(--border-thickness) solid transparent;
+	border-radius: var(--border-radius2);
+	transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.ncs-page-card:hover {
+	background-color: var(--color-shade2);
+}
+
+.ncs-page-card[data-ncs-current="true"] {
+	border-color: var(--color-accent);
+	background-color: var(--color-base);
+}
+
+.ncs-page-card-main {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	min-width: 0;
+	padding: var(--nui-space-eighth);
+	appearance: none;
+	background: none;
+	color: inherit;
+	border: 0;
+	border-radius: var(--border-radius1);
+	cursor: pointer;
+	font: inherit;
+	text-align: start;
+}
+
+.ncs-page-card-main:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+.ncs-page-num {
+	color: var(--color-text);
+	font-size: var(--font-size-xsmall);
+	font-weight: 600;
+}
+
+.ncs-page-title {
+	overflow: hidden;
+	color: var(--color-text-dim);
+	font-size: var(--font-size-xsmall);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ncs-page-meta {
+	color: var(--color-text-subtle);
+	font-size: 0.7rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.ncs-page-card-actions {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.ncs-page-card-actions .ncs-icon-btn {
+	width: 1.5rem;
+	height: 1.5rem;
+}
+
+.ncs-page-card-actions .ncs-icon-btn nui-icon {
+	width: 0.95rem;
+	height: 0.95rem;
+}
+
+.ncs-new-page {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-eighth);
+	height: 2rem;
+	padding: 0 var(--nui-space-half);
+	appearance: none;
+	background-color: var(--color-base);
+	color: var(--color-text);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	cursor: pointer;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+}
+
+.ncs-new-page:hover {
+	background-color: var(--color-shade2);
+}
+
+.ncs-new-page:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+.ncs-new-page nui-icon {
+	display: block;
+	width: 1rem;
+	height: 1rem;
+	margin: 0;
+	color: inherit;
+}
+
+/* ── stage ────────────────────────────────────────────────────────────────── */
+
+.ncs-stage {
+	position: relative;
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	background-color: var(--color-shade2);
+}
+
+.ncs-scroll {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	padding: var(--nui-space-triple);
+	overflow: auto;
+	box-sizing: border-box;
+}
+
+.ncs-surface {
+	position: relative;
+	flex: none;
+	margin: auto;
+	background-color: var(--color-base);
+	border: var(--border-thickness) solid var(--border-shade1);
+	box-shadow: 0 1px 2px var(--shadow-color), 0 10px 30px var(--shadow-color);
+	/* Size containment is what makes the surface a canvas: nothing inside can stretch it,
+	   and `cqmin` resolves against the shorter edge the viewBox pins to 1000 units. */
+	container-type: size;
+	overflow: hidden;
+}
+
+.ncs-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-quarter);
+	color: var(--color-text-subtle);
+	pointer-events: none;
+	text-align: center;
+}
+
+.ncs-empty nui-icon {
+	display: block;
+	width: 2rem;
+	height: 2rem;
+	margin: 0;
+	color: inherit;
+}
+
+.ncs-empty p {
+	margin: 0;
+	font-size: calc(26 * 1cqmin / 10);
+}
+
+/* ── boxes ────────────────────────────────────────────────────────────────── */
+
+.ncs-box {
+	/* 1cqmin is 1% of the surface's shorter edge = 10 viewBox units. */
+	--ncs-u: calc(1cqmin / 10);
+	--ncs-radius: 0;
+	position: absolute;
+	left: calc(var(--ncs-x) / var(--ncs-vw) * 100%);
+	top: calc(var(--ncs-y) / var(--ncs-vh) * 100%);
+	width: calc(var(--ncs-w) / var(--ncs-vw) * 100%);
+	height: calc(var(--ncs-h) / var(--ncs-vh) * 100%);
+	z-index: var(--ncs-z, auto);
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: calc(24 * var(--ncs-u));
+	overflow: hidden;
+	box-sizing: border-box;
+	border-radius: var(--ncs-radius);
+	background-color: transparent;
+	color: var(--color-text);
+	font-size: calc(30 * var(--ncs-u));
+	line-height: 1.45;
+	cursor: move;
+	transition: border-radius 120ms ease, box-shadow 140ms ease;
+}
+
+.ncs-box-body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	outline: none;
+}
+
+.ncs-box > .ncs-box-body > :first-child { margin-top: 0; }
+.ncs-box > .ncs-box-body > :last-child { margin-bottom: 0; }
+
+.ncs-box :is(h1, h2, h3, h4, h5, h6) {
+	margin-block: calc(12 * var(--ncs-u));
+	line-height: 1.15;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.ncs-box h1 { font-size: calc(64 * var(--ncs-u)); }
+.ncs-box h2 { font-size: calc(48 * var(--ncs-u)); }
+.ncs-box h3 { font-size: calc(38 * var(--ncs-u)); }
+.ncs-box h4 { font-size: calc(32 * var(--ncs-u)); }
+.ncs-box h5 { font-size: calc(28 * var(--ncs-u)); }
+.ncs-box h6 { font-size: calc(26 * var(--ncs-u)); }
+
+/* A KPI box leads with one number: tabular digits, tighter tracking, muted caption. */
+.ncs-box > .ncs-box-body > h1:first-child {
+	margin-block: 0;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.03em;
+}
+
+.ncs-box > .ncs-box-body > h1:first-child + p {
+	margin-block: calc(8 * var(--ncs-u)) 0;
+	color: var(--color-text-dim);
+	font-size: calc(24 * var(--ncs-u));
+}
+
+.ncs-box :is(img, svg, video) {
+	max-width: 100%;
+}
+
+.ncs-box :is(ul, ol) {
+	margin-block: calc(12 * var(--ncs-u));
+	padding-inline-start: calc(36 * var(--ncs-u));
+}
+
+.ncs-box li { margin-block: calc(6 * var(--ncs-u)); }
+.ncs-box li::marker { color: var(--color-text-subtle); }
+
+.ncs-box :is(p, li) > code {
+	padding: 0.08em 0.34em;
+	border-radius: var(--border-radius1);
+	background-color: color-mix(in srgb, var(--color-contrast) 9%, transparent);
+	font-family: monospace;
+	font-size: 0.9em;
+}
+
+.ncs-box pre {
+	margin-block: calc(14 * var(--ncs-u));
+	padding: calc(16 * var(--ncs-u));
+	overflow: auto;
+	border-radius: var(--border-radius2);
+	background-color: color-mix(in srgb, var(--color-contrast) 7%, transparent);
+	font-size: calc(22 * var(--ncs-u));
+}
+
+.ncs-box blockquote {
+	margin-block: calc(14 * var(--ncs-u));
+	padding: calc(4 * var(--ncs-u)) 0 calc(4 * var(--ncs-u)) calc(22 * var(--ncs-u));
+	border-inline-start: calc(4 * var(--ncs-u)) solid color-mix(in srgb, var(--color-accent) 55%, transparent);
+	background: transparent;
+	color: inherit;
+	font-style: italic;
+}
+
+.ncs-box table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: calc(24 * var(--ncs-u));
+}
+
+.ncs-box :is(th, td) {
+	padding: calc(10 * var(--ncs-u)) calc(14 * var(--ncs-u));
+	text-align: start;
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+}
+
+.ncs-box thead th {
+	background-color: color-mix(in srgb, var(--color-contrast) 5%, transparent);
+	color: var(--color-text-dim);
+	font-size: calc(20 * var(--ncs-u));
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.ncs-box tbody tr:last-child :is(th, td) { border-bottom: 0; }
+
+.ncs-box figure {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+}
+
+.ncs-box figure :is(img, svg, video) {
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+.ncs-box figcaption {
+	flex: none;
+	color: var(--color-text-dim);
+	font-size: calc(22 * var(--ncs-u));
+}
+
+.ncs-box > .ncs-box-body > p:has(> img:only-child) {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+	margin: 0;
+}
+
+.ncs-box > .ncs-box-body > p:has(> img:only-child) img {
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+/* ── box tokens ───────────────────────────────────────────────────────────── */
+/* Mode first: a fill authored alongside a mode must still win. */
+
+.ncs-box[data-mode="light"] {
+	color-scheme: light;
+	background-color: var(--color-base);
+	color: var(--color-text);
+}
+
+.ncs-box[data-mode="dark"] {
+	color-scheme: dark;
+	background-color: var(--color-base);
+	color: var(--color-text);
+}
+
+.ncs-box[data-fill="none"] { background-color: transparent; }
+
+.ncs-box[data-fill="subtle"] {
+	--ncs-radius: calc(14 * var(--ncs-u));
+	background-color: color-mix(in srgb, var(--color-contrast) 6%, transparent);
+}
+
+.ncs-box[data-fill="card"] {
+	--ncs-radius: calc(14 * var(--ncs-u));
+	background-color: var(--surface-raised);
+}
+
+.ncs-box[data-fill="accent"] {
+	--ncs-radius: calc(14 * var(--ncs-u));
+	background-color: var(--color-accent);
+	color: var(--color-white);
+}
+
+.ncs-box[data-fill="scrim"] {
+	--ncs-radius: calc(14 * var(--ncs-u));
+	background-color: color-mix(in srgb, var(--color-base) 82%, transparent);
+	backdrop-filter: blur(14px) saturate(140%);
+	-webkit-backdrop-filter: blur(14px) saturate(140%);
+	border: var(--border-thickness) solid color-mix(in srgb, var(--color-contrast) 14%, transparent);
+}
+
+.ncs-box[data-fill="inverted"] {
+	--ncs-radius: calc(14 * var(--ncs-u));
+	background-color: var(--color-contrast);
+	color: var(--color-base);
+}
+
+/* A quote inside a coloured box is the box's own voice — no second plate. */
+.ncs-box:is([data-fill="accent"], [data-fill="inverted"], [data-fill="scrim"]) blockquote {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font-style: normal;
+}
+
+/* Corners: an explicit token always wins, so these sit after every fill rule. */
+.ncs-box[data-radius="none"] { --ncs-radius: 0; }
+.ncs-box[data-radius="sm"] { --ncs-radius: calc(8 * var(--ncs-u)); }
+.ncs-box[data-radius="md"] { --ncs-radius: calc(18 * var(--ncs-u)); }
+.ncs-box[data-radius="lg"] { --ncs-radius: calc(32 * var(--ncs-u)); }
+.ncs-box[data-radius="pill"] { --ncs-radius: 999px; }
+
+.ncs-box[data-border="none"] { border: 0; }
+.ncs-box[data-border="subtle"] { border: var(--border-thickness) solid var(--border-shade2); }
+.ncs-box[data-border="strong"] { border: var(--border-thickness) solid var(--color-text-dim); }
+
+.ncs-box[data-shadow="sm"] {
+	box-shadow:
+		0 1px 1px color-mix(in srgb, var(--shadow-color) 40%, transparent),
+		0 2px 6px color-mix(in srgb, var(--shadow-color) 28%, transparent);
+}
+
+.ncs-box[data-shadow="md"] {
+	box-shadow:
+		0 1px 2px color-mix(in srgb, var(--shadow-color) 45%, transparent),
+		0 6px 14px color-mix(in srgb, var(--shadow-color) 32%, transparent),
+		0 18px 38px color-mix(in srgb, var(--shadow-color) 22%, transparent);
+}
+
+.ncs-box[data-pad="none"] { padding: 0; }
+.ncs-box[data-pad="sm"] { padding: calc(12 * var(--ncs-u)); }
+.ncs-box[data-pad="md"] { padding: calc(24 * var(--ncs-u)); }
+.ncs-box[data-pad="lg"] { padding: calc(40 * var(--ncs-u)); }
+
+.ncs-box[data-align="start"] { text-align: start; align-items: flex-start; }
+.ncs-box[data-align="center"] { text-align: center; align-items: center; }
+.ncs-box[data-align="end"] { text-align: end; align-items: flex-end; }
+
+.ncs-box[data-valign="start"] { justify-content: flex-start; }
+.ncs-box[data-valign="center"] { justify-content: center; }
+.ncs-box[data-valign="end"] { justify-content: flex-end; }
+
+.ncs-box[data-fit="contain"] :is(img, svg) {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+
+.ncs-box[data-fit="cover"] :is(img, svg) {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+/* ── box state (last, so it outranks every token) ─────────────────────────── */
+
+/* Hover whisper: the canvas answers the pointer before a click. */
+.ncs-box:not([data-ncs-selected]):not([data-ncs-editing]):not([data-ncs-dragging]):not([data-lock="true"]):hover {
+	outline: 1.5px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+	outline-offset: -1.5px;
+}
+
+.ncs-box[data-ncs-dragging="true"] { user-select: none; }
+
+.ncs-box[data-ncs-editing="true"] {
+	cursor: text;
+	box-shadow:
+		0 0 0 2px var(--color-accent),
+		0 0 0 5px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+/* ── image dropzone ───────────────────────────────────────────────────────── */
+
+.ncs-dropzone {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: calc(12 * var(--ncs-u));
+	min-height: 0;
+	border: calc(3 * var(--ncs-u)) dashed var(--border-shade3);
+	border-radius: var(--border-radius2);
+	color: var(--color-text-dim);
+	text-align: center;
+}
+
+.ncs-dropzone[data-ncs-dragover="true"] {
+	border-color: var(--color-accent);
+	background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+.ncs-dropzone nui-icon {
+	display: block;
+	width: calc(56 * var(--ncs-u));
+	height: calc(56 * var(--ncs-u));
+	margin: 0;
+	color: inherit;
+}
+
+.ncs-dropzone-hint {
+	margin: 0;
+	font-size: calc(24 * var(--ncs-u));
+}
+
+.ncs-dropzone-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: calc(10 * var(--ncs-u));
+}
+
+.ncs-btn,
+.ncs-input {
+	height: 1.75rem;
+	padding: 0 var(--nui-space-half);
+	appearance: none;
+	background-color: var(--color-base);
+	color: var(--color-text);
+	border: var(--border-thickness) solid var(--border-shade3);
+	border-radius: var(--border-radius2);
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	line-height: 1;
+}
+
+.ncs-btn { cursor: pointer; }
+
+.ncs-btn:hover { background-color: var(--color-shade2); }
+
+.ncs-btn:focus-visible,
+.ncs-input:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+.ncs-input { min-width: 8rem; }
+
+/* ── overlay chrome ───────────────────────────────────────────────────────── */
+
+.ncs-chrome {
+	position: absolute;
+	inset: 0;
+	z-index: 200;
+	pointer-events: none;
+}
+
+.ncs-selection-box {
+	position: absolute;
+	box-sizing: border-box;
+	border: 2px solid var(--color-accent);
+	border-radius: var(--border-radius1);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-base) 60%, transparent);
+	pointer-events: none;
+}
+
+.ncs-selection-box.is-locked {
+	border-style: dashed;
+	border-color: var(--color-text-subtle);
+}
+
+/* Eight handles: four corner dots for proportional resize, four edge bars for a
+   single edge. Each is centred on its point through a negative margin. */
+.ncs-handle {
+	position: absolute;
+	box-sizing: border-box;
+	background-color: var(--color-base);
+	border: 2px solid var(--color-accent);
+	border-radius: 999px;
+	box-shadow: 0 1px 2px var(--shadow-color);
+	pointer-events: auto;
+	transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), box-shadow 120ms ease;
+}
+
+.ncs-handle:hover {
+	transform: scale(1.2);
+	box-shadow: 0 2px 6px var(--shadow-color);
+}
+
+.ncs-handle[data-ncs-handle="nw"],
+.ncs-handle[data-ncs-handle="ne"],
+.ncs-handle[data-ncs-handle="sw"],
+.ncs-handle[data-ncs-handle="se"] {
+	width: 11px;
+	height: 11px;
+	margin: -5.5px 0 0 -5.5px;
+}
+
+.ncs-handle[data-ncs-handle="n"],
+.ncs-handle[data-ncs-handle="s"] {
+	width: 20px;
+	height: 5px;
+	margin: -2.5px 0 0 -10px;
+	cursor: ns-resize;
+}
+
+.ncs-handle[data-ncs-handle="e"],
+.ncs-handle[data-ncs-handle="w"] {
+	width: 5px;
+	height: 20px;
+	margin: -10px 0 0 -2.5px;
+	cursor: ew-resize;
+}
+
+.ncs-handle[data-ncs-handle="nw"],
+.ncs-handle[data-ncs-handle="se"] { cursor: nwse-resize; }
+
+.ncs-handle[data-ncs-handle="ne"],
+.ncs-handle[data-ncs-handle="sw"] { cursor: nesw-resize; }
+
+.ncs-handle[data-ncs-handle="nw"] { left: 0; top: 0; }
+.ncs-handle[data-ncs-handle="ne"] { left: 100%; top: 0; }
+.ncs-handle[data-ncs-handle="sw"] { left: 0; top: 100%; }
+.ncs-handle[data-ncs-handle="se"] { left: 100%; top: 100%; }
+.ncs-handle[data-ncs-handle="n"] { left: 50%; top: 0; }
+.ncs-handle[data-ncs-handle="s"] { left: 50%; top: 100%; }
+.ncs-handle[data-ncs-handle="e"] { left: 100%; top: 50%; }
+.ncs-handle[data-ncs-handle="w"] { left: 0; top: 50%; }
+
+.ncs-guide {
+	position: absolute;
+	background-color: var(--color-accent);
+	pointer-events: none;
+}
+
+.ncs-guide[data-ncs-axis="x"] { width: 1px; }
+.ncs-guide[data-ncs-axis="y"] { height: 1px; }
+
+.ncs-marquee {
+	position: absolute;
+	box-sizing: border-box;
+	border: var(--border-thickness) solid var(--color-accent);
+	border-radius: var(--border-radius1);
+	background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+	pointer-events: none;
+}
+
+.ncs-marquee[hidden],
+.ncs-size-badge[hidden] {
+	display: none;
+}
+
+/* The live size whisper: only while a resize gesture is moving. */
+.ncs-size-badge {
+	position: absolute;
+	padding: 2px 7px;
+	background-color: var(--color-contrast);
+	color: var(--color-base);
+	border-radius: 999px;
+	box-shadow: 0 2px 6px var(--shadow-color);
+	font-family: var(--system-ui);
+	font-size: 0.7rem;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.5;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.ncs-overflow-badge,
+.ncs-lock-badge {
+	position: absolute;
+	top: calc(-1 * var(--nui-space-quarter));
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.25rem;
+	height: 1.25rem;
+	box-sizing: border-box;
+	border-radius: var(--border-radius3);
+	color: var(--color-white);
+	pointer-events: none;
+}
+
+.ncs-overflow-badge {
+	right: calc(-1 * var(--nui-space-quarter));
+	background-color: var(--palette-alert);
+}
+
+.ncs-lock-badge {
+	left: calc(-1 * var(--nui-space-quarter));
+	background-color: var(--surface-pop);
+	color: var(--text-on-pop);
+}
+
+.ncs-overflow-badge nui-icon,
+.ncs-lock-badge nui-icon {
+	display: block;
+	width: 0.875rem;
+	height: 0.875rem;
+	margin: 0;
+	color: inherit;
+}
+
+/* ── floating pill and its popovers ────────────────────────────────────────── */
+
+.ncs-pill {
+	position: absolute;
+	z-index: 320;
+}
+
+.ncs-popover {
+	position: absolute;
+	z-index: 330;
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-quarter);
+	min-width: 13rem;
+	max-width: 22rem;
+	padding: var(--nui-space-half);
+	background-color: var(--surface-pop);
+	color: var(--text-on-pop);
+	border: var(--border-thickness) solid light-dark(rgba(0, 0, 0, 0.25), var(--border-shade3));
+	border-radius: var(--border-radius3);
+	box-shadow: 0 2px 6px var(--shadow-color), 0 12px 28px var(--shadow-color);
+	font-size: var(--font-size-small);
+	pointer-events: auto;
+}
+
+.ncs-popover-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nui-space-eighth);
+}
+
+.ncs-popover-label {
+	color: var(--text-on-pop-dim);
+	font-size: 0.7rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+/* Edge-to-edge segmented rows: the track fills the popover, options share it equally. */
+.ncs-popover-options {
+	display: flex;
+	flex-wrap: nowrap;
+	gap: 2px;
+	padding: 2px;
+	background-color: rgba(0, 0, 0, 0.22);
+	border-radius: var(--border-radius2);
+}
+
+.ncs-popover-group--swatches .ncs-popover-options {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--nui-space-eighth);
+	padding: 0;
+	background: none;
+}
+
+.ncs-popover .ncs-option {
+	position: relative;
+	flex: 1 1 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-eighth);
+	min-width: 0;
+	height: 1.75rem;
+	padding: 0 var(--nui-space-half);
+	appearance: none;
+	background-color: transparent;
+	color: var(--text-on-pop-dim);
+	border: 0;
+	border-radius: var(--border-radius1);
+	cursor: pointer;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	line-height: 1;
+	white-space: nowrap;
+	transition: background-color 100ms cubic-bezier(0.2, 0, 0, 1), color 100ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ncs-popover .ncs-option:hover {
+	background-color: rgba(255, 255, 255, 0.14);
+	color: var(--text-on-pop);
+}
+
+.ncs-popover .ncs-option[aria-pressed="true"] {
+	background-color: var(--color-highlight);
+	color: var(--color-white);
+}
+
+.ncs-popover .ncs-option:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+/* A token option paints its compact label from CSS and keeps the full word in the
+   DOM — visually hidden, still the accessible text. */
+.ncs-popover .ncs-option[data-ncs-token]::before {
+	content: attr(data-ncs-token);
+}
+
+.ncs-option-word {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+.ncs-option-label { font-size: var(--font-size-xsmall); }
+
+.ncs-popover .ncs-option-icon {
+	width: 1.875rem;
+	padding: 0;
+}
+
+.ncs-popover .ncs-option-icon nui-icon {
+	display: block;
+	width: 1rem;
+	height: 1rem;
+	margin: 0;
+	color: inherit;
+}
+
+/* Vertical alignment glyphs: three bars, the one that names the anchor at full strength. */
+.ncs-glyph {
+	display: block;
+	width: 0.875rem;
+	height: 0.875rem;
+	background-repeat: no-repeat;
+	background-size: 100% 2px;
+	background-position: 0 0, 0 50%, 0 100%;
+}
+
+.ncs-glyph[data-ncs-glyph="vstart"] {
+	background-image:
+		linear-gradient(currentColor, currentColor),
+		linear-gradient(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 40%, transparent)),
+		linear-gradient(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 40%, transparent));
+}
+
+.ncs-glyph[data-ncs-glyph="vcenter"] {
+	background-image:
+		linear-gradient(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 40%, transparent)),
+		linear-gradient(currentColor, currentColor),
+		linear-gradient(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 40%, transparent));
+}
+
+.ncs-glyph[data-ncs-glyph="vend"] {
+	background-image:
+		linear-gradient(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 40%, transparent)),
+		linear-gradient(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 40%, transparent)),
+		linear-gradient(currentColor, currentColor);
+}
+
+/* Fill swatches: a preview chip that carries the fill's real material, plus a short label. */
+.ncs-popover .ncs-swatch {
+	flex-direction: column;
+	gap: var(--nui-space-eighth);
+	height: auto;
+	padding: var(--nui-space-eighth);
+	border-radius: var(--border-radius2);
+}
+
+.ncs-popover .ncs-swatch[aria-pressed="true"] {
+	background-color: rgba(255, 255, 255, 0.1);
+	color: var(--text-on-pop);
+	box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.ncs-swatch-chip {
+	display: block;
+	width: 100%;
+	height: 1.5rem;
+	box-sizing: border-box;
+	border: var(--border-thickness) solid rgba(255, 255, 255, 0.2);
+	border-radius: var(--border-radius1);
+}
+
+.ncs-swatch-chip[data-ncs-swatch="none"] {
+	background-color: transparent;
+	background-image: repeating-linear-gradient(
+		45deg,
+		color-mix(in srgb, var(--text-on-pop) 22%, transparent) 0 2px,
+		transparent 2px 7px
+	);
+}
+
+.ncs-swatch-chip[data-ncs-swatch="subtle"] {
+	background-color: color-mix(in srgb, var(--text-on-pop) 12%, transparent);
+}
+
+.ncs-swatch-chip[data-ncs-swatch="card"] {
+	background-color: var(--surface-raised);
+	border-color: var(--border-shade3);
+}
+
+.ncs-swatch-chip[data-ncs-swatch="accent"] {
+	background-color: var(--color-accent);
+	border-color: transparent;
+}
+
+.ncs-swatch-chip[data-ncs-swatch="scrim"] {
+	background-image: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-base) 85%, transparent) 0%,
+		color-mix(in srgb, var(--text-on-pop) 30%, transparent) 100%
+	);
+	border-color: color-mix(in srgb, var(--text-on-pop) 35%, transparent);
+}
+
+.ncs-swatch-chip[data-ncs-swatch="inverted"] {
+	background-color: var(--color-contrast);
+	border-color: var(--color-contrast);
+}
+
+/* ── quick-insert dock ────────────────────────────────────────────────────── */
+
+.ncs-dock {
+	position: absolute;
+	left: 50%;
+	bottom: var(--nui-space);
+	transform: translateX(-50%);
+	z-index: 210;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: calc(var(--nui-space-eighth) * 3);
+	background-color: var(--surface-pop);
+	color: var(--text-on-pop);
+	border: var(--border-thickness) solid light-dark(rgba(0, 0, 0, 0.25), var(--border-shade3));
+	border-radius: 999px;
+	box-shadow: 0 2px 6px var(--shadow-color), 0 10px 24px var(--shadow-color);
+}
+
+/* The dock lives outside <nui-context-toolbar>, so the shared `.nct-btn` contract
+   has to be restated here or the buttons render unstyled. */
+.ncs-dock .nct-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--nui-space-eighth);
+	min-width: 0;
+	height: 1.875rem;
+	padding: 0 var(--nui-space-half);
+	appearance: none;
+	background-color: transparent;
+	color: var(--text-on-pop-dim);
+	border: 0;
+	border-radius: 999px;
+	cursor: pointer;
+	font: inherit;
+	font-size: var(--font-size-xsmall);
+	line-height: 1;
+	white-space: nowrap;
+	transition: background-color 100ms cubic-bezier(0.2, 0, 0, 1), color 100ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ncs-dock .nct-btn:hover {
+	background-color: rgba(255, 255, 255, 0.14);
+	color: var(--text-on-pop);
+}
+
+.ncs-dock .nct-btn:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+.ncs-dock .nct-btn nui-icon {
+	display: block;
+	width: 1rem;
+	height: 1rem;
+	margin: 0;
+	color: inherit;
+}
+
+/* ── source mode ──────────────────────────────────────────────────────────── */
+
+.ncs-root[data-ncs-source="true"] .ncs-body {
+	display: none;
+}
+
+.ncs-source {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: var(--nui-space-half);
+	box-sizing: border-box;
+}
+
+.ncs-source[hidden] {
+	display: none;
+}
+
+.ncs-source-text {
+	flex: 1 1 auto;
+	width: 100%;
+	min-height: 0;
+	padding: var(--nui-space-half);
+	background-color: var(--color-shade1);
+	color: var(--color-text);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	font-family: monospace;
+	font-size: var(--font-size-small);
+	line-height: 1.5;
+	resize: none;
+	tab-size: 4;
+}
+
+.ncs-source-text:focus-visible {
+	outline: 2px solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ncs-box,
+	.ncs-handle,
+	.ncs-page-card,
+	.ncs-icon-btn,
+	.ncs-dock .nct-btn,
+	.ncs-popover .ncs-option {
+		transition: none;
+	}
+}

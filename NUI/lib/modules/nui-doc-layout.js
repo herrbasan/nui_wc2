@@ -536,7 +536,13 @@ const RESIDUE_ATTRIBUTES = Object.freeze([
 	'data-nte-multi',
 	'data-selected',
 	'data-active',
-	'data-initialized'
+	'data-initialized',
+	// Canvas Mode runtime state: painted on real document nodes while frames are active.
+	'data-ndc-active',
+	'data-ndc-selected',
+	'data-ndc-editing',
+	'data-ndc-overflow',
+	'data-ndc-dragging'
 ]);
 
 function isEmptyLandingParagraph(el) {
@@ -562,6 +568,11 @@ function stripResidue(el) {
 		if (el.style.getPropertyValue('user-select')) el.style.removeProperty('user-select');
 		// The table editor parks the parent in `position: relative` for its overlay.
 		if (el.style.getPropertyValue('position')) el.style.removeProperty('position');
+		// Canvas Mode paints geometry onto nodes as `--ndc-*` custom properties; that is
+		// runtime state, so it must never make a pristine document read as edited.
+		for (const prop of [...el.style]) {
+			if (prop.startsWith('--ndc-')) el.style.removeProperty(prop);
+		}
 		if (!el.getAttribute('style')) el.removeAttribute('style');
 	}
 }
