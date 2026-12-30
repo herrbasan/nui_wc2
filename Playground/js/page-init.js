@@ -4121,6 +4121,7 @@ nui.registerPage('experiments/canvas-studio', {
 			document.head.appendChild(link);
 		};
 		ensureStylesheet('../NUI/css/modules/nui-context-toolbar.css', 'data-context-toolbar-css');
+		ensureStylesheet('../NUI/css/modules/nui-table-editor.css', 'data-table-editor-css');
 		ensureStylesheet('../NUI/css/modules/nui-doc-studio.css', 'data-doc-studio-css');
 		ensureStylesheet('../NUI/css/modules/nui-canvas-studio.css', 'data-canvas-studio-css');
 

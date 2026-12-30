@@ -838,7 +838,7 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	isImageBox(box) {
-		return box.kind === 'image' || hasImage(box);
+		return Boolean(box && box.kind === 'image');
 	}
 
 	isShapeBox(box) {
@@ -1343,7 +1343,7 @@ class NuiCanvasStudio extends HTMLElement {
 
 			const title = doc.createElement('span');
 			title.className = 'ncs-page-title';
-			const textSnippet = page.boxes.filter(box => !this.isImageBox(box)).map(box => snippetOf(box.markdown)).find(Boolean);
+			const textSnippet = page.boxes.filter(box => !this.isImageBox(box) && !hasImage(box)).map(box => snippetOf(box.markdown)).find(Boolean);
 			const snippet = textSnippet || page.boxes.map(box => snippetOf(box.markdown)).find(Boolean);
 			title.textContent = snippet || 'Empty page';
 
@@ -2321,6 +2321,7 @@ class NuiCanvasStudio extends HTMLElement {
 		const editor = this.ownerDocument.createElement('nui-doc-studio');
 		editor.setAttribute('mode', 'embedded');
 		editor.className = 'ncs-embedded-doc';
+		if (typeof this.openMediaLibrary === 'function') editor.openMediaLibrary = this.openMediaLibrary;
 		body.append(editor);
 		editor.load(box.markdown || '');
 		this.embeddedEditor = editor;
@@ -2404,8 +2405,13 @@ class NuiCanvasStudio extends HTMLElement {
 		el.removeAttribute('data-ncs-editing');
 		let markdown;
 		if (editor) {
-			const surface = editor.getSurfaceElement();
-			markdown = surface ? domToMarkdown(surface) : String(editor.serialize() || '').trim();
+			const raw = String(editor.serialize() || '');
+			// Strip nested MD-Blocks directives (e.g. mb:block wrappers around media) because
+			// a Canvas Box is already an mb:block and v1.11 blocks hold pure Markdown flow.
+			markdown = raw
+				.replace(/^<!--\s*mb:[^>]*-->\r?\n?/gm, '')
+				.replace(/\n{3,}/g, '\n\n')
+				.trim();
 			editor.destroy();
 			editor.remove();
 		} else {

@@ -570,7 +570,16 @@ function setupStudio(host) {
 		input.accept = 'image/*';
 		input.addEventListener('change', () => {
 			const file = input.files && input.files[0];
-			if (file) fillMediaPlaceholder(placeholder, { src: URL.createObjectURL(file), alt: file.name, local: true });
+			if (!file) return;
+			if (embedded) {
+				const reader = new FileReader();
+				reader.addEventListener('load', () => {
+					fillMediaPlaceholder(placeholder, { src: String(reader.result || ''), alt: file.name, local: true });
+				});
+				reader.readAsDataURL(file);
+				return;
+			}
+			fillMediaPlaceholder(placeholder, { src: URL.createObjectURL(file), alt: file.name, local: true });
 		});
 		input.click();
 	}

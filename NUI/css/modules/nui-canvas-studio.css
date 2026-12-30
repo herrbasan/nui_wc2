@@ -878,6 +878,8 @@ nui-canvas-studio {
 
 .ncs-box[data-ncs-editing="true"] {
 	cursor: text;
+	overflow: visible;
+	z-index: 950;
 	box-shadow:
 		0 0 0 2px var(--color-accent),
 		0 0 0 5px color-mix(in srgb, var(--color-accent) 18%, transparent);
@@ -1475,6 +1477,7 @@ nui-canvas-studio {
 	background: transparent;
 	border: 0;
 	box-shadow: none;
+	overflow: visible;
 }
 
 .ncs-embedded-doc .nds-topbar,
@@ -1500,7 +1503,7 @@ nui-canvas-studio {
 	padding: 0;
 	margin: 0;
 	background: transparent;
-	overflow: visible;
+	overflow: visible !important;
 }
 
 .ncs-embedded-doc .nds-surface {
