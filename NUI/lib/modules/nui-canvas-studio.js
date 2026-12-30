@@ -1933,6 +1933,16 @@ class NuiCanvasStudio extends HTMLElement {
 		if (!open) return;
 
 		if (this.editingId) {
+			if (this.embeddedEditor) {
+				pill.append(this.editPillButton({
+					key: 'insert-block',
+					icon: 'add',
+					text: 'Block',
+					label: 'Insert block (/)',
+					onClick: () => this.embeddedEditor.openInsertPicker()
+				}));
+				pill.append(makeContextSeparator(this.ownerDocument));
+			}
 			for (const opt of BLOCK_TAG_OPTIONS) {
 				pill.append(this.editPillButton({
 					key: `tag:${opt.tag}`,
@@ -2918,6 +2928,7 @@ class NuiCanvasStudio extends HTMLElement {
 
 		if (this.editingId) {
 			if (event.key === 'Escape') {
+				if (this.embeddedEditor && this.embeddedEditor.isPickerOpen()) return;
 				event.preventDefault();
 				this.commitEditing();
 				this.paintSelection();

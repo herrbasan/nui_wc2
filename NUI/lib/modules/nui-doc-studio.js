@@ -3406,7 +3406,7 @@ function setupStudio(host) {
 	}
 
 	const EMBEDDED_DISALLOWED = new Set([
-		'section', 'columns', 'card', 'block', 'note', 'warning', 'cta', 'narration', 'var', 'header', 'footer'
+		'section', 'columns', 'col', 'card', 'block', 'note', 'warning', 'cta', 'narration', 'var', 'header', 'footer'
 	]);
 
 	function slashEntries(blockEl) {
@@ -4507,6 +4507,13 @@ function setupStudio(host) {
 		undo,
 		redo,
 		getElement: () => surface,
+		openInsertPicker() {
+			const entries = STUDIO_LIBRARY.filter(entry => !(embedded && EMBEDDED_DISALLOWED.has(entry.command)));
+			openPicker({ mode: 'library', entries, saved: saveSelection(surface) });
+		},
+		isPickerOpen() {
+			return Boolean(pickerContext);
+		},
 		focusSurface(event) {
 			surface.focus({ preventScroll: true });
 			const sel = typeof view.getSelection === 'function' ? view.getSelection() : null;
@@ -4640,6 +4647,14 @@ class NuiDocStudio extends HTMLElement {
 
 	focusSurface(event) {
 		if (this._studio) this._studio.focusSurface(event);
+	}
+
+	openInsertPicker() {
+		if (this._studio) this._studio.openInsertPicker();
+	}
+
+	isPickerOpen() {
+		return this._studio ? this._studio.isPickerOpen() : false;
 	}
 
 	getSurfaceElement() {

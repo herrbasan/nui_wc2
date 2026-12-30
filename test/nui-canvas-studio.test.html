@@ -777,10 +777,20 @@ const ROUNDTRIP_DOC = [
 		const h3 = surface.querySelector('h3');
 		if (!h3) return 'embedded Doc Studio did not render box heading';
 		h3.textContent = 'Embedded Heading';
+
+		const addBlockBtn = host.querySelector('.ncs-pill [data-ncs-fmt="insert-block"]');
+		if (!addBlockBtn) return '+ Block button missing from editing pill';
+		addBlockBtn.click();
+		const tableTile = embedded.querySelector('.nds-picker .nds-tile[data-command="table"]');
+		if (!tableTile) return 'Doc Studio block picker did not open with Table tile';
+		tableTile.click();
+		if (!surface.querySelector('table')) return 'picking Table in block picker did not insert a <table> inside the Box';
+
 		host.commitEditing();
 		if (boxEl.querySelector('nui-doc-studio')) return 'embedded Doc Studio was not unmounted on commit';
-		if (!host.state.pages[0].boxes[0].markdown.includes('### Embedded Heading')) {
-			return `committed markdown was:\n${host.state.pages[0].boxes[0].markdown}`;
+		const committed = host.state.pages[0].boxes[0].markdown;
+		if (!committed.includes('### Embedded Heading') || !committed.includes('| :--- |')) {
+			return `committed markdown missing heading or table:\n${committed}`;
 		}
 		return null;
 	});
