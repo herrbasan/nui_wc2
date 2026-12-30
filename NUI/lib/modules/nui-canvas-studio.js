@@ -13,9 +13,17 @@
 */
 
 import { makeContextButton, makeContextSeparator } from './nui-context-toolbar.js';
-import { domToMarkdown } from './nui-doc-inline.js';
+import {
+	applyFormatToSelection,
+	domToMarkdown,
+	getEditableBlocks,
+	querySelectionState,
+	restoreSelection,
+	saveSelection
+} from './nui-doc-inline.js';
 import { markdownToHtml } from '../../markdown.js';
 import '../../md-blocks.js';
+import './nui-doc-studio.js';
 
 // md-blocks.js is a UMD factory — it publishes its API on `globalThis.MDBlocks` rather than
 // through ESM named exports, so the side-effect import above is what makes `parse` reachable.
@@ -47,8 +55,12 @@ const ZOOM_OPTIONS = Object.freeze([
 	Object.freeze({ value: 'fit', label: 'Fit' }),
 	Object.freeze({ value: '50', label: '50%' }),
 	Object.freeze({ value: '75', label: '75%' }),
-	Object.freeze({ value: '100', label: '100%' })
+	Object.freeze({ value: '100', label: '100%' }),
+	Object.freeze({ value: '125', label: '125%' }),
+	Object.freeze({ value: '150', label: '150%' })
 ]);
+
+const ZOOM_STEPS = Object.freeze([50, 75, 100, 125, 150]);
 
 const SNAP_GRID = 20;
 const SNAP_THRESHOLD = 14;
@@ -63,17 +75,30 @@ const DEFAULT_TITLE = 'Untitled';
 
 const HANDLE_DIRECTIONS = ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'];
 
-// Every icon below is a symbol that exists in NUI/assets/material-icons-sprite.svg.
-const DOCK_PRESETS = Object.freeze([
+const SHAPE_OPTIONS = Object.freeze([
+	Object.freeze({ value: 'rect', label: 'Rectangle', token: 'Rect' }),
+	Object.freeze({ value: 'circle', label: 'Circle', token: 'Circle' }),
+	Object.freeze({ value: 'triangle', label: 'Triangle', token: 'Tri' }),
+	Object.freeze({ value: 'diamond', label: 'Diamond', token: 'Diam' }),
+	Object.freeze({ value: 'pill', label: 'Pill', token: 'Pill' }),
+	Object.freeze({ value: 'line', label: 'Line', token: 'Line' }),
+	Object.freeze({ value: 'arrow', label: 'Arrow', token: 'Arrow' })
+]);
+
+const TEMPLATE_PRESETS = Object.freeze([
 	Object.freeze({ id: 'heading', icon: 'format_size', label: 'Heading' }),
 	Object.freeze({ id: 'card', icon: 'article', label: 'Card' }),
 	Object.freeze({ id: 'stat', icon: 'analytics', label: 'Stat' }),
 	Object.freeze({ id: 'quote', icon: 'format_quote', label: 'Quote' }),
-	Object.freeze({ id: 'table', icon: 'table_view', label: 'Table' }),
-	Object.freeze({ id: 'image', icon: 'image', label: 'Image' })
+	Object.freeze({ id: 'table', icon: 'table_view', label: 'Table' })
 ]);
 
 const BOX_PRESETS = Object.freeze({
+	box: Object.freeze({
+		w: 520, h: 280,
+		attrs: Object.freeze({ fill: 'card', border: 'subtle', radius: 'md', pad: 'md' }),
+		markdown: '### New Box\n\nDouble-click to edit Markdown.'
+	}),
 	heading: Object.freeze({
 		w: 900, h: 180,
 		attrs: Object.freeze({ fill: 'none', pad: 'sm' }),
@@ -104,6 +129,12 @@ const BOX_PRESETS = Object.freeze({
 		attrs: Object.freeze({ fill: 'subtle', border: 'subtle', radius: 'md', pad: 'sm', fit: 'contain' }),
 		markdown: '',
 		kind: 'image'
+	}),
+	shape: Object.freeze({
+		w: 280, h: 280,
+		attrs: Object.freeze({ fill: 'accent', border: 'none', align: 'center', valign: 'center', pad: 'md', shape: 'circle' }),
+		markdown: '',
+		kind: 'shape'
 	})
 });
 
@@ -155,9 +186,90 @@ const MULTI_ALIGN_OPTIONS = [
 	{ id: 'middle', label: 'Center vertically', glyph: 'vcenter' },
 	{ id: 'bottom', label: 'Align bottom', glyph: 'vend' }
 ];
+const DISTRIBUTE_OPTIONS = [
+	{ id: 'horizontal', label: 'Distribute horizontally', token: 'H' },
+	{ id: 'vertical', label: 'Distribute vertically', token: 'V' }
+];
+const MATCH_SIZE_OPTIONS = [
+	{ id: 'width', label: 'Match width', token: 'W' },
+	{ id: 'height', label: 'Match height', token: 'H' }
+];
+const LAYER_OPTIONS = [
+	{ id: 'front', label: 'Bring to front', token: 'Front' },
+	{ id: 'forward', label: 'Bring forward', token: '+1' },
+	{ id: 'backward', label: 'Send backward', token: '-1' },
+	{ id: 'back', label: 'Send to back', token: 'Back' }
+];
+const BLOCK_TAG_OPTIONS = [
+	{ tag: 'H1', label: 'Heading 1', token: 'H1' },
+	{ tag: 'H2', label: 'Heading 2', token: 'H2' },
+	{ tag: 'H3', label: 'Heading 3', token: 'H3' },
+	{ tag: 'P', label: 'Paragraph', token: 'P' }
+];
 
 // The box attributes the format round-trips, in the order they are written.
-const STYLE_FIELDS = ['fill', 'radius', 'border', 'shadow', 'pad', 'align', 'valign', 'mode', 'fit'];
+const STYLE_FIELDS = ['shape', 'fill', 'radius', 'border', 'shadow', 'pad', 'align', 'valign', 'mode', 'fit'];
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function normalizeAngle(raw) {
+	if (raw == null || raw === '') return null;
+	const n = Math.round(Number(raw));
+	if (!Number.isFinite(n)) return null;
+	const norm = ((n % 360) + 360) % 360;
+	return norm === 0 ? null : norm;
+}
+
+function buildShapeSvg(doc, shape) {
+	const svg = doc.createElementNS(SVG_NS, 'svg');
+	svg.setAttribute('class', 'ncs-shape-svg');
+	svg.setAttribute('viewBox', '0 0 100 100');
+	svg.setAttribute('preserveAspectRatio', 'none');
+	svg.setAttribute('aria-hidden', 'true');
+	let geom;
+	if (shape === 'circle') {
+		geom = doc.createElementNS(SVG_NS, 'ellipse');
+		geom.setAttribute('cx', '50');
+		geom.setAttribute('cy', '50');
+		geom.setAttribute('rx', '48');
+		geom.setAttribute('ry', '48');
+	} else if (shape === 'triangle') {
+		geom = doc.createElementNS(SVG_NS, 'polygon');
+		geom.setAttribute('points', '50,3 97,97 3,97');
+	} else if (shape === 'diamond') {
+		geom = doc.createElementNS(SVG_NS, 'polygon');
+		geom.setAttribute('points', '50,2 98,50 50,98 2,50');
+	} else if (shape === 'pill') {
+		geom = doc.createElementNS(SVG_NS, 'rect');
+		geom.setAttribute('x', '2');
+		geom.setAttribute('y', '2');
+		geom.setAttribute('width', '96');
+		geom.setAttribute('height', '96');
+		geom.setAttribute('rx', '48');
+		geom.setAttribute('ry', '48');
+	} else if (shape === 'line') {
+		geom = doc.createElementNS(SVG_NS, 'line');
+		geom.setAttribute('x1', '2');
+		geom.setAttribute('y1', '50');
+		geom.setAttribute('x2', '98');
+		geom.setAttribute('y2', '50');
+	} else if (shape === 'arrow') {
+		geom = doc.createElementNS(SVG_NS, 'path');
+		geom.setAttribute('d', 'M 2 50 L 94 50 M 78 24 L 96 50 L 78 76');
+	} else {
+		geom = doc.createElementNS(SVG_NS, 'rect');
+		geom.setAttribute('x', '2');
+		geom.setAttribute('y', '2');
+		geom.setAttribute('width', '96');
+		geom.setAttribute('height', '96');
+		geom.setAttribute('rx', '4');
+		geom.setAttribute('ry', '4');
+	}
+	geom.setAttribute('class', 'ncs-shape-geom');
+	geom.setAttribute('vector-effect', 'non-scaling-stroke');
+	svg.append(geom);
+	return svg;
+}
 
 const SURFACE_TOKEN_RE = /^(16[:x]9|a4|letter)[\s:/-]*(landscape|portrait)?$/;
 const DEFAULT_ORIENTATION = Object.freeze({ '16:9': 'landscape', a4: 'portrait', letter: 'portrait' });
@@ -216,12 +328,16 @@ function serializeAttrValue(value) {
 }
 
 function makeBox(partial) {
+	const shape = partial.shape || null;
+	const kind = partial.kind === 'image' ? 'image' : (partial.kind === 'shape' || shape ? 'shape' : null);
 	return {
 		id: partial.id,
 		box: partial.box ? [...partial.box] : null,
 		z: partial.z == null ? null : partial.z,
+		rotate: normalizeAngle(partial.rotate),
 		group: partial.group == null ? null : String(partial.group),
 		lock: partial.lock === true,
+		shape,
 		fill: partial.fill || null,
 		radius: partial.radius || null,
 		border: partial.border || null,
@@ -231,7 +347,7 @@ function makeBox(partial) {
 		valign: partial.valign || null,
 		mode: partial.mode || null,
 		fit: partial.fit || null,
-		kind: partial.kind === 'image' ? 'image' : null,
+		kind,
 		markdown: typeof partial.markdown === 'string' ? partial.markdown : ''
 	};
 }
@@ -241,6 +357,7 @@ function readBlockBox(node, id) {
 	const box = makeBox({ id, box: parseBoxAttr(attrs['data:box']), markdown: node.markdown || '' });
 	const z = attrs['data:z'];
 	if (z !== undefined && z !== null && Number.isFinite(Number(z))) box.z = Math.round(Number(z));
+	box.rotate = normalizeAngle(attrs['data:rotate']);
 	if (attrs['data:group'] !== undefined && attrs['data:group'] !== null && attrs['data:group'] !== '') {
 		box.group = String(attrs['data:group']);
 	}
@@ -251,6 +368,7 @@ function readBlockBox(node, id) {
 	}
 	const preset = node.preset != null ? String(node.preset) : (attrs.preset != null ? String(attrs.preset) : '');
 	if (preset.split(':')[0] === 'image') box.kind = 'image';
+	else if (box.shape) box.kind = 'shape';
 	return box;
 }
 
@@ -314,7 +432,13 @@ class NuiCanvasStudio extends HTMLElement {
 		this.scale = 1;
 		this.selection = new Set();
 		this.editingId = null;
+		this.embeddedEditor = null;
 		this.sourceMode = false;
+		this.gridVisible = false;
+		this.presentMode = false;
+		this.clipboard = null;
+		this.pasteCount = 0;
+		this.dragPageIndex = null;
 		this.gesture = null;
 		this.undoStack = [];
 		this.redoStack = [];
@@ -324,8 +448,11 @@ class NuiCanvasStudio extends HTMLElement {
 		this.boxElements = new Map();
 		this.frames = new Map();
 		this.popoverOpeners = new Map();
-		this.popover = null;
+		this.editFormatButtons = new Map();
+		this.popoverEl = null;
 		this.openPopoverId = null;
+		this.topMenuEl = null;
+		this.openTopMenuId = null;
 		this.guideEls = [];
 		this.marqueeEl = null;
 		this.sizeBadge = null;
@@ -335,6 +462,7 @@ class NuiCanvasStudio extends HTMLElement {
 		this.lastActive = false;
 		this.onDocumentPointerDown = this.onDocumentPointerDown.bind(this);
 		this.onDocumentKeyDown = this.onDocumentKeyDown.bind(this);
+		this.onDocumentSelectionChange = this.onDocumentSelectionChange.bind(this);
 		this.onGestureMove = this.onGestureMove.bind(this);
 		this.onGestureUp = this.onGestureUp.bind(this);
 	}
@@ -359,6 +487,10 @@ class NuiCanvasStudio extends HTMLElement {
 
 	destroy() {
 		if (this.destroyed) return;
+		if (this.embeddedEditor) {
+			this.embeddedEditor.destroy();
+			this.embeddedEditor = null;
+		}
 		this.detach();
 		this.destroyed = true;
 		this.built = false;
@@ -382,24 +514,47 @@ class NuiCanvasStudio extends HTMLElement {
 
 		const left = doc.createElement('div');
 		left.className = 'ncs-topbar-group';
-		this.els.undo = this.iconButton('undo', 'Undo', 'data-ncs-act', 'undo');
-		this.els.redo = this.iconButton('redo', 'Redo', 'data-ncs-act', 'redo');
+		this.els.undo = this.iconButton('undo', 'Undo (Ctrl+Z)', 'data-ncs-act', 'undo');
+		this.els.redo = this.iconButton('redo', 'Redo (Ctrl+Y)', 'data-ncs-act', 'redo');
+		this.els.titleInput = doc.createElement('input');
+		this.els.titleInput.type = 'text';
+		this.els.titleInput.className = 'ncs-title-input';
+		this.els.titleInput.setAttribute('aria-label', 'Document title');
+		this.els.titleInput.placeholder = DEFAULT_TITLE;
 		this.els.pageIndicator = doc.createElement('span');
 		this.els.pageIndicator.className = 'ncs-page-indicator';
 		this.els.pageIndicator.setAttribute('aria-live', 'polite');
-		left.append(this.els.undo, this.els.redo, this.els.pageIndicator);
+		left.append(this.els.undo, this.els.redo, this.els.titleInput, this.els.pageIndicator);
 
 		const center = doc.createElement('div');
 		center.className = 'ncs-topbar-group ncs-topbar-center';
-		this.els.surfaceSelect = this.select('Page surface', SURFACES.map(item => ({ value: item.key, label: item.label })));
-		this.els.zoomSelect = this.select('Zoom', ZOOM_OPTIONS.map(item => ({ value: item.value, label: item.label })));
-		center.append(this.els.surfaceSelect, this.els.zoomSelect);
+		center.setAttribute('role', 'toolbar');
+		center.setAttribute('aria-label', 'Insert primitives and templates');
+		this.els.insertBox = this.topInsertButton('article', 'Box', 'Insert Box', { 'data-ncs-insert': 'box' });
+		this.els.insertImage = this.topInsertButton('image', 'Image', 'Insert Image', { 'data-ncs-insert': 'image' });
+		this.els.insertShape = this.topInsertButton('aspect_ratio', 'Shape', 'Insert Shape', {
+			'data-ncs-menu': 'shape',
+			'aria-haspopup': 'menu',
+			'aria-expanded': 'false'
+		});
+		this.els.insertTemplates = this.topInsertButton('wysiwyg', 'Templates', 'Insert Template', {
+			'data-ncs-menu': 'templates',
+			'aria-haspopup': 'menu',
+			'aria-expanded': 'false'
+		});
+		center.append(this.els.insertBox, this.els.insertImage, this.els.insertShape, this.els.insertTemplates);
 
 		const right = doc.createElement('div');
 		right.className = 'ncs-topbar-group';
+		this.els.surfaceSelect = this.select('Page surface', SURFACES.map(item => ({ value: item.key, label: item.label })));
+		this.els.zoomSelect = this.select('Zoom', ZOOM_OPTIONS.map(item => ({ value: item.value, label: item.label })));
+		this.els.gridButton = this.iconButton('grid_on', 'Toggle grid', 'data-ncs-act', 'grid');
+		this.els.gridButton.setAttribute('aria-pressed', 'false');
+		this.els.presentButton = this.iconButton('play', 'Present slideshow', 'data-ncs-act', 'present');
+		this.els.presentButton.setAttribute('aria-pressed', 'false');
 		this.els.sourceButton = this.iconButton('code', 'Source', 'data-ncs-act', 'source');
 		this.els.sourceButton.setAttribute('aria-pressed', 'false');
-		right.append(this.els.sourceButton);
+		right.append(this.els.surfaceSelect, this.els.zoomSelect, this.els.gridButton, this.els.presentButton, this.els.sourceButton);
 
 		topbar.append(left, center, right);
 
@@ -441,21 +596,20 @@ class NuiCanvasStudio extends HTMLElement {
 		this.els.pill.className = 'ncs-pill';
 		this.els.chrome.append(this.els.pill);
 
-		this.els.dock = doc.createElement('div');
-		this.els.dock.className = 'ncs-dock';
-		this.els.dock.setAttribute('role', 'toolbar');
-		this.els.dock.setAttribute('aria-label', 'Quick insert');
-		for (const preset of DOCK_PRESETS) {
-			const button = makeContextButton(doc, {
-				icon: preset.icon,
-				text: preset.label,
-				label: `Insert ${preset.label}`,
-				attrs: { 'data-ncs-dock': preset.id }
-			});
-			this.els.dock.append(button);
-		}
+		// present-mode HUD
+		this.els.presentHud = doc.createElement('div');
+		this.els.presentHud.className = 'ncs-present-hud';
+		this.els.presentHud.setAttribute('role', 'toolbar');
+		this.els.presentHud.setAttribute('aria-label', 'Presentation controls');
+		this.els.presentHud.hidden = true;
+		this.els.presentPrev = this.iconButton('chevron_left', 'Previous page', 'data-ncs-act', 'present-prev');
+		this.els.presentCounter = doc.createElement('span');
+		this.els.presentCounter.className = 'ncs-present-counter';
+		this.els.presentNext = this.iconButton('chevron_right', 'Next page', 'data-ncs-act', 'present-next');
+		this.els.presentExit = this.iconButton('close', 'Exit presentation (Esc)', 'data-ncs-act', 'present-exit');
+		this.els.presentHud.append(this.els.presentPrev, this.els.presentCounter, this.els.presentNext, this.els.presentExit);
 
-		stage.append(this.els.scroll, this.els.chrome, this.els.dock);
+		stage.append(this.els.scroll, this.els.chrome, this.els.presentHud);
 		body.append(rail, stage);
 
 		// source editor
@@ -483,16 +637,23 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	attach() {
-		const doc = this.ownerDocument;
 		this.els.surface.addEventListener('pointerdown', event => this.onSurfacePointerDown(event));
 		this.els.surface.addEventListener('dblclick', event => this.onSurfaceDoubleClick(event));
 		this.els.chrome.addEventListener('pointerdown', event => this.onChromePointerDown(event));
+		this.els.chrome.addEventListener('dblclick', event => this.onChromeDoubleClick(event));
 		this.els.scroll.addEventListener('scroll', () => this.positionChrome(), { passive: true });
-		this.els.dock.addEventListener('click', event => this.onDockClick(event));
+		this.els.scroll.addEventListener('wheel', event => this.onStageWheel(event), { passive: false });
 		this.els.root.addEventListener('click', event => this.onRootClick(event));
 		this.els.root.addEventListener('keydown', event => this.onRootKeyDown(event));
+		this.els.titleInput.addEventListener('change', event => this.setTitle(event.target.value));
+		this.els.titleInput.addEventListener('keydown', event => {
+			if (event.key === 'Enter') {
+				event.preventDefault();
+				this.els.titleInput.blur();
+			}
+		});
 		this.els.surfaceSelect.addEventListener('change', event => this.setSurface(event.target.value));
-		this.els.zoomSelect.addEventListener('change', event => { this.zoom = event.target.value; this.renderAll(); });
+		this.els.zoomSelect.addEventListener('change', event => this.setZoom(event.target.value));
 		this.els.fileInput.addEventListener('change', event => this.onFilePicked(event));
 		this.attachDocument();
 	}
@@ -504,6 +665,7 @@ class NuiCanvasStudio extends HTMLElement {
 		const view = doc.defaultView || globalThis;
 		doc.addEventListener('pointerdown', this.onDocumentPointerDown, true);
 		doc.addEventListener('keydown', this.onDocumentKeyDown);
+		doc.addEventListener('selectionchange', this.onDocumentSelectionChange);
 		if (typeof view.ResizeObserver === 'function' && !this.resizeObserver) {
 			this.resizeObserver = new view.ResizeObserver(() => {
 				this.applyScale();
@@ -522,6 +684,7 @@ class NuiCanvasStudio extends HTMLElement {
 		}
 		doc.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
 		doc.removeEventListener('keydown', this.onDocumentKeyDown);
+		doc.removeEventListener('selectionchange', this.onDocumentSelectionChange);
 		if (this.resizeObserver) {
 			this.resizeObserver.disconnect();
 			this.resizeObserver = null;
@@ -529,6 +692,81 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	// ── small builders ─────────────────────────────────────────────────────
+
+	topInsertButton(icon, text, label, attrs) {
+		const doc = this.ownerDocument;
+		const button = doc.createElement('button');
+		button.type = 'button';
+		button.className = 'ncs-tool-btn';
+		button.setAttribute('aria-label', label);
+		button.setAttribute('title', label);
+		for (const [key, val] of Object.entries(attrs || {})) button.setAttribute(key, val);
+		const glyph = doc.createElement('nui-icon');
+		glyph.setAttribute('name', icon);
+		const span = doc.createElement('span');
+		span.textContent = text;
+		button.append(glyph, span);
+		return button;
+	}
+
+	openTopMenu(id, anchor) {
+		if (this.openTopMenuId === id) {
+			this.closeTopMenu();
+			return;
+		}
+		this.closeTopMenu();
+		const doc = this.ownerDocument;
+		const menu = doc.createElement('div');
+		menu.className = 'ncs-top-menu';
+		menu.setAttribute('role', 'menu');
+		menu.setAttribute('aria-label', id === 'shape' ? 'Insert shape' : 'Insert template');
+		if (id === 'shape') {
+			for (const opt of SHAPE_OPTIONS) {
+				const item = doc.createElement('button');
+				item.type = 'button';
+				item.className = 'ncs-top-menu-item';
+				item.setAttribute('role', 'menuitem');
+				item.setAttribute('data-ncs-shape-pick', opt.value);
+				const preview = buildShapeSvg(doc, opt.value);
+				preview.classList.add('ncs-menu-shape-icon');
+				const span = doc.createElement('span');
+				span.textContent = opt.label;
+				item.append(preview, span);
+				menu.append(item);
+			}
+		} else {
+			for (const preset of TEMPLATE_PRESETS) {
+				const item = doc.createElement('button');
+				item.type = 'button';
+				item.className = 'ncs-top-menu-item';
+				item.setAttribute('role', 'menuitem');
+				item.setAttribute('data-ncs-insert', preset.id);
+				const glyph = doc.createElement('nui-icon');
+				glyph.setAttribute('name', preset.icon);
+				const span = doc.createElement('span');
+				span.textContent = preset.label;
+				item.append(glyph, span);
+				menu.append(item);
+			}
+		}
+		this.els.root.append(menu);
+		const rootRect = this.els.root.getBoundingClientRect();
+		const anchorRect = anchor.getBoundingClientRect();
+		const maxLeft = Math.max(8, rootRect.width - (menu.offsetWidth || 160) - 8);
+		menu.style.left = `${Math.min(maxLeft, Math.max(8, Math.round(anchorRect.left - rootRect.left)))}px`;
+		menu.style.top = `${Math.round(anchorRect.bottom - rootRect.top + 4)}px`;
+		anchor.setAttribute('aria-expanded', 'true');
+		this.topMenuEl = menu;
+		this.openTopMenuId = id;
+	}
+
+	closeTopMenu() {
+		if (this.topMenuEl) this.topMenuEl.remove();
+		this.topMenuEl = null;
+		if (this.els.insertShape) this.els.insertShape.setAttribute('aria-expanded', 'false');
+		if (this.els.insertTemplates) this.els.insertTemplates.setAttribute('aria-expanded', 'false');
+		this.openTopMenuId = null;
+	}
 
 	iconButton(icon, label, attrName, attrValue) {
 		const doc = this.ownerDocument;
@@ -601,6 +839,10 @@ class NuiCanvasStudio extends HTMLElement {
 
 	isImageBox(box) {
 		return box.kind === 'image' || hasImage(box);
+	}
+
+	isShapeBox(box) {
+		return Boolean(box && (box.kind === 'shape' || box.shape));
 	}
 
 	needsImage(box) {
@@ -759,6 +1001,7 @@ class NuiCanvasStudio extends HTMLElement {
 	blockOpen(box) {
 		const parts = [`data:box=[${box.box.join(',')}]`];
 		if (box.z != null) parts.push(`data:z=${box.z}`);
+		if (box.rotate != null) parts.push(`data:rotate=${box.rotate}`);
 		if (box.group) parts.push(`data:group=${serializeAttrValue(box.group)}`);
 		if (box.lock) parts.push('data:lock=true');
 		for (const field of STYLE_FIELDS) {
@@ -836,6 +1079,92 @@ class NuiCanvasStudio extends HTMLElement {
 		return true;
 	}
 
+	setTitle(title) {
+		const clean = String(title == null ? '' : title).trim() || DEFAULT_TITLE;
+		if (clean === this.state.title) {
+			if (this.els.titleInput) this.els.titleInput.value = clean;
+			return;
+		}
+		this.commitEditing();
+		this.applyMutation(() => { this.state.title = clean; });
+	}
+
+	getTitle() {
+		return this.state.title;
+	}
+
+	setZoom(value) {
+		const key = String(value);
+		if (!ZOOM_OPTIONS.some(option => option.value === key)) {
+			throw new RangeError(`setZoom: unknown zoom "${value}" — expected one of ${ZOOM_OPTIONS.map(o => o.value).join(', ')}`);
+		}
+		this.zoom = key;
+		this.renderAll();
+	}
+
+	stepZoom(direction) {
+		const currentPct = this.zoom === 'fit' ? Math.round(this.scale * 100) : Number(this.zoom);
+		let next;
+		if (direction > 0) {
+			next = ZOOM_STEPS.find(step => step > currentPct + 2) || ZOOM_STEPS[ZOOM_STEPS.length - 1];
+		} else {
+			const lower = [...ZOOM_STEPS].reverse().find(step => step < currentPct - 2);
+			next = lower || ZOOM_STEPS[0];
+		}
+		this.setZoom(String(next));
+	}
+
+	setGrid(on) {
+		const value = Boolean(on);
+		if (value === this.gridVisible) return;
+		this.gridVisible = value;
+		if (this.els.gridButton) this.els.gridButton.setAttribute('aria-pressed', String(value));
+		if (this.els.surface) this.els.surface.toggleAttribute('data-ncs-grid', value);
+	}
+
+	isGridVisible() {
+		return this.gridVisible;
+	}
+
+	setPresentMode(on) {
+		const value = Boolean(on);
+		if (value === this.presentMode) return;
+		this.commitEditing();
+		if (value && this.sourceMode) this.setSourceMode(false);
+		this.presentMode = value;
+		if (value) {
+			this.selection.clear();
+			this.closePopover();
+			this.closeTopMenu();
+		}
+		this.els.root.toggleAttribute('data-ncs-present', value);
+		this.els.presentButton.setAttribute('aria-pressed', String(value));
+		this.els.presentHud.hidden = !value;
+		this.renderAll();
+	}
+
+	isPresentMode() {
+		return this.presentMode;
+	}
+
+	movePage(fromIndex, toIndex) {
+		const count = this.state.pages.length;
+		if (fromIndex < 0 || fromIndex >= count) throw new RangeError(`movePage: invalid fromIndex ${fromIndex}`);
+		if (toIndex < 0 || toIndex >= count) throw new RangeError(`movePage: invalid toIndex ${toIndex}`);
+		if (fromIndex === toIndex) return false;
+		this.commitEditing();
+		const before = cloneState(this.state);
+		const [moved] = this.state.pages.splice(fromIndex, 1);
+		this.state.pages.splice(toIndex, 0, moved);
+		this.pushHistory(before);
+		if (this.activePage === fromIndex) this.activePage = toIndex;
+		else if (fromIndex < this.activePage && toIndex >= this.activePage) this.activePage -= 1;
+		else if (fromIndex > this.activePage && toIndex <= this.activePage) this.activePage += 1;
+		this.selection.clear();
+		this.afterStateChange();
+		return true;
+	}
+
 	selectPage(index) {
 		if (!this.state.pages[index]) throw new RangeError(`selectPage: no page at index ${index}`);
 		this.commitEditing();
@@ -844,7 +1173,7 @@ class NuiCanvasStudio extends HTMLElement {
 		this.renderAll();
 	}
 
-	addBox(preset = 'card') {
+	addBox(preset = 'box', overrides = null) {
 		if (!Object.prototype.hasOwnProperty.call(BOX_PRESETS, preset)) {
 			throw new RangeError(`addBox: unknown preset "${preset}" — expected one of ${Object.keys(BOX_PRESETS).join(', ')}`);
 		}
@@ -853,8 +1182,10 @@ class NuiCanvasStudio extends HTMLElement {
 		const page = this.page();
 		const viewBox = this.viewBox();
 		const margin = 40;
-		const width = Math.min(spec.w, Math.max(MIN_W, viewBox.w - margin * 2));
-		const height = Math.min(spec.h, Math.max(MIN_H, viewBox.h - margin * 2));
+		const reqW = overrides && overrides._w ? overrides._w : spec.w;
+		const reqH = overrides && overrides._h ? overrides._h : spec.h;
+		const width = Math.min(reqW, Math.max(MIN_W, viewBox.w - margin * 2));
+		const height = Math.min(reqH, Math.max(MIN_H, viewBox.h - margin * 2));
 		const startX = Math.round((viewBox.w - width) / 2 / SNAP_GRID) * SNAP_GRID;
 		const startY = Math.round((viewBox.h - height) / 2 / SNAP_GRID) * SNAP_GRID;
 		const taken = new Set(page.boxes.map(box => `${box.box[0]},${box.box[1]}`));
@@ -867,10 +1198,35 @@ class NuiCanvasStudio extends HTMLElement {
 		const id = `b${this.state.nextId++}`;
 		const box = makeBox({ id, box: [x, y, width, height], markdown: spec.markdown, kind: spec.kind });
 		for (const [field, value] of Object.entries(spec.attrs)) box[field] = value;
+		if (overrides) {
+			for (const [field, value] of Object.entries(overrides)) {
+				if (field === '_w' || field === '_h') continue;
+				box[field] = value;
+			}
+			if (box.shape) box.kind = 'shape';
+		}
 		this.applyMutation(() => { page.boxes.push(box); });
 		this.selection = new Set([id]);
 		this.paintSelection();
 		return box;
+	}
+
+	addShape(shape = 'circle') {
+		if (!SHAPE_OPTIONS.some(opt => opt.value === shape)) {
+			throw new RangeError(`addShape: unknown shape "${shape}" — expected one of ${SHAPE_OPTIONS.map(o => o.value).join(', ')}`);
+		}
+		if (shape === 'line' || shape === 'arrow') {
+			return this.addBox('shape', {
+				shape,
+				kind: 'shape',
+				fill: 'accent',
+				border: 'strong',
+				pad: 'none',
+				_w: 420,
+				_h: 60
+			});
+		}
+		return this.addBox('shape', { shape, kind: 'shape' });
 	}
 
 	setSourceMode(on) {
@@ -884,6 +1240,7 @@ class NuiCanvasStudio extends HTMLElement {
 			this.els.root.setAttribute('data-ncs-source', 'true');
 			this.els.sourceButton.setAttribute('aria-pressed', 'true');
 			this.closePopover();
+			this.closeTopMenu();
 			this.els.pill.toggleAttribute('open', false);
 			return;
 		}
@@ -914,8 +1271,47 @@ class NuiCanvasStudio extends HTMLElement {
 		this.els.pageIndicator.textContent = `Page ${this.activePage + 1} / ${this.state.pages.length}`;
 		this.els.undo.disabled = !this.undoStack.length;
 		this.els.redo.disabled = !this.redoStack.length;
+		if (this.els.titleInput && this.ownerDocument.activeElement !== this.els.titleInput) {
+			this.els.titleInput.value = this.state.title || DEFAULT_TITLE;
+		}
 		this.els.surfaceSelect.value = this.getSurface();
 		this.els.zoomSelect.value = this.zoom;
+		this.els.gridButton.setAttribute('aria-pressed', String(this.gridVisible));
+		this.els.presentButton.setAttribute('aria-pressed', String(this.presentMode));
+		if (this.els.presentHud) {
+			this.els.presentCounter.textContent = `${this.activePage + 1} / ${this.state.pages.length}`;
+			this.els.presentPrev.disabled = this.activePage <= 0;
+			this.els.presentNext.disabled = this.activePage >= this.state.pages.length - 1;
+		}
+	}
+
+	buildThumb(page) {
+		const doc = this.ownerDocument;
+		const viewBox = SURFACE_VIEWBOXES[page.surface] || SURFACE_VIEWBOXES[DEFAULT_SURFACE];
+		const thumb = doc.createElement('div');
+		thumb.className = 'ncs-thumb';
+		thumb.setAttribute('aria-hidden', 'true');
+		thumb.style.aspectRatio = `${viewBox.w} / ${viewBox.h}`;
+		thumb.style.setProperty('--ncs-vw', String(viewBox.w));
+		thumb.style.setProperty('--ncs-vh', String(viewBox.h));
+		page.boxes.forEach((box, index) => {
+			const el = doc.createElement('div');
+			el.className = 'ncs-box ncs-thumb-box';
+			for (const field of STYLE_FIELDS) if (box[field]) el.setAttribute(`data-${field}`, box[field]);
+			el.style.setProperty('--ncs-x', String(box.box[0]));
+			el.style.setProperty('--ncs-y', String(box.box[1]));
+			el.style.setProperty('--ncs-w', String(box.box[2]));
+			el.style.setProperty('--ncs-h', String(box.box[3]));
+			el.style.setProperty('--ncs-z', String(this.effectiveZ(box, index)));
+			el.style.setProperty('--ncs-rot', `${box.rotate || 0}deg`);
+			if (this.isShapeBox(box)) el.append(buildShapeSvg(doc, box.shape || 'rect'));
+			const body = doc.createElement('div');
+			body.className = 'ncs-box-body';
+			if (!this.needsImage(box)) body.innerHTML = markdownToHtml(box.markdown, { frontmatter: false });
+			el.append(body);
+			thumb.append(el);
+		});
+		return thumb;
 	}
 
 	renderRail() {
@@ -926,6 +1322,8 @@ class NuiCanvasStudio extends HTMLElement {
 		this.state.pages.forEach((page, index) => {
 			const card = doc.createElement('div');
 			card.className = 'ncs-page-card';
+			card.dataset.ncsPageIndex = String(index);
+			card.draggable = !only;
 			if (index === this.activePage) card.setAttribute('data-ncs-current', 'true');
 
 			const main = doc.createElement('button');
@@ -934,13 +1332,19 @@ class NuiCanvasStudio extends HTMLElement {
 			main.setAttribute('data-ncs-page', String(index));
 			if (index === this.activePage) main.setAttribute('aria-current', 'true');
 
+			const thumb = this.buildThumb(page);
+
+			const footer = doc.createElement('div');
+			footer.className = 'ncs-page-footer';
+
 			const number = doc.createElement('span');
 			number.className = 'ncs-page-num';
-			number.textContent = `Page ${index + 1}`;
+			number.textContent = `${index + 1}`;
 
 			const title = doc.createElement('span');
 			title.className = 'ncs-page-title';
-			const snippet = page.boxes.map(box => snippetOf(box.markdown)).find(Boolean);
+			const textSnippet = page.boxes.filter(box => !this.isImageBox(box)).map(box => snippetOf(box.markdown)).find(Boolean);
+			const snippet = textSnippet || page.boxes.map(box => snippetOf(box.markdown)).find(Boolean);
 			title.textContent = snippet || 'Empty page';
 
 			const meta = doc.createElement('span');
@@ -948,7 +1352,12 @@ class NuiCanvasStudio extends HTMLElement {
 			const count = page.boxes.length;
 			meta.textContent = `${count} box${count === 1 ? '' : 'es'} · ${surfaceLabel(page.surface)}`;
 
-			main.append(number, title, meta);
+			const info = doc.createElement('div');
+			info.className = 'ncs-page-info';
+			info.append(title, meta);
+
+			footer.append(number, info);
+			main.append(thumb, footer);
 
 			const actions = doc.createElement('div');
 			actions.className = 'ncs-page-card-actions';
@@ -959,9 +1368,54 @@ class NuiCanvasStudio extends HTMLElement {
 			remove.disabled = only;
 			actions.append(duplicate, remove);
 
+			if (!only) {
+				card.addEventListener('dragstart', event => {
+					this.dragPageIndex = index;
+					card.setAttribute('data-ncs-dragging', 'true');
+					if (event.dataTransfer) {
+						event.dataTransfer.effectAllowed = 'move';
+						event.dataTransfer.setData('text/plain', String(index));
+					}
+				});
+				card.addEventListener('dragend', () => {
+					this.dragPageIndex = null;
+					this.clearPageDropMarkers();
+				});
+				card.addEventListener('dragover', event => {
+					if (this.dragPageIndex === null || this.dragPageIndex === index) return;
+					event.preventDefault();
+					if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+					const rect = card.getBoundingClientRect();
+					const after = event.clientY > rect.top + rect.height / 2;
+					this.clearPageDropMarkers();
+					card.setAttribute(after ? 'data-ncs-drop-after' : 'data-ncs-drop-before', 'true');
+				});
+				card.addEventListener('drop', event => {
+					if (this.dragPageIndex === null || this.dragPageIndex === index) return;
+					event.preventDefault();
+					const rect = card.getBoundingClientRect();
+					const after = event.clientY > rect.top + rect.height / 2;
+					const from = this.dragPageIndex;
+					let to = after ? index + 1 : index;
+					if (from < to) to -= 1;
+					this.dragPageIndex = null;
+					this.clearPageDropMarkers();
+					if (from !== to) this.movePage(from, to);
+				});
+			}
+
 			card.append(main, actions);
 			list.append(card);
 		});
+	}
+
+	clearPageDropMarkers() {
+		if (!this.els.railList) return;
+		for (const el of this.els.railList.querySelectorAll('.ncs-page-card')) {
+			el.removeAttribute('data-ncs-dragging');
+			el.removeAttribute('data-ncs-drop-before');
+			el.removeAttribute('data-ncs-drop-after');
+		}
 	}
 
 	applyScale() {
@@ -971,10 +1425,9 @@ class NuiCanvasStudio extends HTMLElement {
 		const style = this.ownerDocument.defaultView.getComputedStyle(scroll);
 		const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
 		const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-		const dockReserve = (this.els.dock.offsetHeight || 56) + 32;
 		const availW = Math.max(160, scroll.clientWidth - padX);
-		const availH = Math.max(120, scroll.clientHeight - padY - dockReserve);
-		const scale = this.zoom === 'fit'
+		const availH = Math.max(120, scroll.clientHeight - padY);
+		const scale = (this.presentMode || this.zoom === 'fit')
 			? Math.min(availW / viewBox.w, availH / viewBox.h)
 			: Number(this.zoom) / 100;
 		this.scale = Number.isFinite(scale) && scale > 0 ? scale : 1;
@@ -984,6 +1437,7 @@ class NuiCanvasStudio extends HTMLElement {
 		this.els.surface.style.height = `${height}px`;
 		this.els.surface.style.setProperty('--ncs-vw', String(viewBox.w));
 		this.els.surface.style.setProperty('--ncs-vh', String(viewBox.h));
+		this.els.surface.toggleAttribute('data-ncs-grid', this.gridVisible && !this.presentMode);
 	}
 
 	renderBoxes() {
@@ -993,14 +1447,14 @@ class NuiCanvasStudio extends HTMLElement {
 		this.boxElements.clear();
 		const page = this.page();
 		if (!page) return;
-		if (!page.boxes.length) {
+		if (!page.boxes.length && !this.presentMode) {
 			const empty = doc.createElement('div');
 			empty.className = 'ncs-empty';
 			empty.setAttribute('aria-hidden', 'true');
 			const glyph = doc.createElement('nui-icon');
 			glyph.setAttribute('name', 'aspect_ratio');
 			const text = doc.createElement('p');
-			text.textContent = 'Click any item below to start designing';
+			text.textContent = 'Insert a Box, Image, Shape, or Template from the top bar';
 			empty.append(glyph, text);
 			surface.append(empty);
 		}
@@ -1012,6 +1466,10 @@ class NuiCanvasStudio extends HTMLElement {
 			if (box.lock) el.setAttribute('data-lock', 'true');
 			if (box.group) el.setAttribute('data-group', box.group);
 			if (this.isImageBox(box)) el.setAttribute('data-ncs-image', 'true');
+			if (this.isShapeBox(box)) {
+				el.setAttribute('data-ncs-shape', box.shape || 'rect');
+				el.append(buildShapeSvg(doc, box.shape || 'rect'));
+			}
 			const body = doc.createElement('div');
 			body.className = 'ncs-box-body';
 			if (this.needsImage(box)) body.append(this.buildDropzone(box));
@@ -1031,6 +1489,7 @@ class NuiCanvasStudio extends HTMLElement {
 		el.style.setProperty('--ncs-y', String(box.box[1]));
 		el.style.setProperty('--ncs-w', String(box.box[2]));
 		el.style.setProperty('--ncs-h', String(box.box[3]));
+		el.style.setProperty('--ncs-rot', `${box.rotate || 0}deg`);
 		if (index != null) el.style.setProperty('--ncs-z', String(this.effectiveZ(box, index)));
 	}
 
@@ -1123,13 +1582,20 @@ class NuiCanvasStudio extends HTMLElement {
 				frame.append(this.badge('ncs-overflow-badge', 'warning', 'Content overflows this box'));
 			}
 			if (box.lock) frame.append(this.badge('ncs-lock-badge', 'lock', 'Locked'));
-			if (single && !box.lock) {
+			if (single && !box.lock && !this.editingId) {
 				for (const dir of HANDLE_DIRECTIONS) {
 					const handle = doc.createElement('span');
 					handle.className = 'ncs-handle';
 					handle.setAttribute('data-ncs-handle', dir);
 					frame.append(handle);
 				}
+				const rotateStem = doc.createElement('span');
+				rotateStem.className = 'ncs-rotate-stem';
+				const rotateHandle = doc.createElement('span');
+				rotateHandle.className = 'ncs-handle ncs-rotate-handle';
+				rotateHandle.setAttribute('data-ncs-handle', 'rotate');
+				rotateHandle.setAttribute('title', 'Drag to rotate (Shift = 15° snap, double-click = reset)');
+				frame.append(rotateStem, rotateHandle);
 			}
 			this.els.chrome.append(frame);
 			this.frames.set(id, frame);
@@ -1154,6 +1620,7 @@ class NuiCanvasStudio extends HTMLElement {
 			frame.style.top = `${rect.top + box.box[1] * unit}px`;
 			frame.style.width = `${box.box[2] * unit}px`;
 			frame.style.height = `${box.box[3] * unit}px`;
+			frame.style.transform = box.rotate ? `rotate(${box.rotate}deg)` : '';
 		}
 		this.positionPill(rect, unit);
 		this.positionPopover();
@@ -1185,7 +1652,7 @@ class NuiCanvasStudio extends HTMLElement {
 	positionPill(rect, unit) {
 		const pill = this.els.pill;
 		const bounds = this.selectionBounds(rect, unit);
-		const open = Boolean(bounds) && !this.editingId && !this.gesture && !this.sourceMode;
+		const open = Boolean(bounds) && !this.gesture && !this.sourceMode && !this.presentMode;
 		// The attribute, not the property: the element may not be upgraded yet, and the
 		// stylesheet keys visibility off `nui-context-toolbar[open]`.
 		pill.toggleAttribute('open', open);
@@ -1193,16 +1660,25 @@ class NuiCanvasStudio extends HTMLElement {
 			this.closePopover();
 			return;
 		}
+		const chromeRect = this.els.chrome.getBoundingClientRect();
+		const margin = 8;
 		const width = pill.offsetWidth || 240;
 		const height = pill.offsetHeight || 40;
-		const above = bounds.top - height - PILL_GAP;
-		const top = above < 0 ? bounds.bottom + PILL_GAP : above;
-		pill.style.left = `${Math.round(bounds.left + bounds.width / 2 - width / 2)}px`;
-		pill.style.top = `${Math.round(top)}px`;
+		const boxes = this.selectedBoxes();
+		const hasRotateKnob = boxes.length === 1 && !boxes[0].lock && !this.editingId;
+		const topGap = hasRotateKnob ? 38 : PILL_GAP;
+		const above = bounds.top - height - topGap;
+		const rawTop = above < margin ? bounds.bottom + PILL_GAP : above;
+		const maxLeft = Math.max(margin, chromeRect.width - width - margin);
+		const maxTop = Math.max(margin, chromeRect.height - height - margin);
+		const left = Math.min(maxLeft, Math.max(margin, Math.round(bounds.left + bounds.width / 2 - width / 2)));
+		const top = Math.min(maxTop, Math.max(margin, Math.round(rawTop)));
+		pill.style.left = `${left}px`;
+		pill.style.top = `${top}px`;
 	}
 
 	positionPopover() {
-		if (!this.popover || !this.openPopoverId) return;
+		if (!this.popoverEl || !this.openPopoverId) return;
 		const opener = this.popoverOpeners.get(this.openPopoverId);
 		if (!opener || !opener.button.isConnected) {
 			this.closePopover();
@@ -1210,15 +1686,20 @@ class NuiCanvasStudio extends HTMLElement {
 		}
 		const buttonRect = opener.button.getBoundingClientRect();
 		const chromeRect = this.els.chrome.getBoundingClientRect();
-		const popHeight = this.popover.offsetHeight || 0;
-		const spaceBelow = chromeRect.bottom - buttonRect.bottom - 8;
-		const spaceAbove = buttonRect.top - chromeRect.top - 8;
+		const margin = 8;
+		const popWidth = this.popoverEl.offsetWidth || 220;
+		const popHeight = this.popoverEl.offsetHeight || 0;
+		const spaceBelow = chromeRect.bottom - buttonRect.bottom - margin;
+		const spaceAbove = buttonRect.top - chromeRect.top - margin;
 		const flip = popHeight > spaceBelow && spaceAbove > spaceBelow;
-		const top = flip
-			? Math.max(8, buttonRect.top - chromeRect.top - popHeight - 6)
+		const rawTop = flip
+			? buttonRect.top - chromeRect.top - popHeight - 6
 			: buttonRect.bottom - chromeRect.top + 6;
-		this.popover.style.left = `${Math.round(buttonRect.left - chromeRect.left)}px`;
-		this.popover.style.top = `${Math.round(top)}px`;
+		const rawLeft = buttonRect.left - chromeRect.left;
+		const maxLeft = Math.max(margin, chromeRect.width - popWidth - margin);
+		const maxTop = Math.max(margin, chromeRect.height - popHeight - margin);
+		this.popoverEl.style.left = `${Math.min(maxLeft, Math.max(margin, Math.round(rawLeft)))}px`;
+		this.popoverEl.style.top = `${Math.min(maxTop, Math.max(margin, Math.round(rawTop)))}px`;
 	}
 
 	paintGuides(guides) {
@@ -1268,6 +1749,21 @@ class NuiCanvasStudio extends HTMLElement {
 		this.sizeBadge.textContent = `${Math.round(box.box[2])} × ${Math.round(box.box[3])}`;
 		this.sizeBadge.style.left = `${Math.round(rect.left + (box.box[0] + box.box[2]) * unit + 8)}px`;
 		this.sizeBadge.style.top = `${Math.round(rect.top + (box.box[1] + box.box[3]) * unit + 8)}px`;
+	}
+
+	showAngleBadge(box) {
+		if (!this.sizeBadge) {
+			this.sizeBadge = this.ownerDocument.createElement('div');
+			this.sizeBadge.className = 'ncs-size-badge';
+			this.els.chrome.append(this.sizeBadge);
+		}
+		const rect = this.surfaceRect();
+		const viewBox = this.viewBox();
+		const unit = rect.width / viewBox.w;
+		this.sizeBadge.hidden = false;
+		this.sizeBadge.textContent = `${box.rotate || 0}°`;
+		this.sizeBadge.style.left = `${Math.round(rect.left + (box.box[0] + box.box[2] / 2) * unit + 14)}px`;
+		this.sizeBadge.style.top = `${Math.round(rect.top + box.box[1] * unit - 32)}px`;
 	}
 
 	hideSizeBadge() {
@@ -1392,18 +1888,35 @@ class NuiCanvasStudio extends HTMLElement {
 		panel.setAttribute('aria-label', opener.button.getAttribute('aria-label') || 'Options');
 		for (const group of opener.build()) panel.append(this.buildPopoverGroup(group));
 		this.els.chrome.append(panel);
-		this.popover = panel;
+		this.popoverEl = panel;
 		this.openPopoverId = id;
 		opener.button.setAttribute('aria-expanded', 'true');
 		this.positionPopover();
 	}
 
 	closePopover() {
-		if (this.popover) this.popover.remove();
-		this.popover = null;
+		if (this.popoverEl) this.popoverEl.remove();
+		this.popoverEl = null;
 		const opener = this.openPopoverId ? this.popoverOpeners.get(this.openPopoverId) : null;
 		if (opener && opener.button.isConnected) opener.button.setAttribute('aria-expanded', 'false');
 		this.openPopoverId = null;
+	}
+
+	editPillButton({ key, icon = null, text = null, label, onClick }) {
+		const button = makeContextButton(this.ownerDocument, {
+			icon,
+			text,
+			label,
+			attrs: { 'aria-pressed': 'false', 'data-ncs-fmt': key }
+		});
+		// Prevent focus loss so the contenteditable selection stays intact when clicking a format control.
+		button.addEventListener('pointerdown', event => event.preventDefault());
+		button.addEventListener('click', event => {
+			event.stopPropagation();
+			onClick(event);
+		});
+		this.editFormatButtons.set(key, button);
+		return button;
 	}
 
 	renderPill() {
@@ -1413,10 +1926,32 @@ class NuiCanvasStudio extends HTMLElement {
 		this.closePopover();
 		pill.textContent = '';
 		this.popoverOpeners.clear();
+		this.editFormatButtons.clear();
 		const boxes = this.selectedBoxes();
-		const open = Boolean(boxes.length) && !this.editingId && !this.gesture && !this.sourceMode;
+		const open = Boolean(boxes.length) && !this.gesture && !this.sourceMode && !this.presentMode;
 		pill.toggleAttribute('open', open);
 		if (!open) return;
+
+		if (this.editingId) {
+			for (const opt of BLOCK_TAG_OPTIONS) {
+				pill.append(this.editPillButton({
+					key: `tag:${opt.tag}`,
+					text: opt.token,
+					label: opt.label,
+					onClick: () => this.setEditBlockTag(opt.tag)
+				}));
+			}
+			pill.append(makeContextSeparator(this.ownerDocument));
+			pill.append(this.editPillButton({ key: 'strong', icon: 'format_bold', label: 'Bold (Ctrl+B)', onClick: () => this.applyEditFormat('strong') }));
+			pill.append(this.editPillButton({ key: 'em', icon: 'format_italic', label: 'Italic (Ctrl+I)', onClick: () => this.applyEditFormat('em') }));
+			pill.append(this.editPillButton({ key: 'del', icon: 'strikethrough_s', label: 'Strikethrough', onClick: () => this.applyEditFormat('del') }));
+			pill.append(this.editPillButton({ key: 'code', icon: 'code', label: 'Inline code (Ctrl+`)', onClick: () => this.applyEditFormat('code') }));
+			pill.append(this.editPillButton({ key: 'clear', icon: 'format_clear', label: 'Clear formatting', onClick: () => this.applyEditFormat('clear') }));
+			pill.append(makeContextSeparator(this.ownerDocument));
+			pill.append(this.pillButton({ icon: 'done', label: 'Done editing (Esc)', onClick: () => this.commitEditing() }));
+			this.syncEditFormatState();
+			return;
+		}
 
 		if (boxes.length === 1) {
 			const box = boxes[0];
@@ -1428,15 +1963,21 @@ class NuiCanvasStudio extends HTMLElement {
 					onClick: () => this.setField([box.id], 'lock', false)
 				}));
 			} else {
+				if (this.isShapeBox(box)) {
+					pill.append(this.popoverButton('shape', 'aspect_ratio', 'Shape', () => [
+						this.segmentGroup('Geometry', [box], 'shape', SHAPE_OPTIONS)
+					]));
+				}
 				pill.append(this.popoverButton('fill', 'palette', 'Fill', () => [this.swatchGroup('Fill', [box], 'fill', FILL_OPTIONS)]));
 				pill.append(this.popoverButton('style', 'tune', 'Style', () => {
-					const groups = [
-						this.segmentGroup('Corners', [box], 'radius', RADIUS_OPTIONS),
+					const groups = [];
+					if (!this.isShapeBox(box)) groups.push(this.segmentGroup('Corners', [box], 'radius', RADIUS_OPTIONS));
+					groups.push(
 						this.segmentGroup('Border', [box], 'border', BORDER_OPTIONS),
 						this.segmentGroup('Shadow', [box], 'shadow', SHADOW_OPTIONS),
 						this.segmentGroup('Padding', [box], 'pad', PAD_OPTIONS),
 						this.segmentGroup('Scheme', [box], 'mode', MODE_OPTIONS)
-					];
+					);
 					if (this.isImageBox(box)) {
 						groups.push(this.segmentGroup('Fit', [box], 'fit', FIT_OPTIONS));
 						groups.push({
@@ -1457,36 +1998,84 @@ class NuiCanvasStudio extends HTMLElement {
 					this.segmentGroup('Horizontal', [box], 'align', ALIGN_OPTIONS),
 					this.segmentGroup('Vertical', [box], 'valign', VALIGN_OPTIONS)
 				]));
-				pill.append(makeContextSeparator(this.ownerDocument));
-				pill.append(this.pillButton({ text: '+1', label: 'Bring forward', onClick: () => this.nudgeLayer(box, 1) }));
-				pill.append(this.pillButton({ text: '-1', label: 'Send backward', onClick: () => this.nudgeLayer(box, -1) }));
+				pill.append(this.popoverButton('layer', 'layers', 'Layer', () => [{
+					label: 'Layer order',
+					kind: 'segment',
+					options: LAYER_OPTIONS.map(option => ({
+						value: option.id,
+						label: option.label,
+						token: option.token,
+						current: false,
+						apply: value => this.reorderLayer(box, value)
+					}))
+				}]));
 				pill.append(makeContextSeparator(this.ownerDocument));
 				pill.append(this.pillButton({ icon: 'lock', label: 'Lock this box', onClick: () => this.setField([box.id], 'lock', true) }));
-				pill.append(this.pillButton({ icon: 'content_copy', label: 'Duplicate', onClick: () => this.duplicateSelection() }));
+				pill.append(this.pillButton({ icon: 'content_copy', label: 'Duplicate (Ctrl+D)', onClick: () => this.duplicateSelection() }));
 				pill.append(this.pillButton({ icon: 'delete', label: 'Delete', onClick: () => this.deleteSelection() }));
 			}
 		} else {
+			const unlocked = boxes.filter(box => !box.lock);
 			const groupId = this.sharedGroupId(boxes);
+			if (unlocked.length) {
+				pill.append(this.popoverButton('fill', 'palette', 'Fill', () => [this.swatchGroup('Fill', unlocked, 'fill', FILL_OPTIONS)]));
+				pill.append(this.popoverButton('style', 'tune', 'Style', () => [
+					this.segmentGroup('Corners', unlocked, 'radius', RADIUS_OPTIONS),
+					this.segmentGroup('Border', unlocked, 'border', BORDER_OPTIONS),
+					this.segmentGroup('Shadow', unlocked, 'shadow', SHADOW_OPTIONS),
+					this.segmentGroup('Padding', unlocked, 'pad', PAD_OPTIONS),
+					this.segmentGroup('Scheme', unlocked, 'mode', MODE_OPTIONS)
+				]));
+			}
 			pill.append(this.pillButton({
 				icon: 'layers',
 				text: groupId ? 'Ungroup' : 'Group',
 				label: groupId ? 'Ungroup these boxes' : 'Group these boxes',
 				onClick: () => (groupId ? this.ungroupSelection(boxes) : this.groupSelection(boxes))
 			}));
-			pill.append(this.popoverButton('align-multi', 'format_align_left', 'Align', () => [{
-				label: 'Align selection',
-				kind: 'segment',
-				options: MULTI_ALIGN_OPTIONS.map(option => ({
-					value: option.id,
-					label: option.label,
-					icon: option.icon || null,
-					glyph: option.glyph || null,
-					current: false,
-					apply: value => this.alignSelection(boxes, value)
-				}))
-			}]));
+			if (unlocked.length >= 2) {
+				pill.append(this.popoverButton('align-multi', 'format_align_left', 'Align', () => {
+					const groups = [{
+						label: 'Align selection',
+						kind: 'segment',
+						options: MULTI_ALIGN_OPTIONS.map(option => ({
+							value: option.id,
+							label: option.label,
+							icon: option.icon || null,
+							glyph: option.glyph || null,
+							current: false,
+							apply: value => this.alignSelection(unlocked, value)
+						}))
+					}];
+					if (unlocked.length >= 3) {
+						groups.push({
+							label: 'Distribute',
+							kind: 'segment',
+							options: DISTRIBUTE_OPTIONS.map(option => ({
+								value: option.id,
+								label: option.label,
+								token: option.token,
+								current: false,
+								apply: value => this.distributeSelection(unlocked, value)
+							}))
+						});
+					}
+					groups.push({
+						label: 'Match size',
+						kind: 'segment',
+						options: MATCH_SIZE_OPTIONS.map(option => ({
+							value: option.id,
+							label: option.label,
+							token: option.token,
+							current: false,
+							apply: value => this.matchSelectionSize(unlocked, value)
+						}))
+					});
+					return groups;
+				}));
+			}
 			pill.append(makeContextSeparator(this.ownerDocument));
-			pill.append(this.pillButton({ icon: 'content_copy', label: 'Duplicate', onClick: () => this.duplicateSelection() }));
+			pill.append(this.pillButton({ icon: 'content_copy', label: 'Duplicate (Ctrl+D)', onClick: () => this.duplicateSelection() }));
 			pill.append(this.pillButton({ icon: 'delete', label: 'Delete', onClick: () => this.deleteSelection() }));
 		}
 
@@ -1505,10 +2094,29 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	nudgeLayer(box, delta) {
+		this.reorderLayer(box, delta > 0 ? 'forward' : 'backward');
+	}
+
+	reorderLayer(box, mode) {
 		const page = this.page();
-		const index = page.boxes.indexOf(box);
-		const next = this.effectiveZ(box, index) + delta;
-		this.applyMutation(() => { box.z = next; });
+		if (!page || !box) return;
+		const ordered = page.boxes
+			.map((item, idx) => ({ item, z: this.effectiveZ(item, idx), idx }))
+			.sort((a, b) => (a.z - b.z) || (a.idx - b.idx))
+			.map(entry => entry.item);
+		const pos = ordered.indexOf(box);
+		if (pos === -1) return;
+		let target = pos;
+		if (mode === 'front') target = ordered.length - 1;
+		else if (mode === 'back') target = 0;
+		else if (mode === 'forward') target = Math.min(ordered.length - 1, pos + 1);
+		else if (mode === 'backward') target = Math.max(0, pos - 1);
+		if (target === pos) return;
+		ordered.splice(pos, 1);
+		ordered.splice(target, 0, box);
+		this.applyMutation(() => {
+			ordered.forEach((item, idx) => { item.z = idx + 1; });
+		});
 	}
 
 	groupSelection(boxes) {
@@ -1537,6 +2145,89 @@ class NuiCanvasStudio extends HTMLElement {
 				else if (mode === 'bottom') box.box = [x, bottom - h, w, h];
 			});
 		});
+	}
+
+	distributeSelection(boxes, axis) {
+		if (boxes.length < 3) return;
+		const horiz = axis === 'horizontal';
+		const posIdx = horiz ? 0 : 1;
+		const sizeIdx = horiz ? 2 : 3;
+		const sorted = [...boxes].sort((a, b) => a.box[posIdx] - b.box[posIdx]);
+		const first = sorted[0];
+		const last = sorted[sorted.length - 1];
+		const span = (last.box[posIdx] + last.box[sizeIdx]) - first.box[posIdx];
+		const occupied = sorted.reduce((sum, box) => sum + box.box[sizeIdx], 0);
+		const gap = (span - occupied) / (sorted.length - 1);
+		this.applyMutation(() => {
+			let cursor = first.box[posIdx] + first.box[sizeIdx] + gap;
+			for (let i = 1; i < sorted.length - 1; i += 1) {
+				const box = sorted[i];
+				const next = [...box.box];
+				next[posIdx] = Math.round(cursor);
+				box.box = next;
+				cursor += box.box[sizeIdx] + gap;
+			}
+		});
+	}
+
+	matchSelectionSize(boxes, dim) {
+		if (boxes.length < 2) return;
+		const sizeIdx = dim === 'width' ? 2 : 3;
+		const target = boxes[0].box[sizeIdx];
+		this.applyMutation(() => {
+			for (let i = 1; i < boxes.length; i += 1) {
+				const next = [...boxes[i].box];
+				next[sizeIdx] = target;
+				boxes[i].box = next;
+			}
+		});
+	}
+
+	copySelection() {
+		const boxes = this.selectedBoxes();
+		if (!boxes.length) return false;
+		this.clipboard = {
+			pageIndex: this.activePage,
+			boxes: boxes.map(box => makeBox({ ...box, id: null, group: null }))
+		};
+		this.pasteCount = 0;
+		return true;
+	}
+
+	cutSelection() {
+		if (!this.copySelection()) return false;
+		const unlocked = this.selectedBoxes().filter(box => !box.lock);
+		if (!unlocked.length) return true;
+		const ids = new Set(unlocked.map(box => box.id));
+		this.selection.clear();
+		this.applyMutation(() => {
+			const page = this.page();
+			page.boxes = page.boxes.filter(box => !ids.has(box.id));
+		});
+		return true;
+	}
+
+	pasteClipboard() {
+		if (!this.clipboard || !this.clipboard.boxes.length) return [];
+		this.commitEditing();
+		const samePage = this.clipboard.pageIndex === this.activePage;
+		const offset = samePage ? SNAP_GRID * (++this.pasteCount) : 0;
+		const page = this.page();
+		const pasted = [];
+		this.applyMutation(() => {
+			for (const src of this.clipboard.boxes) {
+				const clone = makeBox({
+					...src,
+					id: `b${this.state.nextId++}`,
+					box: [src.box[0] + offset, src.box[1] + offset, src.box[2], src.box[3]]
+				});
+				page.boxes.push(clone);
+				pasted.push(clone.id);
+			}
+		});
+		this.selection = new Set(pasted);
+		this.paintSelection();
+		return pasted;
 	}
 
 	duplicateSelection() {
@@ -1607,50 +2298,110 @@ class NuiCanvasStudio extends HTMLElement {
 		const box = this.boxById(id);
 		const el = this.boxElements.get(id);
 		if (!box || !el || box.lock) return;
-		// `domToMarkdown` reads text runs only — an image inside an edited box would be lost on
-		// commit, so an image box offers the image workflow instead of text editing.
+		// An image box offers the image workflow instead of text editing.
 		if (this.isImageBox(box)) return;
 		this.commitEditing();
 		this.editingId = id;
+		this.selection = new Set([id]);
 		const body = el.querySelector('.ncs-box-body') || el;
-		body.setAttribute('contenteditable', 'true');
-		body.setAttribute('data-ncs-editing', 'true');
 		el.setAttribute('data-ncs-editing', 'true');
-		body.focus({ preventScroll: true });
-		this.placeCaret(body, event);
+		body.setAttribute('data-ncs-editing', 'true');
+		body.textContent = '';
+
+		const editor = this.ownerDocument.createElement('nui-doc-studio');
+		editor.setAttribute('mode', 'embedded');
+		editor.className = 'ncs-embedded-doc';
+		body.append(editor);
+		editor.load(box.markdown || '');
+		this.embeddedEditor = editor;
+		editor.focusSurface(event);
 		this.paintSelection();
 	}
 
-	placeCaret(root, event) {
+	editingBody() {
+		if (!this.editingId) return null;
+		if (this.embeddedEditor) return this.embeddedEditor.getSurfaceElement();
+		const el = this.boxElements.get(this.editingId);
+		return el ? (el.querySelector('.ncs-box-body') || el) : null;
+	}
+
+	applyEditFormat(action) {
+		const body = this.editingBody();
+		if (!body) return false;
+		const saved = saveSelection(body);
+		if (!saved) return false;
+		const result = applyFormatToSelection(body, saved, action);
+		if (result.changed) this.checkOverflow(this.editingId);
+		this.syncEditFormatState();
+		return result.changed;
+	}
+
+	setEditBlockTag(tagName) {
+		const body = this.editingBody();
+		if (!body) return false;
+		const saved = saveSelection(body);
+		const blocks = getEditableBlocks(body);
+		const index = saved ? saved.anchor.block : 0;
+		const block = blocks[index];
+		if (!block || !block.parentNode || block.tagName === tagName) return false;
 		const doc = this.ownerDocument;
-		const view = doc.defaultView || globalThis;
-		const selectionApi = typeof view.getSelection === 'function' ? view.getSelection() : null;
-		if (!selectionApi) return;
-		let range = null;
-		if (event && typeof doc.caretRangeFromPoint === 'function') {
-			range = doc.caretRangeFromPoint(event.clientX, event.clientY);
+		const replacement = doc.createElement(tagName.toLowerCase());
+		while (block.firstChild) replacement.appendChild(block.firstChild);
+		block.parentNode.replaceChild(replacement, block);
+		if (saved) restoreSelection(body, saved);
+		this.checkOverflow(this.editingId);
+		this.syncEditFormatState();
+		return true;
+	}
+
+	syncEditFormatState() {
+		if (!this.editingId || !this.editFormatButtons.size) return;
+		const body = this.editingBody();
+		if (!body) return;
+		const saved = saveSelection(body);
+		const state = querySelectionState(body, saved);
+		for (const mark of ['strong', 'em', 'del', 'code']) {
+			const btn = this.editFormatButtons.get(mark);
+			if (btn) btn.setAttribute('aria-pressed', String(Boolean(state[mark])));
 		}
-		if (!range || !root.contains(range.startContainer)) {
-			range = doc.createRange();
-			range.selectNodeContents(root);
-			range.collapse(true);
+		const blocks = getEditableBlocks(body);
+		const activeTag = saved && blocks[saved.anchor.block] ? blocks[saved.anchor.block].tagName : null;
+		for (const opt of BLOCK_TAG_OPTIONS) {
+			const btn = this.editFormatButtons.get(`tag:${opt.tag}`);
+			if (btn) btn.setAttribute('aria-pressed', String(activeTag === opt.tag));
 		}
-		selectionApi.removeAllRanges();
-		selectionApi.addRange(range);
+	}
+
+	onDocumentSelectionChange() {
+		if (this.editingId) this.syncEditFormatState();
 	}
 
 	commitEditing() {
 		const id = this.editingId;
 		if (!id) return;
 		this.editingId = null;
+		const editor = this.embeddedEditor;
+		this.embeddedEditor = null;
 		const el = this.boxElements.get(id);
 		const box = this.boxById(id);
-		if (!el || !box) return;
+		if (!el || !box) {
+			if (editor) editor.destroy();
+			return;
+		}
 		const body = el.querySelector('.ncs-box-body') || el;
 		body.removeAttribute('contenteditable');
 		body.removeAttribute('data-ncs-editing');
 		el.removeAttribute('data-ncs-editing');
-		const markdown = domToMarkdown(body);
+		let markdown;
+		if (editor) {
+			const surface = editor.getSurfaceElement();
+			markdown = surface ? domToMarkdown(surface) : String(editor.serialize() || '').trim();
+			editor.destroy();
+			editor.remove();
+		} else {
+			markdown = domToMarkdown(body);
+		}
+		body.innerHTML = markdownToHtml(markdown, { frontmatter: false });
 		if (markdown === box.markdown) {
 			this.paintSelection();
 			return;
@@ -1729,6 +2480,48 @@ class NuiCanvasStudio extends HTMLElement {
 		this.attachGesture();
 	}
 
+	startRotate(event) {
+		const box = this.selectedBoxes()[0];
+		if (!box || box.lock || this.selection.size !== 1) return;
+		const rect = this.els.surface.getBoundingClientRect();
+		const viewBox = this.viewBox();
+		const unitX = rect.width / viewBox.w;
+		const unitY = rect.height / viewBox.h;
+		const cx = rect.left + (box.box[0] + box.box[2] / 2) * unitX;
+		const cy = rect.top + (box.box[1] + box.box[3] / 2) * unitY;
+		this.gesture = {
+			type: 'rotate',
+			items: [{ id: box.id, start: [...box.box] }],
+			cx,
+			cy,
+			startX: event.clientX,
+			startY: event.clientY,
+			moved: false,
+			duplicated: false,
+			before: cloneState(this.state)
+		};
+		this.attachGesture();
+	}
+
+	applyRotate(gesture, event) {
+		const item = gesture.items[0];
+		const box = this.boxById(item.id);
+		if (!box) return;
+		// 0° points straight up (handle sits at top-center), clockwise positive.
+		let deg = Math.atan2(event.clientY - gesture.cy, event.clientX - gesture.cx) * (180 / Math.PI) + 90;
+		deg = ((deg % 360) + 360) % 360;
+		if (event.shiftKey) {
+			deg = Math.round(deg / 15) * 15;
+		} else if (!event.ctrlKey && !event.metaKey) {
+			for (const cardinal of [0, 90, 180, 270, 360]) {
+				if (Math.abs(deg - cardinal) <= 3) { deg = cardinal % 360; break; }
+			}
+		}
+		box.rotate = normalizeAngle(deg);
+		this.applyBoxGeometry(box);
+		this.showAngleBadge(box);
+	}
+
 	startMarquee(event) {
 		this.gesture = {
 			type: 'marquee',
@@ -1779,7 +2572,7 @@ class NuiCanvasStudio extends HTMLElement {
 		this.pendingGuides = guides;
 	}
 
-	applyResize(gesture, vx, vy, disableSnap) {
+	applyResize(gesture, vx, vy, disableSnap, keepRatio = false) {
 		const item = gesture.items[0];
 		const box = this.boxById(item.id);
 		if (!box) return;
@@ -1790,6 +2583,7 @@ class NuiCanvasStudio extends HTMLElement {
 		let right = sx + sw;
 		let top = sy;
 		let bottom = sy + sh;
+		const isCorner = gesture.dir.length === 2;
 		if (gesture.dir.includes('w')) {
 			const snapped = snapEdge(sx + vx, candidates.xs, disableSnap);
 			left = snapped.value;
@@ -1809,6 +2603,20 @@ class NuiCanvasStudio extends HTMLElement {
 			const snapped = snapEdge(sy + sh + vy, candidates.ys, disableSnap);
 			bottom = snapped.value;
 			if (snapped.guide !== null) guides.push({ axis: 'y', value: snapped.guide });
+		}
+		if (keepRatio && isCorner && sh > 0 && sw > 0) {
+			const ratio = sw / sh;
+			const nextW = Math.max(MIN_W, right - left);
+			const nextH = Math.max(MIN_H, bottom - top);
+			if (Math.abs(vx) >= Math.abs(vy)) {
+				const lockedH = Math.max(MIN_H, Math.round(nextW / ratio));
+				if (gesture.dir.includes('n')) top = bottom - lockedH;
+				else bottom = top + lockedH;
+			} else {
+				const lockedW = Math.max(MIN_W, Math.round(nextH * ratio));
+				if (gesture.dir.includes('w')) left = right - lockedW;
+				else right = left + lockedW;
+			}
 		}
 		if (right - left < MIN_W) {
 			if (gesture.dir.includes('w')) left = right - MIN_W;
@@ -1859,13 +2667,18 @@ class NuiCanvasStudio extends HTMLElement {
 			this.applyMarquee(gesture, event);
 			return;
 		}
+		if (gesture.type === 'rotate') {
+			this.applyRotate(gesture, event);
+			this.positionChrome();
+			return;
+		}
 		const rect = this.els.surface.getBoundingClientRect();
 		const viewBox = this.viewBox();
 		const vx = dx * (viewBox.w / (rect.width || 1));
 		const vy = dy * (viewBox.h / (rect.height || 1));
 		const disableSnap = event.ctrlKey || event.metaKey;
 		if (gesture.type === 'move') this.applyMove(gesture, vx, vy, disableSnap);
-		else this.applyResize(gesture, vx, vy, disableSnap);
+		else this.applyResize(gesture, vx, vy, disableSnap, event.shiftKey);
 		this.positionChrome();
 	}
 
@@ -1905,6 +2718,7 @@ class NuiCanvasStudio extends HTMLElement {
 			return;
 		}
 		if (JSON.stringify(gesture.before) !== JSON.stringify(this.state)) this.pushHistory(gesture.before);
+		this.renderRail();
 		this.renderBoxes();
 		this.paintSelection();
 		this.notify();
@@ -1912,8 +2726,15 @@ class NuiCanvasStudio extends HTMLElement {
 
 	// ── events ─────────────────────────────────────────────────────────────
 
+	onStageWheel(event) {
+		if (!event.ctrlKey && !event.metaKey) return;
+		if (this.presentMode || this.sourceMode) return;
+		event.preventDefault();
+		this.stepZoom(event.deltaY < 0 ? 1 : -1);
+	}
+
 	onSurfacePointerDown(event) {
-		if (event.button !== 0 || this.gesture || this.sourceMode) return;
+		if (event.button !== 0 || this.gesture || this.sourceMode || this.presentMode) return;
 		const target = event.target;
 		const boxEl = target && target.closest ? target.closest('.ncs-box') : null;
 		if (boxEl && this.els.surface.contains(boxEl)) {
@@ -1946,7 +2767,7 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	onSurfaceDoubleClick(event) {
-		if (this.sourceMode) return;
+		if (this.sourceMode || this.presentMode) return;
 		const target = event.target;
 		const boxEl = target && target.closest ? target.closest('.ncs-box') : null;
 		if (!boxEl || !this.els.surface.contains(boxEl)) return;
@@ -1956,22 +2777,46 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	onChromePointerDown(event) {
-		if (event.button !== 0 || this.gesture || this.sourceMode) return;
+		if (event.button !== 0 || this.gesture || this.sourceMode || this.presentMode) return;
 		const handle = event.target && event.target.closest ? event.target.closest('.ncs-handle') : null;
 		if (!handle) return;
 		event.preventDefault();
-		this.startResize(event, handle.getAttribute('data-ncs-handle'));
+		const dir = handle.getAttribute('data-ncs-handle');
+		if (dir === 'rotate') this.startRotate(event);
+		else this.startResize(event, dir);
 	}
 
-	onDockClick(event) {
-		const button = event.target && event.target.closest ? event.target.closest('[data-ncs-dock]') : null;
-		if (!button) return;
-		this.addBox(button.getAttribute('data-ncs-dock'));
+	onChromeDoubleClick(event) {
+		if (this.sourceMode || this.presentMode) return;
+		const handle = event.target && event.target.closest ? event.target.closest('[data-ncs-handle="rotate"]') : null;
+		if (!handle) return;
+		const box = this.selectedBoxes()[0];
+		if (!box || box.lock || box.rotate == null) return;
+		event.preventDefault();
+		this.applyMutation(() => { box.rotate = null; });
 	}
 
 	onRootClick(event) {
 		const target = event.target;
 		if (!target || !target.closest) return;
+		const insertBtn = target.closest('[data-ncs-insert]');
+		if (insertBtn) {
+			this.closeTopMenu();
+			this.addBox(insertBtn.getAttribute('data-ncs-insert'));
+			return;
+		}
+		const shapePick = target.closest('[data-ncs-shape-pick]');
+		if (shapePick) {
+			this.closeTopMenu();
+			this.addShape(shapePick.getAttribute('data-ncs-shape-pick'));
+			return;
+		}
+		const menuBtn = target.closest('[data-ncs-menu]');
+		if (menuBtn) {
+			event.stopPropagation();
+			this.openTopMenu(menuBtn.getAttribute('data-ncs-menu'), menuBtn);
+			return;
+		}
 		const dropAct = target.closest('[data-ncs-drop-act]');
 		if (dropAct) {
 			this.applyDropzoneAction(dropAct);
@@ -1983,6 +2828,11 @@ class NuiCanvasStudio extends HTMLElement {
 			if (name === 'undo') this.undo();
 			else if (name === 'redo') this.redo();
 			else if (name === 'source') this.setSourceMode(!this.sourceMode);
+			else if (name === 'grid') this.setGrid(!this.gridVisible);
+			else if (name === 'present') this.setPresentMode(!this.presentMode);
+			else if (name === 'present-exit') this.setPresentMode(false);
+			else if (name === 'present-prev' && this.activePage > 0) this.selectPage(this.activePage - 1);
+			else if (name === 'present-next' && this.activePage < this.state.pages.length - 1) this.selectPage(this.activePage + 1);
 			else if (name === 'new-page') this.addPage();
 			return;
 		}
@@ -2023,41 +2873,130 @@ class NuiCanvasStudio extends HTMLElement {
 	onDocumentPointerDown(event) {
 		const inside = this.els.root ? this.els.root.contains(event.target) : false;
 		this.lastActive = inside;
+		if (this.topMenuEl && !this.topMenuEl.contains(event.target) && !(event.target.closest && event.target.closest('[data-ncs-menu]'))) {
+			this.closeTopMenu();
+		}
 		if (this.editingId) {
 			const el = this.boxElements.get(this.editingId);
-			if (!el || !el.contains(event.target)) this.commitEditing();
+			const inPill = this.els.pill && this.els.pill.contains(event.target);
+			const inPopover = this.popoverEl && this.popoverEl.contains(event.target);
+			const inDocOverlay = Boolean(event.target && event.target.closest && event.target.closest('.nds-picker-dialog, .nds-inline-bar, .nds-link-bar, .nte-overlay'));
+			if ((!el || !el.contains(event.target)) && !inPill && !inPopover && !inDocOverlay) this.commitEditing();
 		}
 	}
 
 	onDocumentKeyDown(event) {
-		if (!this.lastActive || this.destroyed) return;
+		if (this.destroyed) return;
+		if (this.presentMode) {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				this.setPresentMode(false);
+			} else if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === ' ') {
+				event.preventDefault();
+				if (this.activePage < this.state.pages.length - 1) this.selectPage(this.activePage + 1);
+			} else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'PageUp') {
+				event.preventDefault();
+				if (this.activePage > 0) this.selectPage(this.activePage - 1);
+			} else if (event.key === 'Home') {
+				event.preventDefault();
+				this.selectPage(0);
+			} else if (event.key === 'End') {
+				event.preventDefault();
+				this.selectPage(this.state.pages.length - 1);
+			}
+			return;
+		}
+
+		if (!this.lastActive) return;
 		const target = event.target;
 		const tag = target && target.nodeType === 1 ? target.tagName : '';
 		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 		if (this.sourceMode) return;
+
+		const mod = event.ctrlKey || event.metaKey;
+		const lower = event.key.toLowerCase();
 
 		if (this.editingId) {
 			if (event.key === 'Escape') {
 				event.preventDefault();
 				this.commitEditing();
 				this.paintSelection();
+				return;
 			}
+			if (mod && lower === 'b') { event.preventDefault(); this.applyEditFormat('strong'); return; }
+			if (mod && lower === 'i') { event.preventDefault(); this.applyEditFormat('em'); return; }
+			if (mod && event.key === '`') { event.preventDefault(); this.applyEditFormat('code'); return; }
 			return;
 		}
 
-		const mod = event.ctrlKey || event.metaKey;
-		if (mod && event.key.toLowerCase() === 'z') {
+		if (mod && lower === 'z') {
 			event.preventDefault();
 			if (event.shiftKey) this.redo();
 			else this.undo();
 			return;
 		}
-		if (mod && event.key.toLowerCase() === 'y') {
+		if (mod && lower === 'y') {
 			event.preventDefault();
 			this.redo();
 			return;
 		}
+		if (mod && lower === 'a') {
+			event.preventDefault();
+			const page = this.page();
+			if (page) {
+				this.selection = new Set(page.boxes.filter(box => !box.lock).map(box => box.id));
+				this.paintSelection();
+			}
+			return;
+		}
+		if (mod && lower === 'v') {
+			if (this.clipboard && this.clipboard.boxes.length) {
+				event.preventDefault();
+				this.pasteClipboard();
+			}
+			return;
+		}
+		if (mod && event.key === '0') {
+			event.preventDefault();
+			this.setZoom('fit');
+			return;
+		}
+		if (mod && (event.key === '=' || event.key === '+')) {
+			event.preventDefault();
+			this.stepZoom(1);
+			return;
+		}
+		if (mod && event.key === '-') {
+			event.preventDefault();
+			this.stepZoom(-1);
+			return;
+		}
+		if (event.key === 'PageUp') {
+			event.preventDefault();
+			if (this.activePage > 0) this.selectPage(this.activePage - 1);
+			return;
+		}
+		if (event.key === 'PageDown') {
+			event.preventDefault();
+			if (this.activePage < this.state.pages.length - 1) this.selectPage(this.activePage + 1);
+			return;
+		}
+		if (event.altKey && !mod && event.key === 'ArrowUp' && this.activePage > 0) {
+			event.preventDefault();
+			this.movePage(this.activePage, this.activePage - 1);
+			return;
+		}
+		if (event.altKey && !mod && event.key === 'ArrowDown' && this.activePage < this.state.pages.length - 1) {
+			event.preventDefault();
+			this.movePage(this.activePage, this.activePage + 1);
+			return;
+		}
 		if (event.key === 'Escape') {
+			if (this.topMenuEl) {
+				event.preventDefault();
+				this.closeTopMenu();
+				return;
+			}
 			if (this.selection.size) {
 				event.preventDefault();
 				this.selection.clear();
@@ -2067,6 +3006,47 @@ class NuiCanvasStudio extends HTMLElement {
 		}
 		if (!this.selection.size) return;
 
+		if (mod && lower === 'c') {
+			event.preventDefault();
+			this.copySelection();
+			return;
+		}
+		if (mod && lower === 'x') {
+			event.preventDefault();
+			this.cutSelection();
+			return;
+		}
+		if (mod && lower === 'd') {
+			event.preventDefault();
+			this.duplicateSelection();
+			return;
+		}
+		if (mod && lower === 'g') {
+			event.preventDefault();
+			const boxes = this.selectedBoxes();
+			if (event.shiftKey) this.ungroupSelection(boxes);
+			else if (boxes.length >= 2) this.groupSelection(boxes);
+			return;
+		}
+		if (mod && (event.key === ']' || event.key === '[')) {
+			const boxes = this.selectedBoxes();
+			if (boxes.length === 1 && !boxes[0].lock) {
+				event.preventDefault();
+				const mode = event.key === ']'
+					? (event.shiftKey ? 'front' : 'forward')
+					: (event.shiftKey ? 'back' : 'backward');
+				this.reorderLayer(boxes[0], mode);
+			}
+			return;
+		}
+		if (event.key === 'Enter' && !mod && !event.altKey) {
+			const boxes = this.selectedBoxes();
+			if (boxes.length === 1 && !boxes[0].lock && !this.isImageBox(boxes[0])) {
+				event.preventDefault();
+				this.enterEditing(boxes[0].id);
+			}
+			return;
+		}
 		if (event.key === 'Delete' || event.key === 'Backspace') {
 			if (mod || event.altKey) return;
 			event.preventDefault();

@@ -158,6 +158,7 @@ function setupStudio(host) {
 	if (!host) throw new TypeError('setupStudio needs a host element');
 	const doc = host.ownerDocument;
 	const view = doc.defaultView || globalThis;
+	const embedded = host.getAttribute('mode') === 'embedded';
 
 	// ── state ───────────────────────────────────────────────────────────────
 
@@ -192,9 +193,9 @@ function setupStudio(host) {
 	let settings = {
 		fixedWidth: false,
 		docWidth: 54,
-		insertLine: true,
-		selectionRing: true,
-		structureGutter: true,
+		insertLine: !embedded,
+		selectionRing: !embedded,
+		structureGutter: !embedded,
 		paper: 'a4',
 		orientation: 'portrait',
 		zoom: 'fit-width'
@@ -229,7 +230,7 @@ function setupStudio(host) {
 
 	host.textContent = '';
 	host.dataset.ndsRail = 'closed';
-	host.dataset.ndsInspector = 'open';
+	host.dataset.ndsInspector = embedded ? 'closed' : 'open';
 	host.dataset.ndsProfile = profile;
 	host.dataset.ndsFixedWidth = 'false';
 
@@ -3404,12 +3405,19 @@ function setupStudio(host) {
 		else pickInsert(command, context);
 	}
 
+	const EMBEDDED_DISALLOWED = new Set([
+		'section', 'columns', 'card', 'block', 'note', 'warning', 'cta', 'narration', 'var', 'header', 'footer'
+	]);
+
 	function slashEntries(blockEl) {
 		const scope = nearestScope(blockEl, surface);
 		const container = scope.element && surface.contains(scope.element) ? scope.element : surface;
-		return STUDIO_LIBRARY.filter(entry => (SLASH_COMMANDS.has(entry.command)
-			? commandAllowed(scope.kind, entry.command)
-			: containerAccepts(container, entry.command)));
+		return STUDIO_LIBRARY.filter(entry => {
+			if (embedded && EMBEDDED_DISALLOWED.has(entry.command)) return false;
+			return SLASH_COMMANDS.has(entry.command)
+				? commandAllowed(scope.kind, entry.command)
+				: containerAccepts(container, entry.command);
+		});
 	}
 
 	function checkSlashTrigger() {
@@ -4499,6 +4507,22 @@ function setupStudio(host) {
 		undo,
 		redo,
 		getElement: () => surface,
+		focusSurface(event) {
+			surface.focus({ preventScroll: true });
+			const sel = typeof view.getSelection === 'function' ? view.getSelection() : null;
+			if (!sel) return;
+			let range = null;
+			if (event && typeof doc.caretRangeFromPoint === 'function') {
+				range = doc.caretRangeFromPoint(event.clientX, event.clientY);
+			}
+			if (!range || !surface.contains(range.startContainer)) {
+				range = doc.createRange();
+				range.selectNodeContents(surface);
+				range.collapse(true);
+			}
+			sel.removeAllRanges();
+			sel.addRange(range);
+		},
 		destroy
 	};
 }
@@ -4612,6 +4636,14 @@ class NuiDocStudio extends HTMLElement {
 
 	redo() {
 		return this._studio ? this._studio.redo() : false;
+	}
+
+	focusSurface(event) {
+		if (this._studio) this._studio.focusSurface(event);
+	}
+
+	getSurfaceElement() {
+		return this._studio ? this._studio.getElement() : null;
 	}
 
 	destroy() {

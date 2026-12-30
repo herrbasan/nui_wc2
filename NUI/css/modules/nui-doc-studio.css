@@ -2120,3 +2120,67 @@ nui-doc-studio.is-library-dragging .nds-surface {
 		transition: none;
 	}
 }
+
+/* ── Embedded mode (headless flow surface inside a Canvas Box or narrow pane) ── */
+
+nui-doc-studio[mode="embedded"] {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	height: 100%;
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	container: none;
+}
+
+nui-doc-studio[mode="embedded"] .nds-topbar,
+nui-doc-studio[mode="embedded"] .nds-rail,
+nui-doc-studio[mode="embedded"] .nds-inspector-rail,
+nui-doc-studio[mode="embedded"] .nds-splitter,
+nui-doc-studio[mode="embedded"] .nds-gutter,
+nui-doc-studio[mode="embedded"] .nds-gap-line,
+nui-doc-studio[mode="embedded"] .nds-ring,
+nui-doc-studio[mode="embedded"] .nds-notice {
+	display: none;
+}
+
+nui-doc-studio[mode="embedded"] .nds-workspace,
+nui-doc-studio[mode="embedded"] .nds-canvas-pane,
+nui-doc-studio[mode="embedded"] .nds-canvas-wrap,
+nui-doc-studio[mode="embedded"] .nds-overlay-host {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	background: transparent;
+	overflow: visible;
+}
+
+nui-doc-studio[mode="embedded"] .nds-surface {
+	flex: 1 1 auto;
+	width: 100%;
+	max-width: none;
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	color: inherit;
+	font-family: inherit;
+	font-size: inherit;
+	line-height: inherit;
+	text-align: inherit;
+	outline: none;
+}
+
+nui-doc-studio[mode="embedded"] .nds-surface > :first-child { margin-top: 0; }
+nui-doc-studio[mode="embedded"] .nds-surface > :last-child { margin-bottom: 0; }
+

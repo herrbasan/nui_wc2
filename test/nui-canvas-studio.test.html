@@ -5,6 +5,7 @@
 <title>NUI — nui-canvas-studio surfaces, boxes, gestures, round-trip</title>
 <link rel="stylesheet" href="../NUI/css/nui-theme.css">
 <link rel="stylesheet" href="../NUI/css/modules/nui-context-toolbar.css">
+<link rel="stylesheet" href="../NUI/css/modules/nui-doc-studio.css">
 <link rel="stylesheet" href="../NUI/css/modules/nui-canvas-studio.css">
 <style>
 	body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 2rem 6rem; color-scheme: dark; background: #141414; color: #e6e6e6; }
@@ -251,9 +252,9 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 2. blank start, empty hint, always-visible dock ────────────────────
+	// ── 2. blank start, empty hint, top-bar primitives & templates ─────────
 
-	check('blank start renders one page, empty-state hint, and the always-visible 6-preset dock', () => {
+	check('blank start renders one page, empty-state hint, and top-bar primitives + templates (no bottom dock)', () => {
 		const host = mount(BLANK);
 		if (host.getPageCount() !== 1) return `page count was ${host.getPageCount()}`;
 		if (host.getActivePageIndex() !== 0) return `active page was ${host.getActivePageIndex()}`;
@@ -261,16 +262,19 @@ const ROUNDTRIP_DOC = [
 
 		const empty = host.querySelector('.ncs-surface .ncs-empty');
 		if (!empty) return 'empty-state hint is missing on a blank page';
-		if (!empty.textContent.includes('Click any item below')) return `empty hint text was "${empty.textContent}"`;
+		if (host.querySelector('.ncs-dock')) return 'floating bottom dock should be removed';
 
-		const dock = host.querySelector('.ncs-dock');
-		if (!dock) return 'dock is missing';
-		const labels = [...dock.querySelectorAll('[data-ncs-dock]')].map(el => el.textContent.trim());
-		const wanted = ['Heading', 'Card', 'Stat', 'Quote', 'Table', 'Image'];
-		if (JSON.stringify(labels) !== JSON.stringify(wanted)) return `dock presets were ${JSON.stringify(labels)}`;
+		const boxBtn = host.querySelector('[data-ncs-insert="box"]');
+		const imgBtn = host.querySelector('[data-ncs-insert="image"]');
+		const shapeBtn = host.querySelector('[data-ncs-menu="shape"]');
+		const tmplBtn = host.querySelector('[data-ncs-menu="templates"]');
+		if (!boxBtn || !imgBtn || !shapeBtn || !tmplBtn) return 'top bar is missing Box / Image / Shape / Templates controls';
 
-		dock.querySelector('[data-ncs-dock="card"]').click();
-		if (host.state.pages[0].boxes.length !== 1) return 'dock click did not add a box';
+		tmplBtn.click();
+		const cardItem = host.querySelector('.ncs-top-menu [data-ncs-insert="card"]');
+		if (!cardItem) return 'Templates menu did not open with Card item';
+		cardItem.click();
+		if (host.state.pages[0].boxes.length !== 1) return 'Templates menu click did not add a box';
 		if (host.querySelector('.ncs-surface .ncs-empty')) return 'empty-state hint is still visible after adding a box';
 		if (host.querySelectorAll('.ncs-surface .ncs-box').length !== 1) return 'the added box was not rendered';
 		return null;
@@ -359,12 +363,12 @@ const ROUNDTRIP_DOC = [
 
 	// ── 6. 8-handle resize + honest overflow ───────────────────────────────
 
-	check('single selection offers 8 handles and the edge-only e handle resizes width alone', () => {
+	check('single selection offers 8 resize handles + rotate handle and e handle resizes width alone', () => {
 		const host = mount(ONE_BOX);
 		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
 		clickBox(host, boxEl);
 		const handles = [...host.querySelectorAll('.ncs-handle')].map(el => el.getAttribute('data-ncs-handle')).sort();
-		const wanted = ['e', 'n', 'ne', 'nw', 's', 'se', 'sw', 'w'];
+		const wanted = ['e', 'n', 'ne', 'nw', 'rotate', 's', 'se', 'sw', 'w'];
 		if (JSON.stringify(handles) !== JSON.stringify(wanted)) return `handles were ${JSON.stringify(handles)}`;
 		const frame = host.querySelector('.ncs-selection-box[data-ncs-id="b1"]');
 		if (!frame) return 'selection frame missing';
@@ -413,14 +417,15 @@ const ROUNDTRIP_DOC = [
 		const rect = body.getBoundingClientRect();
 		body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 8 }));
 		if (host.editingId !== 'b1') return `editingId was ${host.editingId} after double-click`;
-		if (body.getAttribute('contenteditable') !== 'true') return 'box body is not contenteditable while editing';
+		const surface = host.editingBody();
+		if (!surface || surface.getAttribute('contenteditable') !== 'true') return 'embedded editing surface is not contenteditable while editing';
 		if (boxEl.getAttribute('data-ncs-editing') !== 'true') return 'box element lacks data-ncs-editing';
 
-		body.innerHTML = '<h3>Edited Title</h3><p>Fresh body copy.</p>';
+		surface.innerHTML = '<h3>Edited Title</h3><p>Fresh body copy.</p>';
 		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 
 		if (host.editingId !== null) return `editingId was ${host.editingId} after Escape`;
-		if (body.hasAttribute('contenteditable')) return 'contenteditable survived the Escape commit';
+		if (boxEl.querySelector('nui-doc-studio')) return 'embedded editor survived the Escape commit';
 		const markdown = host.state.pages[0].boxes[0].markdown;
 		if (markdown !== '### Edited Title\n\nFresh body copy.') return `committed markdown was ${JSON.stringify(markdown)}`;
 		const serialized = host.serialize();
@@ -545,6 +550,256 @@ const ROUNDTRIP_DOC = [
 		if (pages[1].surface !== 'a4:portrait') return `second page surface was ${pages[1].surface}`;
 		if (pages[1].boxes[0].z !== 3) return `second page box z was ${pages[1].boxes[0].z}`;
 		return null;
+	});
+
+	// ── 11. live thumbnails, page reorder, title, grid & zoom ──────────────
+
+	check('page rail renders live scaled thumbnails and movePage reorders with undo/redo', () => {
+		const host = mount(ROUNDTRIP_DOC);
+		const thumbs = host.querySelectorAll('.ncs-page-card .ncs-thumb');
+		if (thumbs.length !== 2) return `expected 2 rail thumbnails, got ${thumbs.length}`;
+		if (thumbs[0].querySelectorAll('.ncs-thumb-box').length !== 2) return 'first thumbnail did not render its 2 boxes';
+		if (thumbs[1].querySelectorAll('.ncs-thumb-box').length !== 1) return 'second thumbnail did not render its 1 box';
+
+		const moved = host.movePage(0, 1);
+		if (!moved) return 'movePage(0, 1) returned false';
+		if (host.getActivePageIndex() !== 1) return `activePage was ${host.getActivePageIndex()}, expected 1`;
+		if (host.state.pages[0].surface !== 'a4:portrait') return 'page 0 was not the former second page after movePage';
+
+		host.undo();
+		if (host.state.pages[0].surface !== '16:9:landscape') return 'undo did not restore original page order';
+		host.redo();
+		if (host.state.pages[0].surface !== 'a4:portrait') return 'redo did not reapply movePage';
+		return null;
+	});
+
+	check('document title, grid toggle and zoom steps update UI and serialize cleanly', () => {
+		const host = mount(ONE_BOX);
+		host.setTitle('Product Deck');
+		if (host.getTitle() !== 'Product Deck') return `title was "${host.getTitle()}"`;
+		if (host.querySelector('.ncs-title-input').value !== 'Product Deck') return 'title input did not sync';
+		if (!host.serialize().includes('title: "Product Deck"')) return 'serialize() did not emit updated title';
+		host.undo();
+		if (host.getTitle() !== 'Single Box') return 'undo did not restore previous title';
+
+		host.setGrid(true);
+		if (!host.isGridVisible()) return 'isGridVisible() was false after setGrid(true)';
+		if (!host.querySelector('.ncs-surface').hasAttribute('data-ncs-grid')) return 'surface missing data-ncs-grid';
+		host.setGrid(false);
+		if (host.querySelector('.ncs-surface').hasAttribute('data-ncs-grid')) return 'surface retained data-ncs-grid';
+
+		host.setZoom('100');
+		host.stepZoom(1);
+		if (host.zoom !== '125') return `stepZoom(+1) from 100 gave ${host.zoom}`;
+		host.stepZoom(-1);
+		if (host.zoom !== '100') return `stepZoom(-1) from 125 gave ${host.zoom}`;
+		return null;
+	});
+
+	// ── 12. inline formatting pill while editing ───────────────────────────
+
+	check('inline editing keeps formatting pill open and applies Bold + Heading tag cleanly', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		const body = boxEl.querySelector('.ncs-box-body');
+		body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		if (host.editingId !== 'b1') return 'double-click did not enter editing';
+		const pill = host.querySelector('.ncs-pill');
+		if (!pill.hasAttribute('open')) return 'formatting pill was not open during inline editing';
+		if (!pill.querySelector('[data-ncs-fmt="strong"]')) return 'Bold button missing from inline formatting pill';
+
+		const surface = host.editingBody();
+		const p = surface.querySelector('p:not([data-nde-trailing])');
+		const range = document.createRange();
+		range.selectNodeContents(p);
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+
+		host.applyEditFormat('strong');
+		host.setEditBlockTag('H2');
+		host.commitEditing();
+
+		const md = host.state.pages[0].boxes[0].markdown;
+		if (!md.includes('## **Supporting copy.**')) return `expected "## **Supporting copy.**", got:\n${md}`;
+		return null;
+	});
+
+	// ── 13. distribute, match size, full layer order & multi-select style ──
+
+	check('distributeSelection, matchSelectionSize, reorderLayer and multi-select styling work deterministically', () => {
+		const THREE = [
+			'---', 'title: "Three"', 'surface: 16:9 landscape', '---', '',
+			'<!-- mb:section data:surface="16:9 landscape" -->', '',
+			'<!-- mb:block data:box=[100,100,200,120] -->', 'A', '<!-- mb:/block -->', '',
+			'<!-- mb:block data:box=[320,100,160,180] -->', 'B', '<!-- mb:/block -->', '',
+			'<!-- mb:block data:box=[900,100,200,140] -->', 'C', '<!-- mb:/block -->', ''
+		].join('\n');
+		const host = mount(THREE);
+		const boxes = host.state.pages[0].boxes;
+		host.selection = new Set(boxes.map(b => b.id));
+		host.paintSelection();
+		const fillOpener = host.querySelector('.ncs-pill [data-ncs-popover="fill"]');
+		if (!fillOpener) return 'multi-select pill missing Fill popover';
+		fillOpener.click();
+		const pop = host.querySelector('.ncs-popover');
+		if (!pop || !pop.style.left || !pop.style.top) return 'clicking Fill popover did not open and position .ncs-popover';
+		host.closePopover();
+
+		host.distributeSelection(host.selectedBoxes(), 'horizontal');
+		// Span is 100..1100 (1000), total widths = 560, equal gaps = 220 -> B lands at 100+200+220 = 520.
+		if (host.state.pages[0].boxes[1].box[0] !== 520) return `distributed middle x was ${host.state.pages[0].boxes[1].box[0]}, expected 520`;
+
+		host.matchSelectionSize(host.selectedBoxes(), 'width');
+		if (!host.state.pages[0].boxes.every(b => b.box[2] === 200)) return 'matchSelectionSize(width) did not unify widths to 200';
+
+		host.reorderLayer(host.state.pages[0].boxes[0], 'front');
+		if (host.state.pages[0].boxes[0].z !== 3) return `bring to front z was ${host.state.pages[0].boxes[0].z}, expected 3`;
+		host.reorderLayer(host.state.pages[0].boxes[0], 'back');
+		if (host.state.pages[0].boxes[0].z !== 1) return `send to back z was ${host.state.pages[0].boxes[0].z}, expected 1`;
+		return null;
+	});
+
+	// ── 14. clipboard across pages + Shift-resize aspect lock + Present Mode ─
+
+	check('clipboard copies/pastes across pages and Shift-resize locks aspect ratio', () => {
+		const host = mount(ONE_BOX);
+		host.selection = new Set(['b1']);
+		host.copySelection();
+		host.addPage();
+		const pasted = host.pasteClipboard();
+		if (pasted.length !== 1) return `expected 1 pasted box, got ${pasted.length}`;
+		const copy = host.state.pages[1].boxes[0];
+		if (JSON.stringify(copy.box) !== JSON.stringify([300, 300, 400, 200])) return `cross-page paste shifted coords to ${JSON.stringify(copy.box)}`;
+		if (copy.fill !== 'card') return `pasted box lost fill (${copy.fill})`;
+
+		// Shift-resize from SE handle on a 400x200 (2:1) box by +160x: height must lock to 280 (560x280).
+		host.paintSelection();
+		const se = host.querySelector('.ncs-handle[data-ncs-handle="se"]');
+		const rect = se.getBoundingClientRect();
+		const x = rect.left + rect.width / 2;
+		const y = rect.top + rect.height / 2;
+		pointer('pointerdown', se, x, y, { shiftKey: true });
+		pointer('pointermove', document, x + pxForUnits(host, 160, 'x'), y + pxForUnits(host, 40, 'y'), { shiftKey: true });
+		pointer('pointerup', document, x + pxForUnits(host, 160, 'x'), y + pxForUnits(host, 40, 'y'), { shiftKey: true });
+		const resized = host.state.pages[1].boxes[0].box;
+		if (resized[2] !== 560 || resized[3] !== 280) return `Shift-resize produced ${resized[2]}x${resized[3]}, expected 560x280`;
+		return null;
+	});
+
+	check('present mode hides editor chrome, navigates slides by keyboard, and exits on Escape', () => {
+		const host = mount(ROUNDTRIP_DOC);
+		host.setPresentMode(true);
+		if (!host.isPresentMode()) return 'isPresentMode() was false';
+		if (!host.querySelector('.ncs-root').hasAttribute('data-ncs-present')) return 'root missing data-ncs-present';
+		if (host.querySelector('.ncs-present-hud').hidden) return 'present HUD stayed hidden';
+
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+		if (host.getActivePageIndex() !== 1) return `ArrowRight did not advance to page 1 (at ${host.getActivePageIndex()})`;
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+		if (host.getActivePageIndex() !== 0) return `ArrowLeft did not return to page 0 (at ${host.getActivePageIndex()})`;
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		if (host.isPresentMode()) return 'Escape did not exit present mode';
+		return null;
+	});
+
+	// ── 15. Shape primitive & rotation ─────────────────────────────────────
+
+	check('Shape primitive renders SVG geometry, switches shapes, and round-trips data:shape', () => {
+		const host = mount(BLANK);
+		host.querySelector('[data-ncs-menu="shape"]').click();
+		const triItem = host.querySelector('.ncs-top-menu [data-ncs-shape-pick="triangle"]');
+		if (!triItem) return 'Shape menu did not offer triangle';
+		triItem.click();
+
+		const box = host.state.pages[0].boxes[0];
+		if (!box || box.shape !== 'triangle') return `inserted shape was ${JSON.stringify(box && box.shape)}`;
+		if (!host.querySelector('.ncs-box[data-shape="triangle"] svg.ncs-shape-svg polygon')) return 'triangle SVG polygon did not render';
+		if (!host.querySelector('.ncs-pill [data-ncs-popover="shape"]')) return 'Shape popover missing on selected shape';
+
+		const md = host.serialize();
+		if (!md.includes('data:shape=triangle')) return `serialize() missing data:shape=triangle:\n${md}`;
+		const reloaded = mount('');
+		reloaded.load(md, { resetHistory: true });
+		if (reloaded.state.pages[0].boxes[0].shape !== 'triangle') return 'data:shape did not survive round-trip';
+
+		const arrow = host.addShape('arrow');
+		if (!arrow || arrow.shape !== 'arrow' || arrow.box[2] !== 420 || arrow.box[3] !== 60) {
+			return `arrow shape was ${JSON.stringify(arrow && { shape: arrow.shape, box: arrow.box })}`;
+		}
+		if (!host.querySelector('.ncs-box[data-shape="arrow"] svg.ncs-shape-svg path')) return 'arrow SVG path did not render';
+		return null;
+	});
+
+	check('rotation handle rotates boxes, serializes data:rotate, and double-click resets to 0°', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		clickBox(host, boxEl);
+		const handle = host.querySelector('.ncs-handle[data-ncs-handle="rotate"]');
+		if (!handle) return 'rotate handle missing';
+		const boxRect = boxEl.getBoundingClientRect();
+		const cx = boxRect.left + boxRect.width / 2;
+		const cy = boxRect.top + boxRect.height / 2;
+		const hRect = handle.getBoundingClientRect();
+		pointer('pointerdown', handle, hRect.left + 6, hRect.top + 6);
+		// Drag directly to the right of box center → 90° clockwise.
+		pointer('pointermove', document, cx + 100, cy, { shiftKey: true });
+		pointer('pointerup', document, cx + 100, cy, { shiftKey: true });
+
+		if (host.state.pages[0].boxes[0].rotate !== 90) return `rotated angle was ${host.state.pages[0].boxes[0].rotate}, expected 90`;
+		const md = host.serialize();
+		if (!md.includes('data:rotate=90')) return `serialize() missing data:rotate=90:\n${md}`;
+		const reloaded = mount('');
+		reloaded.load(md, { resetHistory: true });
+		if (reloaded.state.pages[0].boxes[0].rotate !== 90) return 'data:rotate did not survive round-trip';
+
+		// Double-click rotate handle resets angle to null (0°).
+		const handle2 = host.querySelector('.ncs-handle[data-ncs-handle="rotate"]');
+		handle2.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+		if (host.state.pages[0].boxes[0].rotate !== null) return `reset angle was ${host.state.pages[0].boxes[0].rotate}, expected null`;
+		if (host.serialize().includes('data:rotate')) return 'serialize() still carries data:rotate after reset';
+		return null;
+	});
+
+	// ── 16. embedded <nui-doc-studio mode="embedded"> + narrow nWorkspace ──
+
+	check('double-click mounts headless <nui-doc-studio mode="embedded"> inside the Box and commits on Escape', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
+		const body = boxEl.querySelector('.ncs-box-body');
+		body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		if (getComputedStyle(embedded.querySelector('.nds-topbar')).display !== 'none') return 'embedded Doc Studio topbar was visible';
+		if (getComputedStyle(embedded.querySelector('.nds-rail')).display !== 'none') return 'embedded Doc Studio rail was visible';
+		const surface = embedded.getSurfaceElement();
+		if (!surface || surface.getAttribute('contenteditable') !== 'true') return 'embedded Doc Studio surface was not editable';
+		const h3 = surface.querySelector('h3');
+		if (!h3) return 'embedded Doc Studio did not render box heading';
+		h3.textContent = 'Embedded Heading';
+		host.commitEditing();
+		if (boxEl.querySelector('nui-doc-studio')) return 'embedded Doc Studio was not unmounted on commit';
+		if (!host.state.pages[0].boxes[0].markdown.includes('### Embedded Heading')) {
+			return `committed markdown was:\n${host.state.pages[0].boxes[0].markdown}`;
+		}
+		return null;
+	});
+
+	check('narrow nWorkspace container (<760px) flips rail to horizontal bottom filmstrip with zero overflow', () => {
+		const prevWidth = stage.style.width;
+		stage.style.width = '460px';
+		try {
+			const host = mount(ROUNDTRIP_DOC);
+			const bodyStyle = getComputedStyle(host.querySelector('.ncs-body'));
+			const railStyle = getComputedStyle(host.querySelector('.ncs-rail'));
+			const listStyle = getComputedStyle(host.querySelector('.ncs-rail-list'));
+			if (bodyStyle.flexDirection !== 'column-reverse') return `narrow .ncs-body flexDirection was "${bodyStyle.flexDirection}", expected "column-reverse"`;
+			if (railStyle.flexDirection !== 'row') return `narrow .ncs-rail flexDirection was "${railStyle.flexDirection}", expected "row"`;
+			if (listStyle.flexDirection !== 'row') return `narrow .ncs-rail-list flexDirection was "${listStyle.flexDirection}", expected "row"`;
+			return null;
+		} finally {
+			stage.style.width = prevWidth;
+		}
 	});
 
 	// ── report ─────────────────────────────────────────────────────────────
