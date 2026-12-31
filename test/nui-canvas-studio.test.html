@@ -1,8 +1,8 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>NUI — nui-canvas-studio surfaces, boxes, gestures, round-trip</title>
+<title>NUI â€” nui-canvas-studio surfaces, boxes, gestures, round-trip</title>
 <link rel="stylesheet" href="../NUI/css/nui-theme.css">
 <link rel="stylesheet" href="../NUI/css/modules/nui-context-toolbar.css">
 <link rel="stylesheet" href="../NUI/css/modules/nui-table-editor.css">
@@ -25,12 +25,12 @@
 </style>
 </head>
 <body>
-<h1>nui-canvas-studio — surfaces, boxes, gestures, round-trip</h1>
+<h1>nui-canvas-studio â€” surfaces, boxes, gestures, round-trip</h1>
 <p>The real component, mounted against the real stylesheets: ratio surfaces, the always-visible
 dock, page operations, drag + snap + undo/redo, 8-handle resize, honest overflow, inline editing,
 locking, grouping, the image dropzone and the full load(serialize()) round-trip. Open through the
 dev server: <code>http://127.0.0.1:5500/test/nui-canvas-studio.test.html</code></p>
-<p id="summary">running…</p>
+<p id="summary">runningâ€¦</p>
 <ul id="results"></ul>
 <div id="stage"></div>
 
@@ -184,6 +184,24 @@ const OVERFLOW_DOC = [
 
 const PIXEL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
+const TABLE_BOX_DOC = [
+	'---',
+	'title: "Table Box"',
+	'surface: 16:9 landscape',
+	'---',
+	'',
+	'<!-- mb:section data:surface="16:9 landscape" -->',
+	'',
+	'<!-- mb:block data:box=[120,120,760,420] -->',
+	'### Segment',
+	'',
+	'| Segment | FY26 |',
+	'| --- | --- |',
+	'| Enterprise | $1.9M |',
+	'<!-- mb:/block -->',
+	''
+].join('\n');
+
 const ROUNDTRIP_DOC = [
 	'---',
 	'title: "Round Trip"',
@@ -217,7 +235,7 @@ const ROUNDTRIP_DOC = [
 		await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
 	}
 
-	// ── 1. surface table + box attribute parser ────────────────────────────
+	// â”€â”€ 1. surface table + box attribute parser â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('SURFACE_VIEWBOXES lists all six ratio surfaces and parseBoxAttr parses box rects', () => {
 		const expected = {
@@ -233,7 +251,7 @@ const ROUNDTRIP_DOC = [
 		for (const [key, [w, h]] of Object.entries(expected)) {
 			const viewBox = SURFACE_VIEWBOXES[key];
 			if (!viewBox) return `missing surface "${key}"`;
-			if (viewBox.w !== w || viewBox.h !== h) return `${key} was ${viewBox.w}×${viewBox.h}, expected ${w}×${h}`;
+			if (viewBox.w !== w || viewBox.h !== h) return `${key} was ${viewBox.w}Ã—${viewBox.h}, expected ${w}Ã—${h}`;
 		}
 		const cases = [
 			['[10,20,30,40]', [10, 20, 30, 40]],
@@ -247,13 +265,13 @@ const ROUNDTRIP_DOC = [
 		for (const [raw, want] of cases) {
 			const got = parseBoxAttr(raw);
 			if (JSON.stringify(got) !== JSON.stringify(want)) {
-				return `parseBoxAttr(${JSON.stringify(raw)}) → ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`;
+				return `parseBoxAttr(${JSON.stringify(raw)}) â†’ ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`;
 			}
 		}
 		return null;
 	});
 
-	// ── 2. blank start, empty hint, top-bar primitives & templates ─────────
+	// â”€â”€ 2. blank start, empty hint, top-bar primitives & templates â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('blank start renders one page, empty-state hint, and top-bar primitives + templates (no bottom dock)', () => {
 		const host = mount(BLANK);
@@ -281,7 +299,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 3. page operations ─────────────────────────────────────────────────
+	// â”€â”€ 3. page operations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('addPage / duplicatePage / selectPage / deletePage update count, rail and serialized separators', () => {
 		const host = mount(ONE_PAGE);
@@ -319,13 +337,13 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 4. surface switching ───────────────────────────────────────────────
+	// â”€â”€ 4. surface switching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-	check('setSurface("a4 portrait") updates the viewBox to 1000×1414 and serializes a4 portrait', () => {
+	check('setSurface("a4 portrait") updates the viewBox to 1000Ã—1414 and serializes a4 portrait', () => {
 		const host = mount(BLANK);
 		host.setSurface('a4 portrait');
 		const viewBox = host.viewBox();
-		if (viewBox.w !== 1000 || viewBox.h !== 1414) return `viewBox was ${viewBox.w}×${viewBox.h}`;
+		if (viewBox.w !== 1000 || viewBox.h !== 1414) return `viewBox was ${viewBox.w}Ã—${viewBox.h}`;
 		const surface = host.querySelector('.ncs-surface');
 		if (surface.style.getPropertyValue('--ncs-vw').trim() !== '1000') return `--ncs-vw was "${surface.style.getPropertyValue('--ncs-vw')}"`;
 		if (surface.style.getPropertyValue('--ncs-vh').trim() !== '1414') return `--ncs-vh was "${surface.style.getPropertyValue('--ncs-vh')}"`;
@@ -337,18 +355,18 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 5. drag + snap + 1-step undo/redo ──────────────────────────────────
+	// â”€â”€ 5. drag + snap + 1-step undo/redo â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('dragging snaps in viewBox units and undo/redo restore and reapply in one step each', () => {
 		const host = mount(ONE_BOX);
 		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
 		if (!boxEl) return 'box element not rendered';
-		// +87 units: no snap candidate within 14 of 387, so it rounds to the 20-unit grid → 380.
+		// +87 units: no snap candidate within 14 of 387, so it rounds to the 20-unit grid â†’ 380.
 		dragBox(host, boxEl, 87, 0);
 		const moved = host.state.pages[0].boxes[0].box;
 		if (moved[0] !== 380) return `x after drag was ${moved[0]}, expected snapped 380`;
 		if (moved[1] !== 300) return `y after drag was ${moved[1]}, expected 300`;
-		if (moved[2] !== 400 || moved[3] !== 200) return `size changed during move: ${moved[2]}×${moved[3]}`;
+		if (moved[2] !== 400 || moved[3] !== 200) return `size changed during move: ${moved[2]}Ã—${moved[3]}`;
 		if (host.undoStack.length !== 1) return `drag pushed ${host.undoStack.length} history entries, expected 1`;
 
 		if (host.undo() !== true) return 'undo() returned false after a drag';
@@ -362,7 +380,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 6. 8-handle resize + honest overflow ───────────────────────────────
+	// â”€â”€ 6. 8-handle resize + honest overflow â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('single selection offers 8 resize handles + rotate handle and e handle resizes width alone', () => {
 		const host = mount(ONE_BOX);
@@ -408,7 +426,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 7. inline editing + Escape commit ──────────────────────────────────
+	// â”€â”€ 7. inline editing + Escape commit â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('double-click enters inline editing and Escape commits via domToMarkdown', () => {
 		const host = mount(ONE_BOX);
@@ -435,7 +453,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 8. locking ─────────────────────────────────────────────────────────
+	// â”€â”€ 8. locking â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('locking blocks drag and edit, offers Unlock, and unlocking clears data:lock from serialize()', () => {
 		const host = mount(ONE_BOX);
@@ -472,7 +490,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 9. grouping ────────────────────────────────────────────────────────
+	// â”€â”€ 9. grouping â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('multi-select grouping and ungrouping keeps exact box coordinates', () => {
 		const host = mount(TWO_BOXES);
@@ -500,7 +518,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 10. image dropzone + full round-trip ───────────────────────────────
+	// â”€â”€ 10. image dropzone + full round-trip â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('image dropzone URL paste renders <img> and serializes cleanly', () => {
 		const host = mount(BLANK);
@@ -531,7 +549,7 @@ const ROUNDTRIP_DOC = [
 		const second = mount('');
 		second.load(serialized, { resetHistory: true });
 		const again = second.serialize();
-		if (again !== serialized) return 'serialize() → load() → serialize() is not stable';
+		if (again !== serialized) return 'serialize() â†’ load() â†’ serialize() is not stable';
 		if (second.getPageCount() !== 2) return `page count was ${second.getPageCount()}, expected 2`;
 		const pages = second.state.pages;
 		const locked = pages[0].boxes[0];
@@ -553,7 +571,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 11. live thumbnails, page reorder, title, grid & zoom ──────────────
+	// â”€â”€ 11. live thumbnails, page reorder, title, grid & zoom â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('page rail renders live scaled thumbnails and movePage reorders with undo/redo', () => {
 		const host = mount(ROUNDTRIP_DOC);
@@ -597,7 +615,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 12. inline formatting pill while editing ───────────────────────────
+	// â”€â”€ 12. inline formatting pill while editing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('inline editing keeps formatting pill open and applies Bold + Heading tag cleanly', () => {
 		const host = mount(ONE_BOX);
@@ -626,7 +644,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 13. distribute, match size, full layer order & multi-select style ──
+	// â”€â”€ 13. distribute, match size, full layer order & multi-select style â”€â”€
 
 	check('distributeSelection, matchSelectionSize, reorderLayer and multi-select styling work deterministically', () => {
 		const THREE = [
@@ -661,7 +679,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 14. clipboard across pages + Shift-resize aspect lock + Present Mode ─
+	// â”€â”€ 14. clipboard across pages + Shift-resize aspect lock + Present Mode â”€
 
 	check('clipboard copies/pastes across pages and Shift-resize locks aspect ratio', () => {
 		const host = mount(ONE_BOX);
@@ -704,7 +722,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 15. Shape primitive & rotation ─────────────────────────────────────
+	// â”€â”€ 15. Shape primitive & rotation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	check('Shape primitive renders SVG geometry, switches shapes, and round-trips data:shape', () => {
 		const host = mount(BLANK);
@@ -732,7 +750,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	check('rotation handle rotates boxes, serializes data:rotate, and double-click resets to 0°', () => {
+	check('rotation handle rotates boxes, serializes data:rotate, and double-click resets to 0Â°', () => {
 		const host = mount(ONE_BOX);
 		const boxEl = host.querySelector('.ncs-box[data-ncs-id="b1"]');
 		clickBox(host, boxEl);
@@ -743,7 +761,7 @@ const ROUNDTRIP_DOC = [
 		const cy = boxRect.top + boxRect.height / 2;
 		const hRect = handle.getBoundingClientRect();
 		pointer('pointerdown', handle, hRect.left + 6, hRect.top + 6);
-		// Drag directly to the right of box center → 90° clockwise.
+		// Drag directly to the right of box center â†’ 90Â° clockwise.
 		pointer('pointermove', document, cx + 100, cy, { shiftKey: true });
 		pointer('pointerup', document, cx + 100, cy, { shiftKey: true });
 
@@ -754,7 +772,7 @@ const ROUNDTRIP_DOC = [
 		reloaded.load(md, { resetHistory: true });
 		if (reloaded.state.pages[0].boxes[0].rotate !== 90) return 'data:rotate did not survive round-trip';
 
-		// Double-click rotate handle resets angle to null (0°).
+		// Double-click rotate handle resets angle to null (0Â°).
 		const handle2 = host.querySelector('.ncs-handle[data-ncs-handle="rotate"]');
 		handle2.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
 		if (host.state.pages[0].boxes[0].rotate !== null) return `reset angle was ${host.state.pages[0].boxes[0].rotate}, expected null`;
@@ -762,7 +780,7 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
-	// ── 16. embedded <nui-doc-studio mode="embedded"> + narrow nWorkspace ──
+	// â”€â”€ 16. embedded <nui-doc-studio mode="embedded"> + narrow nWorkspace â”€â”€
 
 	check('double-click mounts headless <nui-doc-studio mode="embedded"> inside the Box and commits on Escape', () => {
 		const host = mount(ONE_BOX);
@@ -813,14 +831,121 @@ const ROUNDTRIP_DOC = [
 		}
 	});
 
-	// ── report ─────────────────────────────────────────────────────────────
+	// â”€â”€ embedded Table Editor vs the Box editing pill â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+	check('the Box editing pill yields to the embedded Table Editor controls while a table is selected', () => {
+		const host = mount(TABLE_BOX_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		const body = boxEl.querySelector('.ncs-box-body');
+		body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const table = surface.querySelector('table');
+		if (!table) return 'the Box table did not render a <table>';
+		const cell = table.querySelector('td') || table.querySelector('th');
+		const rect = table.getBoundingClientRect();
+		cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: rect.x + 5, clientY: rect.y + 5 }));
+		cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+		cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		if (!host.tableSelectionActive) return 'the table selection did not reach the Canvas Studio';
+		const pill = host.querySelector('.ncs-pill');
+		if (pill.hasAttribute('open')) return 'the editing pill stayed open over the Table Editor controls';
+		const zone = embedded.querySelector('.nte-zone');
+		if (!zone || !zone.hasAttribute('open')) return 'the Table Editor controls did not open';
+		// The two surfaces must not share any screen area: they are both anchored
+		// above the same box, so an overlap means one hides the other.
+		const pr = pill.getBoundingClientRect();
+		const zr = zone.getBoundingClientRect();
+		const overlap = !(zr.right <= pr.left || zr.left >= pr.right || zr.bottom <= pr.top || zr.top >= pr.bottom);
+		if (overlap) return 'the editing pill and the Table Editor controls overlap';
+		return null;
+	});
+
+	check('the editing pill returns when the embedded Table Editor selection is cleared', () => {
+		const host = mount(TABLE_BOX_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const table = surface.querySelector('table');
+		const cell = table.querySelector('td') || table.querySelector('th');
+		const rect = table.getBoundingClientRect();
+		cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: rect.x + 5, clientY: rect.y + 5 }));
+		cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+		cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		if (!host.tableSelectionActive) return 'the table selection did not reach the Canvas Studio';
+		const overlay = embedded.querySelector('.nte-overlay');
+		overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		if (host.tableSelectionActive) return 'Escape did not clear the table selection';
+		const pill = host.querySelector('.ncs-pill');
+		if (!pill.hasAttribute('open')) return 'the editing pill did not come back after the table selection cleared';
+		if (!pill.textContent.includes('Block')) return 'the editing pill came back empty';
+		return null;
+	});
+
+	// â”€â”€ embedded media placeholder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+	check('the embedded media placeholder fills from a pasted URL and refuses a relative one', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		embedded.openInsertPicker();
+		const tile = embedded.querySelector('.nds-picker .nds-tile[data-command="image"]');
+		if (!tile) return 'the block picker did not offer an Image tile';
+		tile.click();
+		const surface = embedded.getSurfaceElement();
+		const placeholder = surface.querySelector('.nds-media-empty');
+		if (!placeholder) return 'the media block did not render a placeholder';
+		if (!placeholder.querySelector('.nds-media-empty-url-input')) return 'the placeholder has no URL field';
+		// A host without a media library must not show a button that cannot work.
+		if (placeholder.querySelector('[data-nds-media-action="library"]')) return 'the placeholder offered a Media library button with no host hook';
+		const input = placeholder.querySelector('.nds-media-empty-url-input');
+		const useUrl = placeholder.querySelector('[data-nds-media-action="url"]');
+		const error = placeholder.querySelector('.nds-media-empty-error');
+		input.value = 'not a url';
+		useUrl.click();
+		if (error.hidden) return 'a relative URL was accepted without an error';
+		if (!surface.querySelector('.nds-media-empty')) return 'a relative URL was applied instead of rejected';
+		input.value = 'https://example.com/photo.png';
+		useUrl.click();
+		const img = surface.querySelector('figure img');
+		if (!img) return 'a valid URL did not produce an <img>';
+		if (img.getAttribute('src') !== 'https://example.com/photo.png') return `the image src was "${img.getAttribute('src')}"`;
+		return null;
+	});
+
+	check('typing in the media URL field does not mark the document dirty', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		embedded.openInsertPicker();
+		embedded.querySelector('.nds-picker .nds-tile[data-command="image"]').click();
+		const surface = embedded.getSurfaceElement();
+		const placeholder = surface.querySelector('.nds-media-empty');
+		if (!placeholder) return 'the media block did not render a placeholder';
+		const input = placeholder.querySelector('.nds-media-empty-url-input');
+		let changes = 0;
+		embedded.addEventListener('nui-change', () => { changes += 1; });
+		input.value = 'https://example.com/typing.png';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		if (changes !== 0) return `typing in the URL field emitted ${changes} document change events`;
+		return null;
+	});
+
+	// â”€â”€ report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 	const list = document.getElementById('results');
 	const summary = document.getElementById('summary');
 	for (const result of results) {
 		const item = document.createElement('li');
 		item.className = result.ok ? 'pass' : 'fail';
-		item.textContent = result.ok ? result.name : `${result.name} — ${result.detail}`;
+		item.textContent = result.ok ? result.name : `${result.name} â€” ${result.detail}`;
 		list.appendChild(item);
 	}
 	const failed = results.filter(result => !result.ok).length;

@@ -734,9 +734,14 @@ function makeTable(doc) {
 }
 
 // A freshly inserted media block has no image yet, so it renders a blank placeholder
-// with the two ways to fill it. `data-nde-chrome` keeps it out of serialization, so an
+// with the ways to fill it. `data-nde-chrome` keeps it out of serialization, so an
 // unfilled block is never written to the markdown as a broken image.
-export function createMediaPlaceholder(doc) {
+//
+// The URL field is the only path that always works: it needs no host hook and no
+// file system, so a media block is never a dead end. The library is a host hook —
+// `studio.openMediaLibrary` — so its button is only rendered when one exists; an
+// always-present button that always fails is worse than no button.
+export function createMediaPlaceholder(doc, { hasLibrary = false } = {}) {
 	const empty = doc.createElement('span');
 	empty.className = 'nds-media-empty';
 	empty.setAttribute('data-nde-chrome', '');
@@ -749,6 +754,7 @@ export function createMediaPlaceholder(doc) {
 	const actions = doc.createElement('span');
 	actions.className = 'nds-media-empty-actions';
 	for (const [action, text] of [['upload', 'Upload from disk'], ['library', 'Media library']]) {
+		if (action === 'library' && !hasLibrary) continue;
 		const button = doc.createElement('button');
 		button.type = 'button';
 		button.className = 'nds-media-empty-btn';
@@ -756,11 +762,28 @@ export function createMediaPlaceholder(doc) {
 		button.textContent = text;
 		actions.appendChild(button);
 	}
-	empty.append(glyph, label, actions);
+	const urlRow = doc.createElement('span');
+	urlRow.className = 'nds-media-empty-url';
+	const urlInput = doc.createElement('input');
+	urlInput.type = 'url';
+	urlInput.className = 'nds-media-empty-url-input';
+	urlInput.placeholder = 'https://…';
+	urlInput.setAttribute('aria-label', 'Image URL');
+	const urlButton = doc.createElement('button');
+	urlButton.type = 'button';
+	urlButton.className = 'nds-media-empty-btn';
+	urlButton.setAttribute('data-nds-media-action', 'url');
+	urlButton.textContent = 'Use URL';
+	urlRow.append(urlInput, urlButton);
+	const error = doc.createElement('span');
+	error.className = 'nds-media-empty-error';
+	error.hidden = true;
+	error.setAttribute('role', 'alert');
+	empty.append(glyph, label, urlRow, actions, error);
 	return empty;
 }
 
-function buildInsert(commandId, doc) {
+function buildInsert(commandId, doc, { hasLibrary = false } = {}) {
 	switch (commandId) {
 		case 'p': {
 			const p = createEmptyParagraph(doc);
@@ -828,7 +851,7 @@ function buildInsert(commandId, doc) {
 			figure.setAttribute('data-nde-kind', 'block');
 			figure.setAttribute('data-nde-preset', 'image');
 			const plate = doc.createElement('p');
-			plate.appendChild(createMediaPlaceholder(doc));
+			plate.appendChild(createMediaPlaceholder(doc, { hasLibrary }));
 			const figcaption = doc.createElement('figcaption');
 			const caption = doc.createElement('p');
 			caption.textContent = 'Caption';
@@ -883,6 +906,10 @@ export function insertIntoContainer(containerEl, commandId, surface, sourceConte
 	// sibling position instead of appending. Omitted/null keeps the historical
 	// append behaviour byte-for-byte, which the outline `+` relies on.
 	const beforeEl = options && options.beforeEl ? options.beforeEl : null;
+	// The media library is a host hook on the studio element. The placeholder only
+	// offers it when one exists, so a media block never shows a button that cannot work.
+	const studioEl = surface.closest ? surface.closest('nui-doc-studio') : null;
+	const hasLibrary = Boolean(studioEl && typeof studioEl.openMediaLibrary === 'function');
 	const rootScope = containerEl === surface;
 	const containerKind = rootScope ? 'root' : classifyStudioNode(containerEl);
 	if (!containerKind) return { changed: false, message: 'Insert target is not a document container' };
@@ -911,7 +938,7 @@ export function insertIntoContainer(containerEl, commandId, surface, sourceConte
 		if (commandId !== 'block' && commandId !== 'card' && commandId !== 'image' && commandId !== 'media') {
 			return { changed: false, message: 'Document chrome holds blocks only' };
 		}
-		const built = buildInsert(commandId, doc);
+		const built = buildInsert(commandId, doc, { hasLibrary });
 		containerEl.appendChild(built.element);
 		applyNodeAttr(built.element, 'repeat', containerKind === 'chromeHeader' ? 'header' : 'footer', sourceContext);
 		return { changed: true, element: built.element, focusEl: built.focusEl };
@@ -937,7 +964,7 @@ export function insertIntoContainer(containerEl, commandId, surface, sourceConte
 		return { changed: false, message: `A ${targetKind} cannot be inserted into a ${scopeKind === 'col' ? 'column' : 'block'}` };
 	}
 
-	const built = buildInsert(commandId, doc);
+	const built = buildInsert(commandId, doc, { hasLibrary });
 	if (!built) return { changed: false, message: `Unsupported insert: ${commandId}` };
 	if (beforeEl && beforeEl.parentElement === host) host.insertBefore(built.element, beforeEl);
 	else if (host.classList.contains('nui-blocks-main')) appendToMain(host, built.element);

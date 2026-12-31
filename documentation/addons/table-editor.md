@@ -148,6 +148,12 @@ wholeTable, duringGesture }`. A range gesture removes the browser text selection
 an embedding document editor listens for `wholeTable` after pointer-up and converts it
 to its object-level move/delete selection. Selection events never create history.
 
+Inside `<nui-doc-studio>` the event stops at the studio's surface, so the studio
+re-dispatches it on the host element as `nui-table-selection-change` with `{ range,
+wholeTable }`. A host that mounts a table editor inside its own toolbar surface needs
+that signal to know when the table owns the selection — `<nui-canvas-studio>` uses it
+to yield its editing pill to the table controls.
+
 ```javascript
 table.addEventListener('nui-change', (e) => {
     if (e.detail.type === 'structure') save();

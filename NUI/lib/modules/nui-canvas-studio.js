@@ -433,6 +433,11 @@ class NuiCanvasStudio extends HTMLElement {
 		this.selection = new Set();
 		this.editingId = null;
 		this.embeddedEditor = null;
+		// The Table Editor's controls and the Box editing pill are both anchored above
+		// the edited box, so they land in the same rect and one occludes the other.
+		// While the table owns a selection its toolbar takes the space and the pill
+		// yields; `nui-table-selection-change` carries the range (null when cleared).
+		this.tableSelectionActive = false;
 		this.sourceMode = false;
 		this.gridVisible = false;
 		this.presentMode = false;
@@ -1652,7 +1657,8 @@ class NuiCanvasStudio extends HTMLElement {
 	positionPill(rect, unit) {
 		const pill = this.els.pill;
 		const bounds = this.selectionBounds(rect, unit);
-		const open = Boolean(bounds) && !this.gesture && !this.sourceMode && !this.presentMode;
+		const open = Boolean(bounds) && !this.gesture && !this.sourceMode && !this.presentMode
+			&& !(this.editingId && this.tableSelectionActive);
 		// The attribute, not the property: the element may not be upgraded yet, and the
 		// stylesheet keys visibility off `nui-context-toolbar[open]`.
 		pill.toggleAttribute('open', open);
@@ -1928,7 +1934,10 @@ class NuiCanvasStudio extends HTMLElement {
 		this.popoverOpeners.clear();
 		this.editFormatButtons.clear();
 		const boxes = this.selectedBoxes();
-		const open = Boolean(boxes.length) && !this.gesture && !this.sourceMode && !this.presentMode;
+		// The table editor's toolbar owns the space above the box while it holds a
+		// selection; the pill yields so the two never stack on the same rect.
+		const open = Boolean(boxes.length) && !this.gesture && !this.sourceMode && !this.presentMode
+			&& !(this.editingId && this.tableSelectionActive);
 		pill.toggleAttribute('open', open);
 		if (!open) return;
 
@@ -2325,6 +2334,14 @@ class NuiCanvasStudio extends HTMLElement {
 		body.append(editor);
 		editor.load(box.markdown || '');
 		this.embeddedEditor = editor;
+		this.tableSelectionActive = false;
+		editor.addEventListener('nui-table-selection-change', event => {
+			const active = Boolean(event.detail && event.detail.range);
+			if (active === this.tableSelectionActive) return;
+			this.tableSelectionActive = active;
+			this.renderPill();
+			this.positionChrome();
+		});
 		editor.focusSurface(event);
 		this.paintSelection();
 	}
@@ -2393,6 +2410,7 @@ class NuiCanvasStudio extends HTMLElement {
 		this.editingId = null;
 		const editor = this.embeddedEditor;
 		this.embeddedEditor = null;
+		this.tableSelectionActive = false;
 		const el = this.boxElements.get(id);
 		const box = this.boxById(id);
 		if (!el || !box) {

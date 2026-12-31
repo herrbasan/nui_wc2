@@ -1605,13 +1605,31 @@ const DESCRIBE_DOC = [
 		const buttons = [...placeholder.querySelectorAll('button')].map(el => el.textContent.trim());
 		if (!buttons.includes('Upload from disk')) return `the placeholder has no upload action: ${buttons.join(', ')}`;
 
-		// With no host hook the library button must say so rather than open a browser.
+		// With no host hook the library button is NOT offered: a button that cannot
+		// work is worse than no button. The URL field is the always-available path.
 		if (typeof host.openMediaLibrary === 'function') return 'the studio ships a media library';
-		placeholder.querySelector('[data-nds-media-action="library"]').click();
+		if (buttons.includes('Media library')) return `the placeholder offers a dead Media library button: ${buttons.join(', ')}`;
+		if (!placeholder.querySelector('.nds-media-empty-url-input')) return 'the placeholder has no URL field';
+
+		// A refused URL is reported IN the placeholder: the studio's notice is a
+		// page-level toast, and a message nobody can see is a message nobody gets.
+		const input = placeholder.querySelector('.nds-media-empty-url-input');
+		const useUrl = placeholder.querySelector('[data-nds-media-action="url"]');
+		const error = placeholder.querySelector('.nds-media-empty-error');
+		if (!error) return 'the placeholder has no in-place error slot';
+		input.value = 'not a url';
+		useUrl.click();
 		await nextFrame();
-		const notice = host.querySelector('.nds-notice');
-		if (!notice || notice.hidden) return 'clicking Media library with no hook showed nothing';
-		if (!/openMediaLibrary/.test(notice.textContent)) return `the notice does not name the hook: ${notice.textContent}`;
+		if (error.hidden) return 'a relative URL was accepted without an error';
+		if (!error.textContent) return 'the rejection message is empty';
+		const stillThere = figure.querySelector('.nds-media-empty');
+		if (!stillThere) return 'a relative URL was applied instead of rejected';
+		input.value = 'https://example.com/photo.png';
+		useUrl.click();
+		await nextFrame();
+		const filled = figure.querySelector('img');
+		if (!filled) return 'a valid URL did not produce an <img>';
+		if (filled.getAttribute('src') !== 'https://example.com/photo.png') return `the image src was "${filled.getAttribute('src')}"`;
 
 		const detail = host.serializeDetailed();
 		if (detail.losses.length) return `the placeholder reported ${detail.losses.length} losses`;

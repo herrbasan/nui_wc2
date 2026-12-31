@@ -1461,6 +1461,49 @@ nui-doc-studio .nds-surface .is-empty::before {
 	color: var(--color-text);
 }
 
+/* The URL field is the path that always works — no host hook, no file system — so it
+   is a real form row rather than a hint. It sits ABOVE the buttons because it is the
+   primary way to fill the block; the buttons are the alternatives. */
+.nds-media-empty-url {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-items: center;
+	gap: var(--nui-space-half);
+	width: 100%;
+	max-width: 26rem;
+}
+
+.nds-media-empty-url-input {
+	flex: 1 1 12rem;
+	min-width: 0;
+	padding: var(--nui-space-quarter) var(--nui-space-half);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius2);
+	background: var(--color-base);
+	color: var(--color-text);
+	font-family: var(--system-ui);
+	font-size: var(--font-size-xsmall);
+}
+
+.nds-media-empty-url-input:focus-visible {
+	outline: var(--border-thickness) solid var(--color-highlight);
+	outline-offset: 1px;
+}
+
+/* Failures are reported IN the placeholder: the studio's notice is a page-level
+   toast, and in embedded mode it is hidden — a message nobody can see is a message
+   nobody gets. */
+.nds-media-empty-error {
+	color: var(--palette-alert);
+	font-size: var(--font-size-xsmall);
+	text-align: center;
+}
+
+.nds-media-empty-error[hidden] {
+	display: none;
+}
+
 /* ── View profiles (geometry only) ───────────────────────────────────────── */
 
 /* Print and Slides lay out at a TRUE size and are scaled down to fit the canvas by

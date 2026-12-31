@@ -584,10 +584,12 @@ function setupStudio(host) {
 		input.click();
 	}
 
+	// The library is a host hook, so the button is only rendered when the hook
+	// exists. The guard below is the invariant, not a fallback: without the hook
+	// there is no button and no call.
 	function pickMediaFromLibrary(placeholder) {
 		if (typeof host.openMediaLibrary !== 'function') {
-			showNotice('No media library is wired — assign studio.openMediaLibrary to browse one.');
-			return;
+			throw new Error('pickMediaFromLibrary needs a host.openMediaLibrary hook');
 		}
 		Promise.resolve(host.openMediaLibrary({ multiple: false, filterType: 'image', title: 'Choose Image' }))
 			.then(entries => {
@@ -597,14 +599,58 @@ function setupStudio(host) {
 			.catch(error => showNotice(`The media library failed: ${error && error.message ? error.message : error}`));
 	}
 
+	// The URL field is the path that always works, so its failures are reported IN the
+	// placeholder: the studio's notice is a page-level toast, and in embedded mode it
+	// is hidden — a message nobody can see is a message nobody gets.
+	function mediaPlaceholderError(placeholder, message) {
+		const error = placeholder.querySelector('.nds-media-empty-error');
+		if (!error) return;
+		error.textContent = message;
+		error.hidden = false;
+	}
+
+	// A stale error must not outlive the input that caused it: the message names the
+	// text that was rejected, so typing a new one clears it.
+	function clearMediaPlaceholderError(placeholder) {
+		const error = placeholder.querySelector('.nds-media-empty-error');
+		if (!error || error.hidden) return;
+		error.textContent = '';
+		error.hidden = true;
+	}
+
+	function applyMediaUrl(placeholder) {
+		const input = placeholder.querySelector('.nds-media-empty-url-input');
+		const value = input ? input.value.trim() : '';
+		if (!value) {
+			mediaPlaceholderError(placeholder, 'Enter an image URL first.');
+			return;
+		}
+		// A pasted address is an ABSOLUTE URL. Resolving it against the page would
+		// turn "not a url" into a link to this very page -- a broken image that looks
+		// like a success.
+		let url;
+		try {
+			url = new URL(value);
+		} catch {
+			mediaPlaceholderError(placeholder, `Not an absolute URL: ${value}`);
+			return;
+		}
+		if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'data:') {
+			mediaPlaceholderError(placeholder, `Unsupported URL scheme: ${url.protocol.replace(':', '')}`);
+			return;
+		}
+		fillMediaPlaceholder(placeholder, { src: url.href, alt: '' });
+	}
+
 	// A media block can arrive with an image that has no source — a document authored
 	// with `![alt]()`, or one inserted before this placeholder existed. Those become
 	// placeholders too, so the block is never a broken image.
 	function ensureMediaPlaceholders() {
+		const hasLibrary = typeof host.openMediaLibrary === 'function';
 		for (const img of [...surface.querySelectorAll('figure.nui-blocks-media img')]) {
 			const src = img.getAttribute('src');
 			if (src && src.trim()) continue;
-			const placeholder = createMediaPlaceholder(doc);
+			const placeholder = createMediaPlaceholder(doc, { hasLibrary });
 			img.replaceWith(placeholder);
 		}
 	}
@@ -616,8 +662,34 @@ function setupStudio(host) {
 		if (!placeholder) return;
 		event.preventDefault();
 		event.stopPropagation();
-		if (button.getAttribute('data-nds-media-action') === 'upload') pickMediaFromDisk(placeholder);
+		const action = button.getAttribute('data-nds-media-action');
+		if (action === 'upload') pickMediaFromDisk(placeholder);
+		else if (action === 'url') applyMediaUrl(placeholder);
 		else pickMediaFromLibrary(placeholder);
+	});
+
+	// Enter in the URL field applies it, so the field behaves like a one-line form.
+	on(surface, 'keydown', event => {
+		const input = event.target && event.target.closest && event.target.closest('.nds-media-empty-url-input');
+		if (!input || !surface.contains(input)) return;
+		if (event.key !== 'Enter') return;
+		event.preventDefault();
+		event.stopPropagation();
+		const placeholder = input.closest('.nds-media-empty');
+		if (placeholder) applyMediaUrl(placeholder);
+	});
+
+	// Typing clears the rejection message: it names the text that was refused.
+	// The event is stopped IMMEDIATELY: the field lives inside the surface, and the
+	// surface's own input handler would mark the DOCUMENT dirty for a keystroke in
+	// chrome that never reaches the markdown. This listener is registered before the
+	// surface's, so stopping here keeps the document's handlers from running.
+	on(surface, 'input', event => {
+		const input = event.target && event.target.closest && event.target.closest('.nds-media-empty-url-input');
+		if (!input || !surface.contains(input)) return;
+		event.stopImmediatePropagation();
+		const placeholder = input.closest('.nds-media-empty');
+		if (placeholder) clearMediaPlaceholderError(placeholder);
 	});
 
 	// ── settings dialog ─────────────────────────────────────────────────────
@@ -4079,7 +4151,19 @@ function setupStudio(host) {
 
 	function onTableSelection(event) {
 		if (!event.target || event.target.tagName !== 'TABLE' || !surface.contains(event.target)) return;
+		// The table's own event stops here so it does not escape the studio's surface.
+		// A HOST still needs to know whether a table owns the selection -- the canvas
+		// uses it to yield its own editing pill -- so it is re-dispatched on the studio
+		// element, where a host can listen.
 		event.stopPropagation();
+		host.dispatchEvent(new CustomEvent('nui-table-selection-change', {
+			bubbles: true,
+			composed: true,
+			detail: {
+				range: event.detail && event.detail.range ? { ...event.detail.range } : null,
+				wholeTable: Boolean(event.detail && event.detail.wholeTable)
+			}
+		}));
 	}
 
 	function onKeyDown(event) {
