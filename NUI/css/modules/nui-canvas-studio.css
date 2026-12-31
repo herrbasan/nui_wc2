@@ -1389,6 +1389,9 @@ nui-canvas-studio {
 	left: 50%;
 	bottom: var(--nui-space-double);
 	z-index: 340;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--nui-space-half);
 	max-width: min(34rem, calc(100% - 2 * var(--nui-space-double)));
 	padding: var(--nui-space-half) var(--nui-space);
 	border: var(--border-thickness) solid var(--border-shade2);
@@ -1401,6 +1404,40 @@ nui-canvas-studio {
 	text-align: center;
 	transform: translateX(-50%);
 	pointer-events: none;
+}
+
+/* A sticky message describes a standing condition (a parser diagnostic about the
+   open document), so it stays until it is dismissed — and the dismiss control
+   must be clickable, which means the notice cannot be click-through. */
+.ncs-notice-sticky {
+	pointer-events: auto;
+}
+
+.ncs-notice-text {
+	min-width: 0;
+}
+
+.ncs-notice-close {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.35em;
+	height: 1.35em;
+	padding: 0;
+	border: var(--border-thickness) solid transparent;
+	border-radius: var(--border-radius1);
+	background: none;
+	color: var(--text-on-pop-dim);
+	font: inherit;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.ncs-notice-close:hover,
+.ncs-notice-close:focus-visible {
+	border-color: var(--border-shade2);
+	color: var(--text-on-pop);
 }
 
 .ncs-notice[hidden] {

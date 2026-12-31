@@ -633,6 +633,17 @@ class NuiCanvasStudio extends HTMLElement {
 		this.els.notice.className = 'ncs-notice';
 		this.els.notice.setAttribute('role', 'status');
 		this.els.notice.hidden = true;
+		// The message and the dismiss control are separate nodes: a sticky
+		// diagnostic must be dismissible, and `textContent` would wipe a button.
+		this.els.noticeText = doc.createElement('span');
+		this.els.noticeText.className = 'ncs-notice-text';
+		this.els.noticeClose = doc.createElement('button');
+		this.els.noticeClose.type = 'button';
+		this.els.noticeClose.className = 'ncs-notice-close';
+		this.els.noticeClose.setAttribute('aria-label', 'Dismiss message');
+		this.els.noticeClose.textContent = '×';
+		this.els.noticeClose.addEventListener('click', () => { this.hideNotice(); });
+		this.els.notice.append(this.els.noticeText, this.els.noticeClose);
 
 		// source editor
 		this.els.source = doc.createElement('div');
@@ -833,15 +844,33 @@ class NuiCanvasStudio extends HTMLElement {
 	// page-level element it does not show when embedded, so refusals inside a Box
 	// arrive here as `nui-notice` events instead. It auto-dismisses, and a new
 	// message replaces the old one rather than queueing behind it.
-	showNotice(message) {
+	//
+	// `sticky` marks a message that describes a STANDING property of what is
+	// open — a parser diagnostic about the loaded document, not a transient
+	// refusal. A transient message expires; a standing one waits to be dismissed,
+	// because the user may not be looking at the canvas when it appears.
+	showNotice(message, { sticky = false } = {}) {
 		const notice = this.els.notice;
 		if (!notice) return;
 		const text = String(message == null ? '' : message);
 		if (!text) return;
-		notice.textContent = text;
+		this.els.noticeText.textContent = text;
 		notice.hidden = false;
+		notice.classList.toggle('ncs-notice-sticky', sticky);
 		clearTimeout(this.noticeTimer);
-		this.noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
+		this.noticeTimer = null;
+		if (!sticky) {
+			this.noticeTimer = setTimeout(() => { this.hideNotice(); }, 5000);
+		}
+	}
+
+	hideNotice() {
+		const notice = this.els.notice;
+		if (!notice) return;
+		clearTimeout(this.noticeTimer);
+		this.noticeTimer = null;
+		notice.hidden = true;
+		notice.classList.remove('ncs-notice-sticky');
 	}
 
 	// ── model helpers ──────────────────────────────────────────────────────
@@ -1024,6 +1053,32 @@ class NuiCanvasStudio extends HTMLElement {
 		}
 		this.renderAll();
 		this.notify();
+		// The parser's diagnostics are the ONLY account of what the Canvas could not
+		// carry. A block holds Markdown only (MD-Blocks §4.4), so a nested directive
+		// is dropped from the Box — and §1.1 invariant 5 requires that degradation to
+		// be reported: "they never disappear silently". Discarding the report made
+		// every such document lose structure with no word.
+		//
+		// A load REPLACES the document, so it also replaces the report: a stale
+		// diagnostic from the previous document must not outlive it.
+		this.hideNotice();
+		this.reportDiagnostics(doc.diagnostics);
+	}
+
+	// A short, honest line about what the load could not carry. The parser's own
+	// codes are the authority ("nested-columns", "directive-in-block"), so the
+	// message names the problem and the line it was on.
+	reportDiagnostics(diagnostics) {
+		if (!Array.isArray(diagnostics) || !diagnostics.length) return;
+		const errors = diagnostics.filter(entry => entry && entry.severity === 'error');
+		if (!errors.length) return;
+		const first = errors[0];
+		const where = first.line ? ` (line ${first.line})` : '';
+		const more = errors.length > 1 ? ` and ${errors.length - 1} more` : '';
+		// Sticky: the structure is missing from the OPEN DOCUMENT, so the message
+		// describes a standing condition — it waits to be dismissed rather than
+		// expiring into the same silence the diagnostic was meant to end.
+		this.showNotice(`${first.message}${where}${more}.`, { sticky: true });
 	}
 
 	serialize() {

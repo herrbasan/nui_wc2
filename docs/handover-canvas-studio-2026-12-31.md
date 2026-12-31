@@ -40,7 +40,8 @@ State: `<nui-canvas-studio>` at `#page=experiments/canvas-studio` in `herrbasan/
   - **Resize was lost entirely on a rotated box.** The pointer moves on the SCREEN axes; a rotated box's edges lie along its OWN axes. The screen delta is now projected into the box's local basis first (`localX = vx·cos θ + vy·sin θ`, `localY = −vx·sin θ + vy·cos θ` — the inverse of CSS's clockwise rotation). Before the fix, dragging the east handle of a 90°-rotated box changed nothing at all: the frame stayed 194×374.
   - **The editing pill landed on the rotated box's own content.** `selectionBounds()` used the unrotated `box.box`, so the pill was placed against a rectangle the user could not see. It now uses the axis-aligned hull of the ROTATED rectangle (`halfW = (w·|cos| + h·|sin|)/2`, `halfH = (w·|sin| + h·|cos|)/2`).
   - **Move needed no change** — the rotation is about the box's own centre, so translating the local origin by a screen delta translates the visual centre identically. Measured: a 90°-rotated box dragged 100px right moved exactly 100px right.
-- **Flow ↔ Canvas bridge (optional):** decide whether `<nui-doc-studio>` also gets a view switcher or if nWorkspace hosts both as separate file/view modes over the same `.md` file.
+- ~~**The parser's diagnostics were discarded on load**~~ — **DONE 2026-12-31 (session 6).** `load()` now reports the first error through `reportDiagnostics()`: *"columns cannot appear inside a block (line 11) and 3 more."* A diagnostic is **sticky** (it describes the open document, so it waits to be dismissed) and is cleared by the next load. See session 6 below.
+- **Flow ↔ Canvas bridge (optional):** decide whether `<nui-doc-studio>` also gets a view switcher or if nWorkspace hosts both as separate file/view modes over the same `.md` file. **This is a design decision for David, not a bug** — ask rather than pick.
 
 ## Session 3 — 2026-12-31 (the silent-failure class, and rotation)
 
@@ -137,14 +138,84 @@ through the shared `serializeYaml()` — nested maps and sequences included. The
 keeps its quoted form, because a title may hold a colon and a saved deck's bytes should
 not shift because the Canvas touched them.
 
+## Session 6 — 2026-12-31 (the parser's diagnostics were thrown away)
+
+The last instance of the same shape: the Canvas consumed `doc.diagnostics` from the
+parser and **discarded it**.
+
+Probing a Box with nested directives showed what the Canvas could not carry:
+`mb:columns`/`mb:col` flattened to plain text, `mb:section` unwrapped, `mb:var`
+unwrapped, `kind=narration`'s marker lost, `repeat=header`'s role lost.
+
+Per MD-Blocks spec v1.11 this stripping is *correct* — §4.4 says a block holds
+ordinary Markdown. But **§1.1 invariant 5** requires the opposite outcome:
+"they never disappear silently." A degradation must produce a diagnostic.
+
+The parser already produces precise ones — `{severity, code, message, line}` with
+codes like `nested-columns`, `directive-in-block`, `stray-close`. The Canvas had
+them and dropped them on the floor.
+
+### The fix
+
+`reportDiagnostics(diagnostics)` runs at the end of `load()` and shows the first
+error on the canvas notice: *"columns cannot appear inside a block (line 11) and
+3 more."* The message names the problem, the line, and how many more there are.
+
+Three design points that were not obvious:
+
+- **A diagnostic is sticky; a refusal is not.** A refusal ("pasted HTML
+  simplified") is transient — 5 seconds. A diagnostic describes a STANDING
+  property of the open document, so it waits to be dismissed: the user may not be
+  looking at the canvas when the document loads. `showNotice(message, { sticky })`.
+- **A load clears the previous report.** `load()` calls `hideNotice()` before
+  `reportDiagnostics()`, so a stale diagnostic never describes a document that is
+  no longer open.
+- **A sticky notice must be dismissible, so it cannot be click-through.** The
+  notice is `pointer-events: none` by default (it must not steal clicks from the
+  canvas). The sticky variant sets `pointer-events: auto` and carries a `×` button.
+  A sticky message nobody can clear is a trap, so this is tested.
+
+### The false alarm worth remembering
+
+The notice appeared to be **invisible** for a full round of debugging: DOM state
+was correct (`opacity: 1`, `visibility: visible`, correct rect, `inView: true`),
+yet `document.elementsFromPoint()` at the notice's centre never returned it.
+
+Two false leads, both instructive:
+
+- `elementsFromPoint` **skips `pointer-events: none` elements**. The notice had
+  it, so the hit test could never see it — but that is a hit-testing fact, not a
+  painting fact. The notice was painting all along.
+- The screenshot round-trip is **slower than the 5-second auto-dismiss**. Every
+  screenshot caught the notice *after* it had gone. When forcing `pointer-events:
+  auto` and a red background, the very next screenshot showed it plainly.
+
+The lesson is the same one from the cached-Page gotcha: **a DOM measurement is not
+a visual reading, and a screenshot taken later is not a screenshot of the moment
+you measured.** Confirm visually before calling a rendering bug a rendering bug.
+
+### Gotchas learned in session 6
+
+- **Live Server refuses dotfiles.** A runner at `test/.runner.html` returns
+  **403 Forbidden** — which looks exactly like "the page is empty" and cost a
+  round trip. Keep helper pages at a normal name and delete them afterwards.
+- **Live Server's own 404s appear as console errors** in every harness. They are
+  the favicon and similar; they are not our code's errors.
+- **The `ResizeObserver loop completed with undelivered notifications`** warning
+  appears on the doc-studio and lightbox pages. It is a browser-internal warning
+  about a resize callback, not a thrown error from the page.
+- **A harness that takes longer than the runner's settle window reports
+  "running…"** — that is the runner's timing, not a failing test. Poll for the
+  summary text to change instead of guessing a delay.
+
 ## Where the "half implemented" gaps actually were
 
 All five sessions' defects were the same SHAPE, and that shape is the useful finding:
 **a component that re-implements part of the MD-Blocks contract keeps only the part it
 understands, and drops the rest without a word.** The Canvas Studio re-implemented the
-block wrapper (losing the preset), the frontmatter (losing every key but two), and the
-screen-space geometry (losing rotation). The Doc Studio, which owns those contracts
-properly, had none of them.
+block wrapper (losing the preset), the frontmatter (losing every key but two), the
+screen-space geometry (losing rotation), and the parser's report (losing every
+diagnostic). The Doc Studio, which owns those contracts properly, had none of them.
 
 The class of usage pattern that was unsupported: **import an existing deck, change
 something, save it back.** A document author does that on the first day. Every deck

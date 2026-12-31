@@ -1199,6 +1199,119 @@ const ROUNDTRIP_DOC = [
 	});
 
 	// â”€â”€ report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+	// ── parser diagnostics ────────────────────────────────────────────────
+
+	check('a load that drops structure reports it on the canvas notice', () => {
+		// A block holds Markdown only (MD-Blocks §4.4), so `mb:columns` inside a
+		// block cannot survive — but §1.1 invariant 5 requires the degradation to
+		// be REPORTED: "they never disappear silently". The parser already knows
+		// exactly what was lost; the Canvas threw that report away.
+		const source = [
+			'---',
+			'title: "Nested"',
+			'surface: 16:9 landscape',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] -->',
+			'Text',
+			'',
+			'<!-- mb:columns weights=[2,1] -->',
+			'<!-- mb:col -->',
+			'Left',
+			'<!-- mb:col -->',
+			'Right',
+			'<!-- mb:/columns -->',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(source);
+		const notice = host.querySelector('.ncs-notice');
+		if (!notice) return 'the canvas has no notice surface';
+		if (notice.hidden) return 'the lost structure was reported nowhere';
+		const text = host.querySelector('.ncs-notice-text').textContent;
+		if (!/columns/i.test(text)) return `the notice did not name the problem: "${text}"`;
+		if (!/line \d+/i.test(text)) return `the notice did not name the line: "${text}"`;
+		return null;
+	});
+
+	check('a load that drops structure keeps the report until it is dismissed', () => {
+		// A diagnostic describes a STANDING condition of the open document, not a
+		// transient refusal — it must not expire back into the silence it replaced.
+		const source = [
+			'---',
+			'title: "Nested"',
+			'surface: 16:9 landscape',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] -->',
+			'Text',
+			'',
+			'<!-- mb:columns weights=[2,1] -->',
+			'<!-- mb:col -->',
+			'Left',
+			'<!-- mb:col -->',
+			'Right',
+			'<!-- mb:/columns -->',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(source);
+		const notice = host.querySelector('.ncs-notice');
+		if (notice.hidden) return 'the lost structure was reported nowhere';
+		if (!notice.classList.contains('ncs-notice-sticky')) return 'the diagnostic was not marked sticky';
+		// The dismiss control must be reachable: the notice is click-through
+		// otherwise, and a sticky message nobody can clear is a trap.
+		const close = host.querySelector('.ncs-notice-close');
+		if (!close) return 'the notice has no dismiss control';
+		if (getComputedStyle(notice).pointerEvents === 'none') return 'the sticky notice is click-through';
+		close.click();
+		if (!notice.hidden) return 'the dismiss control did not close the notice';
+		return null;
+	});
+
+	check('loading a clean document clears the previous diagnostic', () => {
+		// A load replaces the document, so it replaces the report: a stale
+		// diagnostic must not describe a document that is no longer open.
+		const nested = [
+			'---',
+			'title: "Nested"',
+			'surface: 16:9 landscape',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] -->',
+			'Text',
+			'',
+			'<!-- mb:columns weights=[2,1] -->',
+			'<!-- mb:col -->',
+			'Left',
+			'<!-- mb:col -->',
+			'Right',
+			'<!-- mb:/columns -->',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(nested);
+		const notice = host.querySelector('.ncs-notice');
+		if (notice.hidden) return 'the lost structure was reported nowhere';
+		host.load(ONE_BOX, { resetHistory: true });
+		if (!notice.hidden) return `the stale diagnostic survived the load: "${notice.textContent}"`;
+		return null;
+	});
+
+	check('a clean load reports nothing', () => {
+		const host = mount(ONE_BOX);
+		const notice = host.querySelector('.ncs-notice');
+		if (!notice) return 'the canvas has no notice surface';
+		if (!notice.hidden) return `a clean document still produced a notice: "${notice.textContent}"`;
+		return null;
+	});
+
 	const list = document.getElementById('results');
 	const summary = document.getElementById('summary');
 	for (const result of results) {
