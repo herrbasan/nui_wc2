@@ -2247,3 +2247,53 @@ nui-doc-studio[mode="embedded"] .nds-surface {
 nui-doc-studio[mode="embedded"] .nds-surface > :first-child { margin-top: 0; }
 nui-doc-studio[mode="embedded"] .nds-surface > :last-child { margin-bottom: 0; }
 
+/* ── Floating properties panel ──────────────────────────────────────────────
+   The same inspector as the rail, rendered into a top-layer popover. A host
+   that embeds the studio has no room for a rail column, and the rail is
+   display:none in embedded mode — without this, a media block's source, alt,
+   caption and style preset are unreachable inside a Canvas Box.
+
+   The panel is sized for a floating surface, not for a full-height column:
+   the inspector's own body styles already scroll, so the panel only has to
+   give the body a height budget and a floor width. */
+
+.nds-props-popover {
+	display: flex;
+	flex-direction: column;
+	width: min(22rem, calc(100vw - 2rem));
+	max-width: min(22rem, calc(100vw - 2rem));
+	padding: 0;
+	overflow: hidden;
+}
+
+/* The popover's invoker: a real button parked over the selected block, so the
+   platform owns the open, the light dismiss and the focus return. It carries
+   no visible affordance — it is a position, not a control. */
+.nds-props-anchor {
+	position: absolute;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: transparent;
+	font: inherit;
+	opacity: 0;
+	cursor: default;
+}
+
+.nds-props-anchor[hidden] {
+	display: none;
+}
+
+.nds-props-popover .nds-inspector-body {
+	/* A popover body scrolls inside the panel; the rail's body scrolls inside
+	   the rail. Same class, same rules — the panel supplies the height. */
+	max-height: min(24rem, 60vh);
+	overflow-y: auto;
+	padding: var(--nui-space) var(--nui-space) var(--nui-space-half);
+}
+
+.nds-props-popover .nds-inspector-header {
+	border-bottom: var(--border-thickness) solid var(--border-shade1);
+}
+

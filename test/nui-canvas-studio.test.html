@@ -1010,6 +1010,172 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
+	// ── MD-Blocks block properties inside an embedded editor ────────────────
+
+	check('the editing pill offers the MD-Blocks block\'s own properties', () => {
+		// The Doc Studio's inspector carries a media block's source, alt, caption
+		// and style preset. Embedded mode has no inspector rail — it is
+		// display:none — so those properties were unreachable inside a Box: a
+		// block could be placed and never configured.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		if (!host.editingId) return 'double-click did not enter edit mode';
+		const pill = host.querySelector('.ncs-pill');
+		const labels = [...pill.querySelectorAll('button')].map(b => b.getAttribute('aria-label') || '');
+		if (!labels.includes('Block properties')) {
+			return `the editing pill has no "Block properties" control (it has: ${labels.join(', ')})`;
+		}
+		return null;
+	});
+
+	check('the embedded studio can open a properties panel for the selected block', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const pill = host.querySelector('.ncs-pill');
+		const button = pill.querySelector('[data-ncs-fmt="block-properties"]');
+		if (!button) return 'the editing pill has no block-properties button';
+		button.click();
+		const panel = embedded.querySelector('.nds-props-popover');
+		if (!panel) return 'no floating properties panel was mounted';
+		if (!embedded.isPropertiesPanelOpen()) return 'the properties panel did not open';
+		return null;
+	});
+
+	check('the properties panel hangs off the selected block, not over it', () => {
+		// A panel that describes a block and covers that block is a panel the
+		// user cannot read. It is anchored to the block, so it opens beside it.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const heading = surface.querySelector('h3');
+		if (!heading) return 'the embedded editor did not render a heading';
+		embedded.selectNode({ element: heading });
+		const pill = host.querySelector('.ncs-pill');
+		pill.querySelector('[data-ncs-fmt="block-properties"]').click();
+		const panel = embedded.querySelector('.nds-props-popover');
+		if (!panel) return 'no floating properties panel was mounted';
+		if (!panel.matches(':popover-open')) return 'the properties panel did not open';
+		const anchor = embedded.querySelector('.nds-props-anchor');
+		if (!anchor) return 'the panel has no anchor';
+		if (anchor.hidden) return 'the anchor is hidden, so the panel has nothing to point at';
+		const anchorRect = anchor.getBoundingClientRect();
+		const headingRect = heading.getBoundingClientRect();
+		if (Math.abs(anchorRect.top - headingRect.top) > 2 || Math.abs(anchorRect.left - headingRect.left) > 2) {
+			return 'the anchor is not parked over the selected block';
+		}
+		// And the panel must not sit on top of the block it describes.
+		const panelRect = panel.getBoundingClientRect();
+		const overlaps = !(panelRect.right <= headingRect.left || panelRect.left >= headingRect.right
+			|| panelRect.bottom <= headingRect.top || panelRect.top >= headingRect.bottom);
+		if (overlaps) {
+			return `the panel covers the block it describes (panel ${Math.round(panelRect.left)},${Math.round(panelRect.top)} block ${Math.round(headingRect.left)},${Math.round(headingRect.top)})`;
+		}
+		return null;
+	});
+
+	check('the properties panel offers a media block\'s source, alt, caption and style', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		// Place a media block, then select it the way a user does.
+		embedded.openInsertPicker();
+		const tile = embedded.querySelector('.nds-picker .nds-tile[data-command="image"]');
+		if (!tile) return 'the block picker did not offer an Image tile';
+		tile.click();
+		const surface = embedded.getSurfaceElement();
+		const placeholder = surface.querySelector('.nds-media-empty');
+		if (!placeholder) return 'the media block did not render a placeholder';
+		const input = placeholder.querySelector('.nds-media-empty-url-input');
+		input.value = 'https://example.com/photo.png';
+		placeholder.querySelector('[data-nds-media-action="url"]').click();
+		const figure = surface.querySelector('figure.nui-blocks-media');
+		if (!figure) return 'the media block did not render a figure';
+		embedded.selectNode({ element: figure });
+
+		const pill = host.querySelector('.ncs-pill');
+		const button = pill.querySelector('[data-ncs-fmt="block-properties"]');
+		if (!button) return 'the editing pill has no block-properties button';
+		button.click();
+
+		const panel = embedded.querySelector('.nds-props-popover');
+		if (!panel) return 'no floating properties panel was mounted';
+		const body = panel.querySelector('.nds-inspector-body');
+		const labels = [...body.querySelectorAll('.nds-insp-field-label')].map(l => l.textContent.trim());
+		for (const want of ['Source', 'Alt', 'Caption', 'Style']) {
+			if (!labels.includes(want)) return `the properties panel has no "${want}" field (it has: ${labels.join(', ')})`;
+		}
+		return null;
+	});
+
+	check('a property set in the floating panel reaches the document', () => {
+		// The panel is not a preview: changing the alt text must change the
+		// document, and it must survive the commit back into the Box.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		embedded.openInsertPicker();
+		embedded.querySelector('.nds-picker .nds-tile[data-command="image"]').click();
+		const surface = embedded.getSurfaceElement();
+		const placeholder = surface.querySelector('.nds-media-empty');
+		const input = placeholder.querySelector('.nds-media-empty-url-input');
+		input.value = 'https://example.com/photo.png';
+		placeholder.querySelector('[data-nds-media-action="url"]').click();
+		const figure = surface.querySelector('figure.nui-blocks-media');
+		embedded.selectNode({ element: figure });
+
+		const pill = host.querySelector('.ncs-pill');
+		pill.querySelector('[data-ncs-fmt="block-properties"]').click();
+		const panel = embedded.querySelector('.nds-props-popover');
+		const altField = [...panel.querySelectorAll('.nds-insp-field')]
+			.find(f => f.querySelector('.nds-insp-field-label')?.textContent.trim() === 'Alt');
+		if (!altField) return 'the properties panel has no Alt field';
+		const altInput = altField.querySelector('input');
+		if (!altInput) return 'the Alt field has no input';
+		altInput.value = 'A configured alt text';
+		altInput.dispatchEvent(new Event('change', { bubbles: true }));
+		altInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+		const img = surface.querySelector('figure img');
+		if (!img) return 'the media block lost its image';
+		if (img.getAttribute('alt') !== 'A configured alt text') {
+			return `the image alt is "${img.getAttribute('alt')}", expected "A configured alt text"`;
+		}
+		return null;
+	});
+
+	check('the properties panel is not clipped by the Box that holds the editor', () => {
+		// A Box clips its content, and the panel has to escape that: it lives in
+		// the top layer, so no ancestor's overflow can cut it.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const pill = host.querySelector('.ncs-pill');
+		pill.querySelector('[data-ncs-fmt="block-properties"]').click();
+		const panel = embedded.querySelector('.nds-props-popover');
+		if (!panel) return 'no floating properties panel was mounted';
+		if (!panel.matches(':popover-open')) return 'the panel is not in the top layer';
+		const rect = panel.getBoundingClientRect();
+		if (!rect.width || !rect.height) return 'the panel has no size';
+		const boxRect = boxEl.getBoundingClientRect();
+		const insideBox = rect.top >= boxRect.top && rect.bottom <= boxRect.bottom
+			&& rect.left >= boxRect.left && rect.right <= boxRect.right;
+		if (insideBox) return 'the panel is laid out inside the Box, where overflow:hidden would clip it';
+		return null;
+	});
+
 	check('changing a Block property while editing survives the commit', () => {
 		// The style change must apply to the LIVE element: a full re-render
 		// rebuilds every Box, and the embedded editor lives inside one — so it

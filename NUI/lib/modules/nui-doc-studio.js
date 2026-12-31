@@ -467,6 +467,35 @@ function setupStudio(host) {
 	inspectorRail.append(inspector);
 	rail.append(railTabs, outline, library);
 
+	// ── floating properties panel ───────────────────────────────────────────
+	//
+	// The inspector rail is a column of the studio's own layout, so a host that
+	// embeds the studio inside another surface (a Canvas Box) has nowhere to put
+	// it: the rail is display:none there, and the properties a media block
+	// carries — source, alt, caption, style preset — become unreachable.
+	//
+	// This panel is the SAME inspector, rendered into a top-layer popover: the
+	// render path, the callbacks and the styling are the rail's, so there is one
+	// implementation of "edit this block's properties", not two.
+	//
+	// It anchors to the SELECTED BLOCK, not to the control that opened it: a
+	// panel that describes a block and covers that block is a panel the user
+	// cannot read. The anchor is a real <button> parked over the block, so
+	// nui-popover accepts it as an invoker and the platform keeps the focus
+	// return and Escape behaviour it owns.
+
+	let propsPanel = null;
+	let propsBody = null;
+	let propsAnchorButton = null;
+
+	const propsHeader = make(doc, 'div', 'nds-pane-header nds-inspector-header');
+	const propsTitle = make(doc, 'span', 'nds-pane-title');
+	const propsTitleIcon = icon(doc, 'tune');
+	const propsTitleLabel = make(doc, 'span');
+	propsTitleLabel.textContent = 'Properties';
+	propsTitle.append(propsTitleIcon, propsTitleLabel);
+	propsHeader.append(propsTitle);
+
 	const canvasWrap = make(doc, 'div', 'nds-canvas-wrap');
 	const overlayHost = make(doc, 'div', 'nds-overlay-host');
 	const surface = make(doc, 'div', 'nds-surface');
@@ -1222,6 +1251,10 @@ function setupStudio(host) {
 			ringObserved = wanted.map(([element]) => element);
 			for (const element of ringObserved) ringObserver.observe(element);
 		}
+		// The floating properties panel hangs off the selected block, so it has to
+		// follow it. The ring repaint is the one place that already knows where
+		// the selected element is.
+		if (isPropertiesPanelOpen()) positionPropsAnchor();
 	}
 
 	// An empty container is invisible: the theme sizes a slot to its content, so one
@@ -2252,6 +2285,153 @@ function setupStudio(host) {
 		if (!force && key === inspectorKey) return;
 		inspectorKey = key;
 		renderInspector(inspectorBody, buildSelection(), inspectorCallbacks);
+		// The floating panel describes the same selection. Leaving it stale would
+		// show the properties of the block that was selected when it opened.
+		if (isPropertiesPanelOpen()) renderPropertiesPanel();
+	}
+
+	// The floating panel shows the same inspector as the rail, for the same
+	// selection. It is rendered on demand (not on every selection change) so a
+	// closed panel costs nothing, and re-rendered when the selection changes
+	// while it is open — otherwise the panel would describe the block that was
+	// selected when it opened, forever.
+	function renderPropertiesPanel() {
+		const selection = buildSelection();
+		const title = selection ? describeSelectionTitle(selection) : null;
+		propsTitleIcon.setAttribute('name', title ? title.icon : 'tune');
+		propsTitleLabel.textContent = title ? title.label : 'Properties';
+		renderInspector(propsBody, selection, inspectorCallbacks);
+	}
+
+	function describeSelectionTitle(selection) {
+		if (!selection) return null;
+		if (selection.kind === 'frontmatter') return { label: 'Frontmatter', icon: STUDIO_NODE_ICONS.frontmatter };
+		const element = selectedTarget && selectedTarget.element;
+		if (!element) return null;
+		const id = elementIds.get(element);
+		const item = id ? treeItems.get(id) : null;
+		if (item) return { label: item.shortLabel || item.label, icon: item.icon };
+		let node = element;
+		while (node && node !== surface && !classifyStudioNode(node)) node = node.parentElement;
+		if (node && node !== surface) {
+			const described = describeStudioNode(node, sourceContext, 0);
+			return { label: described.shortLabel || described.label, icon: described.icon };
+		}
+		return { label: 'Properties', icon: 'tune' };
+	}
+
+	function isPropertiesPanelOpen() {
+		if (!propsPanel) return false;
+		return typeof propsPanel.isOpen === 'function' ? propsPanel.isOpen() : false;
+	}
+
+	// Park a real <button> over the selected block. It is the popover's
+	// invoker, so the platform handles the open, the light dismiss and the
+	// focus return; it is invisible, because it is a position, not a control.
+	function positionPropsAnchor() {
+		if (!propsAnchorButton) return;
+		const element = selectedTarget && selectedTarget.element;
+		if (!element || !element.isConnected || !surface.contains(element)) {
+			propsAnchorButton.hidden = true;
+			return;
+		}
+		const rect = element.getBoundingClientRect();
+		const hostRect = overlayHost.getBoundingClientRect();
+		propsAnchorButton.hidden = false;
+		propsAnchorButton.style.top = `${Math.round(rect.top - hostRect.top)}px`;
+		propsAnchorButton.style.left = `${Math.round(rect.left - hostRect.left)}px`;
+		propsAnchorButton.style.width = `${Math.round(rect.width)}px`;
+		propsAnchorButton.style.height = `${Math.round(rect.height)}px`;
+	}
+
+	// Where the panel goes, so it does not cover the block it describes.
+	//
+	// `placement="auto"` always prefers above/below, because a popover is
+	// usually wider than it is tall. A slide heading is the opposite: it is
+	// wide and short, so a panel above it lands on the very content the user
+	// is reading, and a panel beside it lands on empty slide.
+	//
+	// So: if the block is wide enough that a side placement clears it, take
+	// the side with room; otherwise take above/below.
+	function choosePropsPlacement() {
+		if (!propsPanel) return 'bottom';
+		const element = selectedTarget && selectedTarget.element;
+		const rect = element && element.isConnected ? element.getBoundingClientRect() : null;
+		if (!rect || (!rect.width && !rect.height)) {
+			propsPanel.setAttribute('placement', 'bottom');
+			return 'bottom';
+		}
+		// The panel's own size, measured: a hardcoded 352px would be a second
+		// source of truth for a width the stylesheet owns.
+		const panelRect = propsPanel.getBoundingClientRect();
+		const panelWidth = panelRect.width || 352;
+		const panelHeight = panelRect.height || 300;
+		const margin = 8;
+		const spaceLeft = rect.left - margin;
+		const spaceRight = view.innerWidth - rect.right - margin;
+		const spaceTop = rect.top - margin;
+		const spaceBottom = view.innerHeight - rect.bottom - margin;
+
+		// A block narrower than the panel can never be cleared sideways.
+		const fitsSide = rect.width <= panelWidth;
+		if (fitsSide && spaceRight >= panelWidth && spaceRight >= spaceLeft) {
+			propsPanel.setAttribute('placement', 'right');
+			return 'right';
+		}
+		if (fitsSide && spaceLeft >= panelWidth) {
+			propsPanel.setAttribute('placement', 'left');
+			return 'left';
+		}
+		if (spaceTop >= panelHeight) {
+			propsPanel.setAttribute('placement', 'top');
+			return 'top';
+		}
+		propsPanel.setAttribute('placement', 'bottom');
+		return 'bottom';
+	}
+
+	// `opener` is the control the user pressed. It is accepted so a host can
+	// name the trigger, but the panel itself hangs off the block.
+	function openProperties() {
+		if (!propsAnchorButton) {
+			propsAnchorButton = doc.createElement('button');
+			propsAnchorButton.type = 'button';
+			propsAnchorButton.className = 'nds-props-anchor';
+			propsAnchorButton.setAttribute('aria-label', 'Block properties');
+			propsAnchorButton.setAttribute('tabindex', '-1');
+			propsAnchorButton.hidden = true;
+		}
+		if (!propsAnchorButton.isConnected) overlayHost.appendChild(propsAnchorButton);
+		if (!propsPanel) {
+			propsPanel = doc.createElement('nui-popover');
+			propsPanel.className = 'nds-props-popover';
+			propsPanel.setAttribute('aria-label', 'Block properties');
+			propsPanel.setAttribute('for', propsAnchorButton.id || (propsAnchorButton.id = 'nds-props-anchor'));
+			propsBody = make(doc, 'div', 'nds-inspector-body');
+			propsPanel.append(propsHeader, propsBody);
+			host.appendChild(propsPanel);
+		}
+		positionPropsAnchor();
+		choosePropsPlacement();
+		renderPropertiesPanel();
+		return propsPanel;
+	}
+
+	// Open the panel without an invoker click. Clicking the invoker is the
+	// platform's own way in — the popover is wired to it with `popovertarget`,
+	// and calling show() from the click handler would fight that toggle: the
+	// platform's activation would immediately close what we just opened.
+	function showProperties() {
+		if (!propsPanel || !propsPanel.isConnected) return false;
+		positionPropsAnchor();
+		choosePropsPlacement();
+		renderPropertiesPanel();
+		if (typeof propsPanel.show === 'function') propsPanel.show();
+		return true;
+	}
+
+	function closeProperties() {
+		if (propsPanel && typeof propsPanel.hide === 'function') propsPanel.hide();
 	}
 
 	function requireSelectedElement(expected) {
@@ -4537,6 +4717,7 @@ function setupStudio(host) {
 		modalPicker.destroy();
 		destroyTableEditors();
 		closePicker();
+		closeProperties();
 		clearHoverTarget();
 		pickerContext = null;
 		libraryDrag = null;
@@ -4567,6 +4748,10 @@ function setupStudio(host) {
 		setInspectorOpen,
 		isInspectorOpen,
 		selectNode,
+		openProperties,
+		showProperties,
+		closeProperties,
+		isPropertiesPanelOpen,
 		getSettings: () => ({ ...settings }),
 		setSettings(next) {
 			if (!next || typeof next !== 'object') throw new TypeError('setSettings needs an object');
@@ -4734,6 +4919,27 @@ class NuiDocStudio extends HTMLElement {
 	selectNode(target) {
 		if (!this._studio) throw new Error('nui-doc-studio is not connected');
 		this._studio.selectNode(target);
+	}
+
+	// A host that embeds the studio has no room for the inspector rail, so the
+	// properties of the selected block are reached through a floating panel
+	// anchored to the block itself.
+	openProperties() {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		return this._studio.openProperties();
+	}
+
+	showProperties() {
+		if (!this._studio) throw new Error('nui-doc-studio is not connected');
+		return this._studio.showProperties();
+	}
+
+	closeProperties() {
+		if (this._studio) this._studio.closeProperties();
+	}
+
+	isPropertiesPanelOpen() {
+		return this._studio ? this._studio.isPropertiesPanelOpen() : false;
 	}
 
 	undo() {

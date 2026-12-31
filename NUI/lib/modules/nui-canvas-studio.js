@@ -2051,7 +2051,10 @@ class NuiCanvasStudio extends HTMLElement {
 		button.addEventListener('pointerdown', event => event.preventDefault());
 		button.addEventListener('click', event => {
 			event.stopPropagation();
-			onClick(event);
+			// The button itself is passed along: an event's currentTarget is only
+			// set while it is being dispatched, and a handler that needs the
+			// control later cannot rely on it.
+			onClick(event, button);
 		});
 		this.editFormatButtons.set(key, button);
 		return button;
@@ -2093,6 +2096,12 @@ class NuiCanvasStudio extends HTMLElement {
 		if (!pill) return;
 		const keep = this.openPopoverId;
 		this.closePopover();
+		// The properties panel hangs from a button IN this pill, and the pill is
+		// rebuilt from scratch here. A panel whose invoker was just removed would
+		// float with a dead anchor, so it goes with it.
+		if (this.embeddedEditor && typeof this.embeddedEditor.closeProperties === 'function') {
+			this.embeddedEditor.closeProperties();
+		}
 		pill.textContent = '';
 		this.popoverOpeners.clear();
 		this.editFormatButtons.clear();
@@ -2112,6 +2121,19 @@ class NuiCanvasStudio extends HTMLElement {
 					text: 'Block',
 					label: 'Insert block (/)',
 					onClick: () => this.embeddedEditor.openInsertPicker()
+				}));
+				// The MD-Blocks block's OWN properties — a media block's source,
+				// alt, caption and style preset. These live in the Doc Studio's
+				// inspector, and embedded mode has no inspector rail: the panel
+				// is display:none there, so a block placed in a Box could never
+				// have its properties set. The panel floats in the top layer, so
+				// the Box's own overflow:hidden cannot clip it.
+				pill.append(this.editPillButton({
+					key: 'block-properties',
+					icon: 'tune',
+					text: 'Props',
+					label: 'Block properties',
+					onClick: () => this.openBlockProperties()
 				}));
 				pill.append(makeContextSeparator(this.ownerDocument));
 			}
@@ -2599,6 +2621,23 @@ class NuiCanvasStudio extends HTMLElement {
 		});
 		editor.focusSurface(event);
 		this.paintSelection();
+	}
+
+	// Open the MD-Blocks block's own properties for the block selected inside the
+	// embedded editor. The editor owns the property panel — the canvas only
+	// asks for it.
+	openBlockProperties() {
+		const editor = this.embeddedEditor;
+		if (!editor) return false;
+		try {
+			editor.openProperties();
+			return editor.showProperties();
+		} catch (err) {
+			// A host that cannot host a floating panel gets the reason, not a
+			// silent no-op: the user pressed a control and nothing happened.
+			this.showNotice(err && err.message ? err.message : 'The properties panel could not be opened.');
+			return false;
+		}
 	}
 
 	editingBody() {

@@ -41,6 +41,7 @@ State: `<nui-canvas-studio>` at `#page=experiments/canvas-studio` in `herrbasan/
   - **The editing pill landed on the rotated box's own content.** `selectionBounds()` used the unrotated `box.box`, so the pill was placed against a rectangle the user could not see. It now uses the axis-aligned hull of the ROTATED rectangle (`halfW = (w·|cos| + h·|sin|)/2`, `halfH = (w·|sin| + h·|cos|)/2`).
   - **Move needed no change** — the rotation is about the box's own centre, so translating the local origin by a screen delta translates the visual centre identically. Measured: a 90°-rotated box dragged 100px right moved exactly 100px right.
 - ~~**The parser's diagnostics were discarded on load**~~ — **DONE 2026-12-31 (session 6).** `load()` now reports the first error through `reportDiagnostics()`: *"columns cannot appear inside a block (line 11) and 3 more."* A diagnostic is **sticky** (it describes the open document, so it waits to be dismissed) and is cleared by the next load. See session 6 below.
+- ~~**MD-Blocks block properties were unreachable inside an embedded Box**~~ — **DONE 2026-12-31 (session 8).** The Doc Studio's Properties inspector is hard-closed in embedded mode, so a media block's source / alt / caption / style preset could never be set inside a Canvas Box. The studio now renders the SAME inspector into a floating top-layer panel, anchored to the selected block, opened from a **Props** button in the edit-mode pill. See session 8 below.
 - **Flow ↔ Canvas bridge (optional):** decide whether `<nui-doc-studio>` also gets a view switcher or if nWorkspace hosts both as separate file/view modes over the same `.md` file. **This is a design decision for David, not a bug** — ask rather than pick.
 
 ## Session 3 — 2026-12-31 (the silent-failure class, and rotation)
@@ -316,7 +317,82 @@ written. The model is still updated and the change is still undoable.
   grew a cell had to dispatch it on the SURFACE, and the studio's own content path
   runs on its own timer.
 
+## Session 8 — 2026-12-31 (the MD-Blocks block properties were unreachable)
+
+David's correction to session 7: *"I was not complaining about having the box options
+available when editing a md-document, the md-blocks come with their own properties,
+like the media block. these cant be set."*
+
+Session 7 fixed the **Box's** properties (fill / style / align). The complaint was about
+the **MD-Blocks block's** own properties — a media block's source, alt, caption and
+style preset.
+
+### The defect
+
+Those properties live in the Doc Studio's **Properties inspector**, and embedded mode
+has no inspector:
+
+- `host.dataset.ndsInspector = embedded ? 'closed' : 'open'` (`nui-doc-studio.js`)
+- `nui-doc-studio[mode="embedded"] .nds-inspector-rail { display: none; }` (CSS)
+
+So inside a Canvas Box the inspector rail is *structurally* absent: a media block could
+be placed and **never configured**. Measured in the standalone Doc Studio, the panel
+renders Source / Alt / Caption / Style plus Move / Duplicate / Delete; embedded, all of
+it was unreachable.
+
+### The fix
+
+The studio gained a **floating properties panel** — the SAME inspector, rendered into a
+top-layer popover:
+
+- `renderInspector(container, selection, callbacks)` already accepts any container, so
+  the panel reuses the rail's render path, callbacks and styling. One implementation of
+  "edit this block's properties", not two.
+- New public surface on `nui-doc-studio`: `openProperties(opener)`,
+  `showProperties()`, `closeProperties()`, `isPropertiesPanelOpen()`.
+- The Canvas edit-mode pill gained a **Props** button (`Block properties`).
+
+### Three decisions that were not obvious
+
+1. **The panel hangs off the BLOCK, not off the button that opened it.** A panel that
+   describes a block and covers that block is a panel the user cannot read. The studio
+   parks a real (invisible) `<button>` over the selected element — a real button
+   because `nui-popover` needs a native invoker for `popovertarget` — and the panel
+   hangs off that.
+2. **`placement="auto"` is wrong for slide content.** `auto` always prefers above/below,
+   because a popover is usually wider than tall. A slide heading is the opposite: wide
+   and short, so the panel landed on the very content being read. `choosePropsPlacement()`
+   takes a SIDE when the block is narrow enough for a side to clear it, and above/below
+   otherwise. Measured: heading 588px wide → panel went below; figure 588×342 → panel
+   went above.
+3. **The panel must not call `show()` from an invoker's click handler.** The popover is
+   wired to its invoker with `popovertarget`; the platform's activation would toggle
+   closed what the handler had just opened. The panel opens through `showProperties()`
+   (explicit `showPopover()`), and the invoker click is what the platform owns.
+
+### Gotchas learned in session 8
+
+- **A connected `nui-popover` cannot be re-pointed.** It captures its invoker at
+  connect time (`_popoverInitialized` guards re-registration). A host that rebuilds its
+  toolbar hands the panel a NEW button every time — the panel has to be rebuilt, or the
+  invoker must be a stable element the studio owns.
+- **`event.currentTarget` is only set during dispatch.** A handler that needs the
+  control later cannot read it off the event. `editPillButton` now passes the button
+  itself as the second argument to its callback.
+- **A throw inside `connectedCallback` leaves the element half-built.** The symptom was
+  `Error: nui-doc-studio is not connected` from `load()` — the studio's `connectedCallback`
+  had thrown, so `_studio` was never set, so the *next* call failed with a misleading
+  message. The real cause was a null guard missing three lines earlier. A
+  `connectedCallback` that throws turns every later call into a confusing error.
+- **`const view = doc.defaultView || view` is a TDZ error.** Shadowing an outer binding
+  in its own initializer. The studio already has a `view`; do not redeclare it.
+- **A synthetic `.click()` on an invoker is not the same as a user click.** The first
+  implementation opened the panel and the platform immediately closed it — the click
+  that opened it counted as an outside click. This is why the panel opens through an
+  explicit `showPopover()` and not through the invoker.
+
 ## Where the "half implemented" gaps actually were
+
 
 All five sessions' defects were the same SHAPE, and that shape is the useful finding:
 **a component that re-implements part of the MD-Blocks contract keeps only the part it
