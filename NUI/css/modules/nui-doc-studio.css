@@ -990,6 +990,26 @@ nui-doc-studio nui-button[size="small"] button {
 	container: doc / inline-size;
 }
 
+/* An EMBEDDED surface is not laying out a page — it is the body of one block
+   inside someone else's layout, and its box is set by that layout.
+
+   It must NOT be a container. A container claims every `cq*` unit inside it for
+   itself: the nearest one wins. A standalone studio's surface is the whole
+   document, so claiming `cqmin` costs nothing. An embedded one is inside a
+   Canvas Box, whose own surface declares `container-type: size` precisely so
+   that `1cqmin = 10 viewBox units` — the canvas's unit scale. With the embedded
+   surface also a container, the canvas's units were resolved against the
+   editor's 313px width instead of the slide's 527px height, and the SAME
+   heading rendered at 19.95px in box mode and 11.90px in edit mode.
+
+   So: in embedded mode the studio yields the container to its host. The
+   `@container doc` rules it loses are all about `.nui-blocks-*` structures
+   (multi-column grids, galleries, media variants) — and a Box holds flat
+   Markdown, which has none of them. */
+nui-doc-studio[mode="embedded"] .nds-surface {
+	container: normal;
+}
+
 /* Web view: the document is a sheet of paper on a desk, same as Print and
    Slides. Light: white sheet on a shade2 desk. Dark: the sheet lifts to
    --color-shade1 on a --color-base desk — dark themes read as content

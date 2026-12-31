@@ -481,7 +481,11 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 
 .nte-zone {
 	position: absolute;
-	bottom: 100%;
+	/* The vertical placement is computed by placeZoneVertically() and written as an
+	   inline `top`, because the container may have no room above the table and the
+	   toolbar must flip below it rather than sit outside a clipping boundary.
+	   `bottom: auto` is set alongside the inline `top` so the two cannot disagree. */
+	bottom: auto;
 	left: 0;
 	/* Sized to its content and placed by JS in the chrome's coordinate space (see
 	   placeZone). It is centred on the table, but it must not INHERIT the table's
@@ -491,7 +495,11 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
 	width: max-content;
 	max-width: none;
 	max-height: 4rem;
-	margin-bottom: var(--nui-space-half);
+	/* No margin: the gap is part of the computed `top` (placeZoneVertically), so
+	   the toolbar sits the same distance from the table whether it is above or
+	   below it. A margin here would apply to the below case as well and double
+	   the gap. */
+	margin-bottom: 0;
 	z-index: 26;
 }
 
@@ -506,13 +514,10 @@ table[data-nui-table-editor][data-nte-multi] :is(th,td):focus-visible {
    the JS maintains alongside them, so the clearance cannot drift from the handles
    it exists for.
 
-   The clearance is `band + the resting gap`, and the resting gap is the point:
-   the zone sits the SAME distance above a band as above the bare table, so the
-   toolbar does not appear to jump when a handle arrives. Both halves are one
-   token because they are one fact -- written as two numbers, they drifted. */
-.nte-overlay:has(.nte-col-grip) .nte-zone {
-	margin-bottom: calc(var(--nte-band) + var(--nui-space-half));
-}
+   The clearance itself is computed in placeZoneVertically() -- the zone's
+   vertical position is JS-owned, so the gap and this extra band are added in
+   the same place and cannot disagree. What remains here is the BAND's height,
+   which the grips are sized from. */
 
 /* The insert controls are ordinary zone buttons and were left that way. The
    experiment gave their text and icon a green and the verdict was that it cost

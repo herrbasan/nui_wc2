@@ -208,6 +208,114 @@ you measured.** Confirm visually before calling a rendering bug a rendering bug.
   "running…"** — that is the runner's timing, not a failing test. Poll for the
   summary text to change instead of guessing a delay.
 
+## Session 7 — 2026-12-31 (three defects David reported from using the editor)
+
+David reported, in one message: the MD-Blocks editor inside a Box "acts strangely",
+the rendering differs between edit mode and box mode, the table overlay controls do not
+know where to sit and change on input, and a block placed in MD edit mode has no way to
+change its properties. Three distinct defects, all measured before fixing.
+
+### 1. The rendering changed between box mode and edit mode
+
+Measured on the same Box, the same markdown, the same heading:
+
+| | box mode | edit mode |
+|---|---|---|
+| `h3` font-size | 19.95px | **11.90px** |
+| `h3` margin-bottom | 6.3px | 3.76px |
+| `p` margin-bottom | 0px | 16px |
+
+The heading was **40% smaller** the moment you clicked into it.
+
+**The cause:** the Doc Studio's surface declares `container: doc / inline-size`. A
+container claims every `cq*` unit inside it — the nearest one wins. The Canvas surface
+declares `container-type: size` precisely so that `1cqmin = 10 viewBox units`, the
+canvas's unit scale. With the embedded surface also a container, `1cqmin` resolved
+against the **editor's** 313px width instead of the **slide's** 527px height.
+
+Measured directly: the same expression `calc(38 * var(--ncs-u))` computed to **19.95px**
+in the Box body and **11.90px** inside `.nds-surface`.
+
+**The fix:** an embedded surface is not laying out a page — it is the body of one block
+inside someone else's layout. So it must not be a container:
+
+```css
+nui-doc-studio[mode="embedded"] .nds-surface { container: normal; }
+```
+
+The `@container doc` rules it loses are all about `.nui-blocks-*` structures (multi-column
+grids, galleries, media variants) — and a Box holds flat Markdown, which has none.
+
+### 2. The table overlay controls did not know where to sit
+
+Measured inside a Box: the toolbar sat at **y=741** while the editable surface's top was
+**y=759** — **18px above the surface**, in a Box with `overflow: hidden`. It was
+**clipped away**: the user saw no table controls at all.
+
+The zone was anchored with `bottom: 100%` — it grew **upward** from the table's top
+edge. Inside a bounded container a table near the top has no room above, and the toolbar
+landed outside the container. In the Playbook deck it had room, so it floated up over the
+`$4.2M` stat card of the *neighbouring* Box instead — which is what "does not seem to
+know where to sit" looked like. And because it was anchored to the table's **top** edge,
+every keystroke that changed the content above moved it.
+
+**The fix:** the vertical placement is computed, not left to `bottom: 100%`:
+
+- above the table when the bounds have room;
+- **below** the table when they do not, so the controls are always reachable;
+- always clamped **inside** the bounds, so the toolbar never crosses into a neighbour.
+
+The column-grip clearance moved into the same computation (`--nte-band` is read back from
+the overlay, so the band and the clearance cannot drift), and the CSS `margin-bottom`
+went to 0 — the gap is now one number in one place.
+
+After the fix: the toolbar sits 8px below the table, inside the Box, and keeps that gap
+as the table grows.
+
+### 3. No way to change a block's properties in MD edit mode
+
+The Canvas pill was **mode-dependent**. Not editing → Fill / Style / Align / Layer /
+Lock / Duplicate / Delete (the Box's properties). Editing → Block / H1 H2 H3 P / B I S /
+code / Clear / Done (text formatting only). Entering edit mode swapped the whole pill
+for a text one, so a block could be placed and then never re-coloured, re-padded or
+re-aligned.
+
+(The Doc Studio's own Properties inspector is hard-closed in embedded mode:
+`host.dataset.ndsInspector = embedded ? 'closed' : 'open'`.)
+
+**The fix:** the edit-mode pill now carries **Fill / Style / Align** alongside the text
+controls. The formatting controls belong to the text being edited; the property controls
+belong to the block it lives in. Both are needed at the same time.
+
+And the property change applies **without a re-render**: `setStyleField()` writes the
+attribute on the live Box element. A full re-render rebuilds every Box, and the embedded
+editor lives inside one — so it destroyed the editor and threw away the text being
+written. The model is still updated and the change is still undoable.
+
+### Gotchas learned in session 7
+
+- **A container claims every `cq*` unit inside it.** Two components that both want to
+  be the nearest container cannot both be. This is the second time the canvas's unit
+  scale has been broken by an unrelated `container` declaration.
+- **Live Server caches hard.** The browser kept serving an OLD copy of
+  `nui-canvas-studio.css` (45749 bytes) while the server returned the new one (44199).
+  A cache-busting `<link>` injection did not help; a fresh page with a unique query
+  string did not help either. The reliable way to check what the browser actually has
+  is to compare the SERVED bytes with the LOADED sheet — and note that
+  `document.styleSheets[].cssRules` returned an empty list, so CSS introspection was
+  useless here and the behaviour had to be measured instead.
+- **Measure layout-dependent values after a frame.** The table toolbar is repositioned
+  by a ResizeObserver, so its position is only true a frame after the change. Reading
+  it in the same tick as the edit measures the frame the table has just left behind.
+  The canvas harness now has `checkAsync` + `nextFrame` for this.
+- **The toolbar's border box is not its `top` origin.** `nui-context-toolbar` has a
+  border and padding, so `top` positions its margin box: the toolbar sat 4px further
+  from the table than the gap asked for. The offset is now read from the element rather
+  than guessed.
+- **A synthetic `input` event does not make the Doc Studio re-render.** The test that
+  grew a cell had to dispatch it on the SURFACE, and the studio's own content path
+  runs on its own timer.
+
 ## Where the "half implemented" gaps actually were
 
 All five sessions' defects were the same SHAPE, and that shape is the useful finding:

@@ -2057,6 +2057,37 @@ class NuiCanvasStudio extends HTMLElement {
 		return button;
 	}
 
+	// The property groups a Box offers. Shared by the selected state and by the
+	// EDITING state, because a Box's properties do not stop being its properties
+	// when you start editing its text — and a control surface that vanishes on
+	// entering edit mode is a control surface that cannot be used.
+	boxStyleGroups(boxes) {
+		const box = boxes[0];
+		const groups = [];
+		if (!this.isShapeBox(box)) groups.push(this.segmentGroup('Corners', boxes, 'radius', RADIUS_OPTIONS));
+		groups.push(
+			this.segmentGroup('Border', boxes, 'border', BORDER_OPTIONS),
+			this.segmentGroup('Shadow', boxes, 'shadow', SHADOW_OPTIONS),
+			this.segmentGroup('Padding', boxes, 'pad', PAD_OPTIONS),
+			this.segmentGroup('Scheme', boxes, 'mode', MODE_OPTIONS)
+		);
+		if (this.isImageBox(box)) {
+			groups.push(this.segmentGroup('Fit', boxes, 'fit', FIT_OPTIONS));
+			groups.push({
+				label: 'Image',
+				kind: 'segment',
+				options: [{
+					value: 'replace',
+					label: 'Replace image',
+					icon: 'upload',
+					current: false,
+					apply: () => this.pickImageFor(box.id)
+				}]
+			});
+		}
+		return groups;
+	}
+
 	renderPill() {
 		const pill = this.els.pill;
 		if (!pill) return;
@@ -2099,6 +2130,21 @@ class NuiCanvasStudio extends HTMLElement {
 			pill.append(this.editPillButton({ key: 'code', icon: 'code', label: 'Inline code (Ctrl+`)', onClick: () => this.applyEditFormat('code') }));
 			pill.append(this.editPillButton({ key: 'clear', icon: 'format_clear', label: 'Clear formatting', onClick: () => this.applyEditFormat('clear') }));
 			pill.append(makeContextSeparator(this.ownerDocument));
+			// The Box's OWN properties. They used to be reachable only when the Box
+			// was NOT being edited: entering edit mode swapped the whole pill for a
+			// text-formatting one, so a block could be placed and then never
+			// re-coloured, re-padded or re-aligned. The formatting controls belong
+			// to the text being edited; these belong to the block it lives in, and
+			// both are needed at the same time.
+			const editBox = this.editingId ? this.boxById(this.editingId) : null;
+			if (editBox && !editBox.lock) {
+				pill.append(this.popoverButton('edit-fill', 'palette', 'Fill', () => [
+					this.editingFillGroup(editBox)
+				]));
+				pill.append(this.popoverButton('edit-style', 'tune', 'Style', () => this.editingStyleGroups(editBox)));
+				pill.append(this.popoverButton('edit-align', 'format_align_left', 'Align', () => this.editingAlignGroups(editBox)));
+				pill.append(makeContextSeparator(this.ownerDocument));
+			}
 			pill.append(this.pillButton({ icon: 'done', label: 'Done editing (Esc)', onClick: () => this.commitEditing() }));
 			this.syncEditFormatState();
 			return;
@@ -2120,31 +2166,7 @@ class NuiCanvasStudio extends HTMLElement {
 					]));
 				}
 				pill.append(this.popoverButton('fill', 'palette', 'Fill', () => [this.swatchGroup('Fill', [box], 'fill', FILL_OPTIONS)]));
-				pill.append(this.popoverButton('style', 'tune', 'Style', () => {
-					const groups = [];
-					if (!this.isShapeBox(box)) groups.push(this.segmentGroup('Corners', [box], 'radius', RADIUS_OPTIONS));
-					groups.push(
-						this.segmentGroup('Border', [box], 'border', BORDER_OPTIONS),
-						this.segmentGroup('Shadow', [box], 'shadow', SHADOW_OPTIONS),
-						this.segmentGroup('Padding', [box], 'pad', PAD_OPTIONS),
-						this.segmentGroup('Scheme', [box], 'mode', MODE_OPTIONS)
-					);
-					if (this.isImageBox(box)) {
-						groups.push(this.segmentGroup('Fit', [box], 'fit', FIT_OPTIONS));
-						groups.push({
-							label: 'Image',
-							kind: 'segment',
-							options: [{
-								value: 'replace',
-								label: 'Replace image',
-								icon: 'upload',
-								current: false,
-								apply: () => this.pickImageFor(box.id)
-							}]
-						});
-					}
-					return groups;
-				}));
+				pill.append(this.popoverButton('style', 'tune', 'Style', () => this.boxStyleGroups([box])));
 				pill.append(this.popoverButton('align', 'format_align_left', 'Align', () => [
 					this.segmentGroup('Horizontal', [box], 'align', ALIGN_OPTIONS),
 					this.segmentGroup('Vertical', [box], 'valign', VALIGN_OPTIONS)
@@ -2242,6 +2264,102 @@ class NuiCanvasStudio extends HTMLElement {
 				if (box) box[field] = value;
 			}
 		});
+	}
+
+	// A style change while a Box is being EDITED.
+	//
+	// setField() re-renders every Box, and the embedded Doc Studio lives INSIDE a
+	// Box — so a re-render destroyed the editor and threw away the text being
+	// written. The style attribute is therefore applied to the live element
+	// directly, and the re-render is skipped. The model is still updated (and the
+	// change is still undoable), so the state and the DOM cannot drift.
+	setStyleField(id, field, value) {
+		const box = this.boxById(id);
+		if (!box) return;
+		const before = cloneState(this.state);
+		box[field] = value;
+		const el = this.boxElements.get(id);
+		if (el) {
+			// The attribute set mirrors renderBoxes() exactly, so the live element
+			// and a re-rendered one agree.
+			if (value) el.setAttribute(`data-${field}`, value);
+			else el.removeAttribute(`data-${field}`);
+		}
+		this.pushHistory(before);
+		this.notify();
+	}
+
+	// The property groups for a Box being edited. They apply through
+	// setStyleField, because a full re-render would destroy the editor.
+	editingStyleGroups(box) {
+		const id = box.id;
+		const apply = (field) => (value) => this.setStyleField(id, field, value);
+		const groups = [];
+		if (!this.isShapeBox(box)) {
+			groups.push({
+				label: 'Corners',
+				kind: 'segment',
+				options: RADIUS_OPTIONS.map(option => ({
+					value: option.value,
+					label: option.label,
+					token: option.token || null,
+					current: box.radius === option.value,
+					apply: apply('radius')
+				}))
+			});
+		}
+		for (const [label, field, options] of [
+			['Border', 'border', BORDER_OPTIONS],
+			['Shadow', 'shadow', SHADOW_OPTIONS],
+			['Padding', 'pad', PAD_OPTIONS],
+			['Scheme', 'mode', MODE_OPTIONS]
+		]) {
+			groups.push({
+				label,
+				kind: 'segment',
+				options: options.map(option => ({
+					value: option.value,
+					label: option.label,
+					token: option.token || null,
+					current: box[field] === option.value,
+					apply: apply(field)
+				}))
+			});
+		}
+		return groups;
+	}
+
+	editingFillGroup(box) {
+		const id = box.id;
+		return {
+			label: 'Fill',
+			kind: 'swatch',
+			options: FILL_OPTIONS.map(option => ({
+				value: option.value,
+				label: option.label,
+				current: box.fill === option.value,
+				apply: value => this.setStyleField(id, 'fill', value)
+			}))
+		};
+	}
+
+	editingAlignGroups(box) {
+		const id = box.id;
+		const group = (label, field, options) => ({
+			label,
+			kind: 'segment',
+			options: options.map(option => ({
+				value: option.value,
+				label: option.label,
+				token: option.token || null,
+				current: box[field] === option.value,
+				apply: value => this.setStyleField(id, field, value)
+			}))
+		});
+		return [
+			group('Horizontal', 'align', ALIGN_OPTIONS),
+			group('Vertical', 'valign', VALIGN_OPTIONS)
+		];
 	}
 
 	nudgeLayer(box, delta) {

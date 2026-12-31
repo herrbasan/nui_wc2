@@ -193,7 +193,16 @@ function setupTableEditor(table, options = {}) {
 	// ── Content changes: debounced, because typing is continuous ───────────────
 	function emitContent() {
 		clearTimeout(contentTimer);
-		contentTimer = setTimeout(() => emit('content', { cell: activeCell }), 300);
+		contentTimer = setTimeout(() => {
+			emit('content', { cell: activeCell });
+			// A host may re-render the table from the content event (the Doc Studio
+			// does), and the re-rendered table can measure differently. The
+			// ResizeObserver catches a SIZE change, but the chrome is positioned
+			// before the new layout settles, so the toolbar ended up a few pixels
+			// off the table it belongs to. One more measure after the host has
+			// re-rendered puts it back.
+			position();
+		}, 300);
 	}
 
 	function coordsOf(cell) {
@@ -1427,6 +1436,76 @@ function setupTableEditor(table, options = {}) {
 		const left = Math.min(Math.max(rect.left + (rect.width - width) / 2, min), max);
 		// The containing block is the overlay, so the value is relative to the table.
 		zone.style.left = `${Math.round(left - rect.left)}px`;
+		placeZoneVertically();
+	}
+
+	/**
+	 * The zone's VERTICAL placement.
+	 *
+	 * The stylesheet anchors it with `bottom: 100%`, so it grows UPWARD from the
+	 * table's top edge. That is the right choice in a page — but inside a bounded
+	 * container (a Canvas Box, which clips its overflow) a table near the top has
+	 * no room above, and the toolbar lands OUTSIDE the container where it is
+	 * invisible. Typing grows the table and moves its top edge, so the toolbar
+	 * also drifted with every keystroke.
+	 *
+	 * So the vertical position is computed here, not left to `bottom: 100%`:
+	 *   - above the table when the bounds have room for it;
+	 *   - BELOW the table when they do not, so the controls are always reachable;
+	 *   - and always clamped INSIDE the bounds, so the toolbar never crosses out
+	 *     of the container it belongs to and invades a neighbour.
+	 */
+	function placeZoneVertically() {
+		const height = zone.offsetHeight;
+		if (!height) return;
+		const rect = table.getBoundingClientRect();
+		const gap = 8;
+
+		// A column grip sits in a band ABOVE the table's top edge, exactly where
+		// the toolbar wants to go. When one exists the toolbar must clear the
+		// whole band, or it covers the very handle the user is reaching for. The
+		// band is one token tall and the grips are sized from it, so the clearance
+		// is read back from the same token rather than written as a second number.
+		const bandHeight = colGrips.querySelector('.nte-col-grip')
+			? parseFloat(getComputedStyle(overlay).getPropertyValue('--nte-band')) || 0
+			: 0;
+		const clearance = gap + bandHeight;
+
+		// The space the toolbar may occupy: the bounds when the host named them,
+		// the viewport otherwise.
+		let top = 8;
+		let bottom = window.innerHeight - 8;
+		if (bounds) {
+			const b = bounds.getBoundingClientRect();
+			top = b.top + 8;
+			bottom = b.bottom - 8;
+		}
+
+		// Preference: above the table. It keeps the toolbar out of the content it
+		// controls, which is what it is for.
+		const above = rect.top - clearance - height;
+		const below = rect.bottom + gap;
+		let y;
+		if (above >= top) {
+			y = above;
+		} else if (below + height <= bottom) {
+			// No room above: sit below the table rather than outside the container.
+			y = below;
+		} else {
+			// Neither fits outright — clamp into whatever space exists, so the
+			// toolbar is at least INSIDE the container.
+			y = Math.min(Math.max(above, top), Math.max(top, bottom - height));
+		}
+
+		// The toolbar is a custom element with its own border and padding, so its
+		// box is not the same as its border box origin: `top` positions the MARGIN
+		// box. Measured, that left the toolbar 4px further from the table than
+		// the gap asked for. The offset is taken from the element itself rather
+		// than guessed, so the gap in the CSS and the gap on screen are the same
+		// number.
+		const offset = zone.offsetTop - (parseFloat(zone.style.top) || 0);
+		zone.style.top = `${Math.round(y - rect.top + offset)}px`;
+		zone.style.bottom = 'auto';
 	}
 
 	/**

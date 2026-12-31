@@ -56,6 +56,19 @@ function check(name, fn) {
 	}
 }
 
+// A check that must wait for the browser to lay out. Some measurements are only
+// true a frame later: a ResizeObserver repositions the Table Editor's toolbar
+// AFTER layout, so reading it in the same tick as the edit reads a frame that
+// has already gone.
+const pendingChecks = [];
+function checkAsync(name, fn) {
+	pendingChecks.push({ name, fn });
+}
+
+// Two frames: the first lets the mutation land, the second lets the observer's
+// callback run against the new layout.
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
 const stage = document.getElementById('stage');
 let activeHost = null;
 
@@ -887,6 +900,191 @@ const ROUNDTRIP_DOC = [
 
 	// â”€â”€ embedded media placeholder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+	// ── table-editor chrome placement ────────────────────────────────────
+
+	check('the Table Editor controls stay inside the Box that holds the table', () => {
+		// The zone is anchored to the table and grows UPWARD. Inside a Box that
+		// clips its overflow, a table near the top has no room above — and the
+		// toolbar landed OUTSIDE the Box, where it was invisible and unreachable.
+		// It must flip below the table instead, and never leave the Box.
+		const host = mount(TABLE_BOX_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const table = surface.querySelector('table');
+		if (!table) return 'the Box table did not render a <table>';
+		const cell = table.querySelector('td') || table.querySelector('th');
+		const rect = table.getBoundingClientRect();
+		cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: rect.x + 5, clientY: rect.y + 5 }));
+		cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+		cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		const zone = embedded.querySelector('.nte-zone');
+		if (!zone || !zone.hasAttribute('open')) return 'the Table Editor controls did not open';
+
+		const zr = zone.getBoundingClientRect();
+		const sr = surface.getBoundingClientRect();
+		const br = boxEl.getBoundingClientRect();
+		if (zr.height < 8) return `the Table Editor controls collapsed to ${Math.round(zr.height)}px`;
+		if (zr.top < sr.top - 1) return `the controls sit ${Math.round(sr.top - zr.top)}px above the editable surface`;
+		if (zr.bottom > sr.bottom + 1) return `the controls hang ${Math.round(zr.bottom - sr.bottom)}px below the editable surface`;
+		if (zr.top < br.top - 1) return `the controls sit ${Math.round(br.top - zr.top)}px above the Box`;
+		if (zr.bottom > br.bottom + 1) return `the controls hang ${Math.round(zr.bottom - br.bottom)}px below the Box`;
+		// The controls belong to the table: they sit clear of it, never on it.
+		const tr = table.getBoundingClientRect();
+		const above = zr.bottom <= tr.top + 1;
+		const below = zr.top >= tr.bottom - 1;
+		if (!above && !below) return 'the controls overlap the table they belong to';
+		return null;
+	});
+
+	checkAsync('the Table Editor controls keep a constant gap from the table as it grows', async () => {
+		// The toolbar used to be anchored to the table's TOP edge, so every
+		// keystroke that changed the content above moved it. Anchored to the
+		// table itself, the gap is constant whatever the content does.
+		//
+		// The measurement waits a frame: the toolbar is repositioned by a
+		// ResizeObserver, and that callback runs AFTER layout. Measuring in the
+		// same tick as the edit reads the position the table has just left
+		// behind — a real reading, but of a frame that is already gone.
+		const host = mount(TABLE_BOX_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const table = surface.querySelector('table');
+		const cell = table.querySelector('td') || table.querySelector('th');
+		const rect = table.getBoundingClientRect();
+		cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: rect.x + 5, clientY: rect.y + 5 }));
+		cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+		cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		const zone = embedded.querySelector('.nte-zone');
+		if (!zone || !zone.hasAttribute('open')) return 'the Table Editor controls did not open';
+
+		const gap = () => {
+			const z = zone.getBoundingClientRect();
+			const t = table.getBoundingClientRect();
+			const above = z.bottom <= t.top + 1;
+			// The side is part of the measurement: a toolbar that flips from above
+			// to below the table changes sides, and comparing the two would read
+			// as a drift when nothing drifted.
+			return { side: above ? 'above' : 'below', gap: Math.round(above ? t.top - z.bottom : z.top - t.bottom) };
+		};
+		// The toolbar is positioned by a ResizeObserver, so its FIRST placement
+		// lands a frame after the selection opens. Measuring before that reads
+		// the position the toolbar has not taken yet — and compares it against a
+		// later, correct one.
+		await nextFrame();
+		const before = gap();
+		const target = table.querySelector('tbody td') || table.querySelector('td');
+		target.textContent = 'A much longer cell value that makes the row taller than it was';
+		surface.dispatchEvent(new InputEvent('input', { bubbles: true }));
+		await nextFrame();
+		const after = gap();
+		if (after.side !== before.side) return `the controls moved from ${before.side} the table to ${after.side} it as the table grew`;
+		if (Math.abs(after.gap - before.gap) > 2) return `the gap changed from ${before.gap}px to ${after.gap}px as the table grew`;
+		return null;
+	});
+
+	// ── block properties while editing ────────────────────────────────────
+
+	check('the editing pill still offers the Block\'s own properties', () => {
+		// Entering MD edit mode used to swap the whole pill for a text-formatting
+		// one, so a block could be placed and then never re-coloured, re-padded or
+		// re-aligned. The formatting controls belong to the text; the property
+		// controls belong to the block it lives in. Both are needed at once.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		if (!host.editingId) return 'double-click did not enter edit mode';
+		const pill = host.querySelector('.ncs-pill');
+		if (!pill.hasAttribute('open')) return 'the editing pill did not open';
+		const labels = [...pill.querySelectorAll('button')].map(b => b.getAttribute('aria-label') || '');
+		for (const want of ['Fill options', 'Style options', 'Align options']) {
+			if (!labels.includes(want)) return `the editing pill has no "${want}" control (it has: ${labels.join(', ')})`;
+		}
+		// And the text controls are still there — the two sets must coexist.
+		if (!labels.includes('Bold (Ctrl+B)')) return 'the editing pill lost its text formatting controls';
+		return null;
+	});
+
+	check('changing a Block property while editing survives the commit', () => {
+		// The style change must apply to the LIVE element: a full re-render
+		// rebuilds every Box, and the embedded editor lives inside one — so it
+		// would destroy the editor and throw away the text being written.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const id = host.editingId;
+		const before = host.boxById(id).fill;
+		const next = before === 'accent' ? 'card' : 'accent';
+		host.setStyleField(id, 'fill', next);
+		// The editor must still be there, with its text.
+		const stillEditing = host.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!stillEditing) return 'changing a property destroyed the embedded editor';
+		if (!stillEditing.getSurfaceElement().textContent.trim()) return 'changing a property emptied the editor';
+		const box = host.boxById(id);
+		if (!box || box.fill !== next) return `the model fill is "${box ? box.fill : 'gone'}", expected "${next}"`;
+		const el = host.querySelector(`.ncs-surface .ncs-box[data-ncs-id="${id}"]`);
+		if (!el || el.getAttribute('data-fill') !== next) return 'the live Box element did not take the new fill';
+		// And it must be persisted, not just painted.
+		host.commitEditing();
+		if (!host.serialize().includes(`data:fill=${next}`)) return 'the new fill was not serialized';
+		return null;
+	});
+
+	// ── one render, two modes ─────────────────────────────────────────────
+
+	check('a Box renders the same size in box mode and in MD edit mode', () => {
+		// The SAME markdown, the SAME Box, two modes — and the text jumped: a
+		// heading measured 19.95px in box mode and 11.90px in edit mode. The
+		// embedded studio's surface declared itself a container, and a container
+		// claims every `cq*` unit inside it, so the canvas's unit scale resolved
+		// against the editor's width instead of the slide's height.
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		const boxHeading = boxEl.querySelector('.ncs-box-body h3');
+		if (!boxHeading) return 'the Box did not render a heading';
+		const boxSize = parseFloat(getComputedStyle(boxHeading).fontSize);
+		if (!boxSize) return 'the Box heading has no size';
+
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		// An embedded surface is not laying out a page; it must not claim the
+		// container that gives the canvas its unit scale.
+		if (getComputedStyle(surface).containerType !== 'normal') {
+			return `the embedded surface is a ${getComputedStyle(surface).containerType} container and steals the canvas's cqmin scale`;
+		}
+		const editHeading = surface.querySelector('h3');
+		if (!editHeading) return 'the embedded editor did not render a heading';
+		const editSize = parseFloat(getComputedStyle(editHeading).fontSize);
+		if (Math.abs(editSize - boxSize) > 0.5) {
+			return `the heading is ${boxSize.toFixed(2)}px in box mode and ${editSize.toFixed(2)}px in edit mode`;
+		}
+		return null;
+	});
+
+	check('a Block property change while editing is undoable', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const id = host.editingId;
+		const before = host.boxById(id).fill;
+		const next = before === 'accent' ? 'card' : 'accent';
+		host.setStyleField(id, 'fill', next);
+		if (!host.undoStack.length) return 'the property change was not pushed onto the undo stack';
+		host.undo();
+		const box = host.boxById(id);
+		if (box.fill === next) return `undo did not restore the previous fill (still "${box.fill}")`;
+		return null;
+	});
+
 	check('the embedded media placeholder fills from a pasted URL and refuses a relative one', () => {
 		const host = mount(ONE_BOX);
 		const boxEl = host.querySelector('.ncs-surface .ncs-box');
@@ -1311,6 +1509,18 @@ const ROUNDTRIP_DOC = [
 		if (!notice.hidden) return `a clean document still produced a notice: "${notice.textContent}"`;
 		return null;
 	});
+
+	// The pending checks run first: some measurements are only true after the
+	// browser has laid out, and they report before the summary is written.
+	for (const pending of pendingChecks) {
+		try {
+			const problem = await pending.fn();
+			if (problem) { results.push({ name: pending.name, ok: false, detail: problem }); continue; }
+			results.push({ name: pending.name, ok: true, detail: '' });
+		} catch (err) {
+			results.push({ name: pending.name, ok: false, detail: err && err.message ? err.message : String(err) });
+		}
+	}
 
 	const list = document.getElementById('results');
 	const summary = document.getElementById('summary');
