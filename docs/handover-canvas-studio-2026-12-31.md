@@ -384,6 +384,9 @@ top-layer popover:
   had thrown, so `_studio` was never set, so the *next* call failed with a misleading
   message. The real cause was a null guard missing three lines earlier. A
   `connectedCallback` that throws turns every later call into a confusing error.
+  **This was also the open crash from session 7** (`nui-doc-studio is not connected` on
+  double-clicking a Box) — the same failure, reported from a different angle. Session 8
+  fixed it: 12 double-click / Escape cycles across every box on page 1, zero errors.
 - **`const view = doc.defaultView || view` is a TDZ error.** Shadowing an outer binding
   in its own initializer. The studio already has a `view`; do not redeclare it.
 - **A synthetic `.click()` on an invoker is not the same as a user click.** The first
