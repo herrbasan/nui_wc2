@@ -80,6 +80,50 @@ See the follow-up list above.
   screen delta moves the visual centre by the same delta — MOVE needs no projection,
   only RESIZE does.
 
+## Session 4 — 2026-12-31 (the preset was destroyed on every save)
+
+Found by asking a usage question: *what happens when an existing deck is imported into
+the Canvas Studio and saved back?* The answer was: **its presets were destroyed.**
+
+### The defect
+
+A Canvas Box is an `mb:block`, and a block's `preset` is part of the DOCUMENT. The
+Canvas Studio read the preset, used only its `image` prefix to decide "is this an image
+primitive", and **threw the rest away**. The serializer then rebuilt the preset from
+the Canvas' own `kind`:
+
+```js
+if (box.kind === 'image') parts.push('preset=image');
+```
+
+So `preset=card:note` lost its preset entirely, `preset=image:hero` was flattened to
+`preset=image`, and `preset=band` vanished. Loading and saving a deck silently
+degraded every preset it used. The Doc Studio preserves all of them — this was
+canvas-specific.
+
+### The fix
+
+- The box model keeps the preset **verbatim** (`box.preset`), and `blockOpen` writes it
+  back. An image Box with no preset of its own still gets `preset=image` — that is what
+  makes it an image primitive.
+- **The Box now RENDERS its preset.** A Box renders the block's *content*, not the block
+  wrapper, so the preset's classes have to be applied to the Box element or the canvas
+  shows plain Markdown for a document that says `preset=card:note`. The class vocabulary
+  comes from `markdownPresetClasses()` — exported from `NUI/markdown.js` — so the canvas
+  and the shared renderer cannot drift apart. `card:note` → `nui-preset-card` +
+  `nui-variant-note`, exactly what the Doc Studio produces.
+- The rail thumbnails get the same classes, so a thumbnail shows what the slide shows.
+
+### Gotchas learned in session 4
+- **A component that renders block CONTENT must apply the block's PRESET itself.**
+  The renderer only stamps preset classes on the block WRAPPER, which a consumer that
+  re-implements the wrapper never sees.
+- **One export, one name.** Adding `markdownPresetClasses` to the `export { … }` block
+  AND declaring it `export function` is a "Duplicate export" SyntaxError that kills the
+  whole module — the browser reported it, the file looked fine.
+- **`getPageCount()` counts PAGES, not boxes** — a test that checks it after `addBox()`
+  is checking the wrong thing.
+
 
 ## Session 2 — 2026-12-31 (follow-up items 1 and 2)
 

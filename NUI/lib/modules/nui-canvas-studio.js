@@ -21,7 +21,7 @@ import {
 	restoreSelection,
 	saveSelection
 } from './nui-doc-inline.js';
-import { markdownToHtml } from '../../markdown.js';
+import { markdownToHtml, markdownPresetClasses } from '../../markdown.js';
 import '../../md-blocks.js';
 import './nui-doc-studio.js';
 
@@ -348,6 +348,11 @@ function makeBox(partial) {
 		mode: partial.mode || null,
 		fit: partial.fit || null,
 		kind,
+		// The preset is kept VERBATIM. A Box is an `mb:block`, and the block's preset
+		// is part of the document, not a Canvas concept: dropping the modifier
+		// ("card:note" -> nothing, "image:hero" -> "image") silently degraded every
+		// deck that was loaded and saved.
+		preset: partial.preset == null ? null : String(partial.preset),
 		markdown: typeof partial.markdown === 'string' ? partial.markdown : ''
 	};
 }
@@ -367,6 +372,7 @@ function readBlockBox(node, id) {
 		if (value !== undefined && value !== null && value !== '') box[field] = String(value);
 	}
 	const preset = node.preset != null ? String(node.preset) : (attrs.preset != null ? String(attrs.preset) : '');
+	if (preset) box.preset = preset;
 	if (preset.split(':')[0] === 'image') box.kind = 'image';
 	else if (box.shape) box.kind = 'shape';
 	return box;
@@ -1038,7 +1044,11 @@ class NuiCanvasStudio extends HTMLElement {
 		for (const field of STYLE_FIELDS) {
 			if (box[field]) parts.push(`data:${field}=${serializeAttrValue(box[field])}`);
 		}
-		if (box.kind === 'image') parts.push('preset=image');
+			// The preset is written back VERBATIM, so a deck that was loaded and saved
+			// keeps its presets. An image Box still gets `preset=image` when it has no
+			// preset of its own — that is what makes it an image primitive.
+			if (box.preset) parts.push(`preset=${serializeAttrValue(box.preset)}`);
+			else if (box.kind === 'image') parts.push('preset=image');
 		return `<!-- mb:block ${parts.join(' ')} -->`;
 	}
 
@@ -1328,6 +1338,7 @@ class NuiCanvasStudio extends HTMLElement {
 		page.boxes.forEach((box, index) => {
 			const el = doc.createElement('div');
 			el.className = 'ncs-box ncs-thumb-box';
+			for (const cls of markdownPresetClasses(box.preset)) el.classList.add(cls);
 			for (const field of STYLE_FIELDS) if (box[field]) el.setAttribute(`data-${field}`, box[field]);
 			el.style.setProperty('--ncs-x', String(box.box[0]));
 			el.style.setProperty('--ncs-y', String(box.box[1]));
@@ -1493,6 +1504,10 @@ class NuiCanvasStudio extends HTMLElement {
 			const el = doc.createElement('div');
 			el.className = 'ncs-box';
 			el.dataset.ncsId = box.id;
+			// A Box renders the block's CONTENT, not the block wrapper, so the
+			// block's preset has to be applied here or the Box shows plain Markdown
+			// for a document that says `preset=card:note`.
+			for (const cls of markdownPresetClasses(box.preset)) el.classList.add(cls);
 			for (const field of STYLE_FIELDS) if (box[field]) el.setAttribute(`data-${field}`, box[field]);
 			if (box.lock) el.setAttribute('data-lock', 'true');
 			if (box.group) el.setAttribute('data-group', box.group);

@@ -1515,6 +1515,22 @@ export {
 	renderFrontmatter
 };
 
+// The classes a preset puts on its element. Exported so a consumer that renders
+// block CONTENT on its own — the Canvas Studio renders a Box's body, not the
+// block wrapper — can apply the same preset vocabulary instead of keeping a
+// second copy of the rules that would drift from them.
+export function markdownPresetClasses(preset) {
+	const p = mbParsePreset(preset);
+	if (!p) return [];
+	const cls = ['nui-preset-' + p.family];
+	if (p.modifier) cls.push('nui-variant-' + p.modifier);
+	if (p.variant) {
+		cls.push('nui-variant-' + p.variant);
+		if (p.variant === 'small' || p.variant === 'large') cls.push('nui-size-' + p.variant);
+	}
+	return cls;
+}
+
 // The valid frontmatter rendering modes. A resolver rather than the set itself: the
 // set is mutable state, and the question the caller actually asks is "is this a mode
 // I know?".

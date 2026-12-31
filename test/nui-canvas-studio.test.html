@@ -1015,6 +1015,106 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
+	check('a loaded block keeps its preset verbatim through load -> serialize', () => {
+		// A Box is an `mb:block`, and the block's preset is part of the DOCUMENT.
+		// Reconstructing it from the Canvas' own kind silently degraded every deck
+		// that was loaded and saved: "card:note" lost its preset entirely and
+		// "image:hero" was flattened to "image".
+		const source = [
+			'---',
+			'title: "Presets"',
+			'surface: 16:9 landscape',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] preset=card:note -->',
+			'### A note',
+			'<!-- mb:/block -->',
+			'',
+			'<!-- mb:block data:box=[100,500,600,300] preset=image:hero -->',
+			'![Hero](images/hero.png)',
+			'<!-- mb:/block -->',
+			'',
+			'<!-- mb:block data:box=[800,100,400,300] preset=band -->',
+			'Text',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(source);
+		const out = host.serialize();
+		for (const preset of ['preset=card:note', 'preset=image:hero', 'preset=band']) {
+			if (!out.includes(preset)) return `the preset "${preset}" was lost on save`;
+		}
+		// And the round trip must be stable: saving twice must not drift.
+		host.load(out, { resetHistory: true });
+		if (host.serialize() !== out) return 'save -> load -> save is not stable';
+		return null;
+	});
+
+	check('an image primitive still serializes preset=image', () => {
+		const host = mount(ONE_BOX);
+		host.addBox('image');
+		const out = host.serialize();
+		if (!out.includes('preset=image')) return 'the image primitive did not serialize preset=image';
+		return null;
+	});
+
+	check('editing a Box keeps the preset its block was authored with', () => {
+		const source = [
+			'---',
+			'title: "Note"',
+			'surface: 16:9 landscape',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] preset=card:note -->',
+			'### A note',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(source);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const heading = surface.querySelector('h3');
+		if (!heading) return 'the Box heading was not found';
+		heading.textContent = 'Edited note';
+		surface.dispatchEvent(new InputEvent('input', { bubbles: true }));
+		host.commitEditing();
+		if (!host.serialize().includes('preset=card:note')) return 'editing the Box dropped its preset';
+		return null;
+	});
+
+	check('a Box renders its block preset, not plain Markdown', () => {
+		// A Box renders the block's CONTENT, so the preset has to be applied to the
+		// Box element or the canvas shows plain Markdown for a document that says
+		// `preset=card:note`. The class vocabulary comes from the shared renderer
+		// (markdownPresetClasses), so the two cannot drift apart.
+		const source = [
+			'---',
+			'title: "Note"',
+			'surface: 16:9 landscape',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] preset=card:note -->',
+			'### A note',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(source);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		if (!boxEl) return 'the Box did not render';
+		if (!boxEl.classList.contains('nui-preset-card')) return `the Box has no card preset class: "${boxEl.className}"`;
+		if (!boxEl.classList.contains('nui-variant-note')) return `the Box has no note variant class: "${boxEl.className}"`;
+		return null;
+	});
+
 	check('a refusal inside an embedded Box reaches the canvas notice instead of vanishing', () => {
 		const host = mount(ONE_BOX);
 		const boxEl = host.querySelector('.ncs-surface .ncs-box');
