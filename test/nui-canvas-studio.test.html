@@ -939,6 +939,130 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
+	// ── rotated-box resize ─────────────────────────────────────────────────
+
+	check('a rotated box resizes along its OWN axes, not the screen axes', () => {
+		const host = mount(ROUNDTRIP_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		const id = boxEl.dataset.ncsId;
+		const box = host.state.pages[0].boxes.find(b => b.id === id);
+		const start = [...box.box];
+		// 90° clockwise: the box's own east edge points DOWN on screen.
+		box.rotate = 90;
+		host.renderBoxes();
+		host.selection = new Set([id]);
+		host.paintSelection();
+		const frameBefore = host.querySelector('.ncs-selection-box').getBoundingClientRect();
+
+		const rect = host.querySelector('.ncs-surface').getBoundingClientRect();
+		const unit = rect.width / host.viewBox().w;
+		// Drag the east handle DOWN by 100 screen pixels. The east edge of a
+		// 90°-rotated box is the visual bottom edge, so the frame must grow
+		// DOWNWARD. Without the local-basis projection the delta is dropped and
+		// the resize is lost entirely.
+		host.applyResize(
+			{ type: 'resize', dir: 'e', items: [{ id, start: [...start] }], before: host.state },
+			0, 100 / unit, true, false
+		);
+		host.renderBoxes();
+		host.paintSelection();
+		const frameAfter = host.querySelector('.ncs-selection-box').getBoundingClientRect();
+		const grown = frameAfter.height - frameBefore.height;
+		if (Math.abs(grown - 100) > 2) {
+			return `dragging the east handle of a 90°-rotated box down grew the frame by ${Math.round(grown)}px, expected 100px`;
+		}
+		if (Math.abs(frameAfter.width - frameBefore.width) > 2) {
+			return `the frame changed width by ${Math.round(frameAfter.width - frameBefore.width)}px; only the rotated axis should move`;
+		}
+		return null;
+	});
+
+	check('an unrotated box resizes exactly as before', () => {
+		const host = mount(ROUNDTRIP_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		const id = boxEl.dataset.ncsId;
+		const box = host.state.pages[0].boxes.find(b => b.id === id);
+		const start = [...box.box];
+		const rect = host.querySelector('.ncs-surface').getBoundingClientRect();
+		const unit = rect.width / host.viewBox().w;
+		host.applyResize(
+			{ type: 'resize', dir: 'e', items: [{ id, start: [...start] }], before: host.state },
+			100 / unit, 0, true, false
+		);
+		const grown = box.box[2] - start[2];
+		if (Math.abs(grown - 100 / unit) > 2) {
+			return `an unrotated box grew by ${Math.round(grown)} units, expected ${Math.round(100 / unit)}`;
+		}
+		return null;
+	});
+
+	check('the editing pill clears a rotated box instead of landing on its content', () => {
+		const host = mount(ROUNDTRIP_DOC);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		const id = boxEl.dataset.ncsId;
+		const box = host.state.pages[0].boxes.find(b => b.id === id);
+		for (const angle of [0, 45, 90, 180]) {
+			box.rotate = angle;
+			host.renderBoxes();
+			host.selection = new Set([id]);
+			host.paintSelection();
+			host.positionChrome();
+			const frame = host.querySelector('.ncs-selection-box').getBoundingClientRect();
+			const pill = host.querySelector('.ncs-pill').getBoundingClientRect();
+			const overlap = !(pill.right <= frame.left || pill.left >= frame.right || pill.bottom <= frame.top || pill.top >= frame.bottom);
+			if (overlap) return `at ${angle}° the pill overlaps the box it belongs to`;
+		}
+		return null;
+	});
+
+	check('a refusal inside an embedded Box reaches the canvas notice instead of vanishing', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const surface = embedded.getSurfaceElement();
+		const notice = host.querySelector('.ncs-notice');
+		if (!notice) return 'the canvas has no notice surface';
+		if (!notice.hidden) return 'the notice was visible before anything was refused';
+		// The embedded studio's own toast is a page-level element it does not show
+		// when embedded — so the refusal has to travel by event.
+		const ownToast = embedded.querySelector('.nds-notice');
+		if (ownToast && getComputedStyle(ownToast).display !== 'none') return 'the embedded studio shows its own page-level toast';
+		const dt = new DataTransfer();
+		dt.setData('text/html', '<div style="position:fixed"><span onclick="x()">y</span></div>');
+		const target = surface.querySelector('h3') || surface;
+		// The paste handler works on a LIVE selection, so one is placed first.
+		const range = document.createRange();
+		range.selectNodeContents(target);
+		range.collapse(false);
+		const selection = window.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+		target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+		if (notice.hidden) return 'the refusal did not reach the canvas notice';
+		if (!/simplified/i.test(notice.textContent)) return `the notice did not carry the refusal: "${notice.textContent}"`;
+		return null;
+	});
+
+	check('the canvas notice is a canvas-level surface, not a corner of the edited Box', () => {
+		const host = mount(ONE_BOX);
+		const boxEl = host.querySelector('.ncs-surface .ncs-box');
+		boxEl.querySelector('.ncs-box-body').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+		const embedded = boxEl.querySelector('nui-doc-studio[mode="embedded"]');
+		if (!embedded) return 'double-click did not mount <nui-doc-studio mode="embedded">';
+		const notice = host.querySelector('.ncs-notice');
+		if (!notice) return 'the canvas has no notice surface';
+		host.showNotice('A refusal worth reading.');
+		if (notice.hidden) return 'showNotice did not reveal the notice';
+		const noticeRect = notice.getBoundingClientRect();
+		const rootRect = host.querySelector('.ncs-root').getBoundingClientRect();
+		if (noticeRect.bottom > rootRect.bottom + 1) return 'the notice hangs below the studio';
+		if (noticeRect.left < rootRect.left - 1) return 'the notice hangs left of the studio';
+		if (noticeRect.width > rootRect.width) return 'the notice is wider than the studio';
+		return null;
+	});
+
 	// â”€â”€ report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 	const list = document.getElementById('results');
 	const summary = document.getElementById('summary');

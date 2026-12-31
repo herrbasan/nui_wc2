@@ -1289,10 +1289,16 @@ function setupStudio(host) {
 	}
 
 	function showNotice(message) {
-		notice.textContent = String(message == null ? '' : message);
+		const text = String(message == null ? '' : message);
+		notice.textContent = text;
 		notice.hidden = false;
 		clearTimeout(noticeTimer);
 		noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
+		// The notice is a PAGE-level toast. In embedded mode it is not shown, so a
+		// host that mounts the studio inside its own chrome — a Canvas Box — would
+		// never see the message and every refusal would be silent. The event carries
+		// the text so the host can render it where the user is looking.
+		host.dispatchEvent(new CustomEvent('nui-notice', { bubbles: true, composed: true, detail: { message: text } }));
 	}
 
 	function syncUndoButtons() {

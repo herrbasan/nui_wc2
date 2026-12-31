@@ -496,6 +496,7 @@ class NuiCanvasStudio extends HTMLElement {
 			this.embeddedEditor.destroy();
 			this.embeddedEditor = null;
 		}
+		clearTimeout(this.noticeTimer);
 		this.detach();
 		this.destroyed = true;
 		this.built = false;
@@ -617,6 +618,16 @@ class NuiCanvasStudio extends HTMLElement {
 		stage.append(this.els.scroll, this.els.chrome, this.els.presentHud);
 		body.append(rail, stage);
 
+		// The studio's message surface. The embedded Doc Studio reports refusals
+		// ("cannot be inserted here", "pasted HTML simplified", "N nodes kept as
+		// source text") through its `nui-notice` event, because its own toast is a
+		// page-level element that an embedded studio does not show. Without a home
+		// for those messages, every refusal inside a Box was silent.
+		this.els.notice = doc.createElement('div');
+		this.els.notice.className = 'ncs-notice';
+		this.els.notice.setAttribute('role', 'status');
+		this.els.notice.hidden = true;
+
 		// source editor
 		this.els.source = doc.createElement('div');
 		this.els.source.className = 'ncs-source';
@@ -633,7 +644,7 @@ class NuiCanvasStudio extends HTMLElement {
 		this.els.fileInput.hidden = true;
 		this.els.fileInput.className = 'ncs-file-input';
 
-		root.append(topbar, body, this.els.source, this.els.fileInput);
+		root.append(topbar, body, this.els.source, this.els.notice, this.els.fileInput);
 		this.append(root);
 		this.els.root = root;
 
@@ -810,6 +821,21 @@ class NuiCanvasStudio extends HTMLElement {
 		glyph.setAttribute('name', icon);
 		el.append(glyph);
 		return el;
+	}
+
+	// A message for the whole canvas. The embedded Doc Studio's own toast is a
+	// page-level element it does not show when embedded, so refusals inside a Box
+	// arrive here as `nui-notice` events instead. It auto-dismisses, and a new
+	// message replaces the old one rather than queueing behind it.
+	showNotice(message) {
+		const notice = this.els.notice;
+		if (!notice) return;
+		const text = String(message == null ? '' : message);
+		if (!text) return;
+		notice.textContent = text;
+		notice.hidden = false;
+		clearTimeout(this.noticeTimer);
+		this.noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
 	}
 
 	// ── model helpers ──────────────────────────────────────────────────────
@@ -1638,10 +1664,23 @@ class NuiCanvasStudio extends HTMLElement {
 		let right = -Infinity;
 		let bottom = -Infinity;
 		for (const box of this.selectedBoxes()) {
-			left = Math.min(left, box.box[0]);
-			top = Math.min(top, box.box[1]);
-			right = Math.max(right, box.box[0] + box.box[2]);
-			bottom = Math.max(bottom, box.box[1] + box.box[3]);
+			// A rotated box is drawn as a rotated RECTANGLE, so its visual extent is
+			// the axis-aligned hull of that rectangle — not the unrotated box. The
+			// pill is placed against this, and an unrotated bound would put it on
+			// top of the box's own content.
+			const w = box.box[2];
+			const h = box.box[3];
+			const angle = (box.rotate || 0) * Math.PI / 180;
+			const cos = Math.abs(Math.cos(angle));
+			const sin = Math.abs(Math.sin(angle));
+			const halfW = (w * cos + h * sin) / 2;
+			const halfH = (w * sin + h * cos) / 2;
+			const cx = box.box[0] + w / 2;
+			const cy = box.box[1] + h / 2;
+			left = Math.min(left, cx - halfW);
+			top = Math.min(top, cy - halfH);
+			right = Math.max(right, cx + halfW);
+			bottom = Math.max(bottom, cy + halfH);
 		}
 		if (!Number.isFinite(left)) return null;
 		return {
@@ -2342,6 +2381,11 @@ class NuiCanvasStudio extends HTMLElement {
 			this.renderPill();
 			this.positionChrome();
 		});
+		// The embedded studio's own toast is not shown when embedded, so its refusals
+		// are reported here instead — at the canvas level, where the user is looking.
+		editor.addEventListener('nui-notice', event => {
+			this.showNotice(event.detail && event.detail.message);
+		});
 		editor.focusSurface(event);
 		this.paintSelection();
 	}
@@ -2611,6 +2655,19 @@ class NuiCanvasStudio extends HTMLElement {
 		const box = this.boxById(item.id);
 		if (!box) return;
 		const [sx, sy, sw, sh] = item.start;
+		// The pointer moves on the SCREEN axes; a rotated box's edges lie along its
+		// OWN axes. So the screen delta is projected into the box's local basis
+		// first: for a 90°-rotated box the "east" handle sits at the bottom of the
+		// frame, and dragging it must change the HEIGHT, not the width.
+		//
+		// CSS rotates clockwise, so the local basis is rotated by -θ:
+		//   localX = vx·cos θ + vy·sin θ
+		//   localY = -vx·sin θ + vy·cos θ
+		const angle = (box.rotate || 0) * Math.PI / 180;
+		const cos = Math.cos(angle);
+		const sin = Math.sin(angle);
+		const lx = vx * cos + vy * sin;
+		const ly = -vx * sin + vy * cos;
 		const candidates = this.snapCandidates(new Set([item.id]));
 		const guides = [];
 		let left = sx;
@@ -2619,22 +2676,22 @@ class NuiCanvasStudio extends HTMLElement {
 		let bottom = sy + sh;
 		const isCorner = gesture.dir.length === 2;
 		if (gesture.dir.includes('w')) {
-			const snapped = snapEdge(sx + vx, candidates.xs, disableSnap);
+			const snapped = snapEdge(sx + lx, candidates.xs, disableSnap);
 			left = snapped.value;
 			if (snapped.guide !== null) guides.push({ axis: 'x', value: snapped.guide });
 		}
 		if (gesture.dir.includes('e')) {
-			const snapped = snapEdge(sx + sw + vx, candidates.xs, disableSnap);
+			const snapped = snapEdge(sx + sw + lx, candidates.xs, disableSnap);
 			right = snapped.value;
 			if (snapped.guide !== null) guides.push({ axis: 'x', value: snapped.guide });
 		}
 		if (gesture.dir.includes('n')) {
-			const snapped = snapEdge(sy + vy, candidates.ys, disableSnap);
+			const snapped = snapEdge(sy + ly, candidates.ys, disableSnap);
 			top = snapped.value;
 			if (snapped.guide !== null) guides.push({ axis: 'y', value: snapped.guide });
 		}
 		if (gesture.dir.includes('s')) {
-			const snapped = snapEdge(sy + sh + vy, candidates.ys, disableSnap);
+			const snapped = snapEdge(sy + sh + ly, candidates.ys, disableSnap);
 			bottom = snapped.value;
 			if (snapped.guide !== null) guides.push({ axis: 'y', value: snapped.guide });
 		}
@@ -2642,7 +2699,9 @@ class NuiCanvasStudio extends HTMLElement {
 			const ratio = sw / sh;
 			const nextW = Math.max(MIN_W, right - left);
 			const nextH = Math.max(MIN_H, bottom - top);
-			if (Math.abs(vx) >= Math.abs(vy)) {
+			// The ratio is compared in the box's OWN units: which axis the pointer
+			// moved along is decided by the LOCAL projection, not the screen one.
+			if (Math.abs(lx) >= Math.abs(ly)) {
 				const lockedH = Math.max(MIN_H, Math.round(nextW / ratio));
 				if (gesture.dir.includes('n')) top = bottom - lockedH;
 				else bottom = top + lockedH;

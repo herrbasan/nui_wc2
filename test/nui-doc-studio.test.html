@@ -1639,6 +1639,34 @@ const DESCRIBE_DOC = [
 		return null;
 	});
 
+	checkAsync('a refusal is reported as an nui-notice event, so an embedded host can show it', async () => {
+		const host = mount(DOC);
+		const surface = surfaceOf(host);
+		const seen = [];
+		host.addEventListener('nui-notice', event => seen.push(event.detail && event.detail.message));
+		// The paste handler works on a LIVE selection, so one is placed first.
+		const heading = surface.querySelector('h1') || surface.querySelector('p');
+		if (!heading) return 'the document has no heading to paste into';
+		const range = document.createRange();
+		range.selectNodeContents(heading);
+		range.collapse(false);
+		const selection = window.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+		const dt = new DataTransfer();
+		dt.setData('text/html', '<div style="position:fixed"><span onclick="x()">y</span></div>');
+		heading.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+		await nextFrame();
+		if (!seen.length) return 'the refusal emitted no nui-notice event';
+		if (!/simplified/i.test(seen[0])) return `the event did not carry the refusal: "${seen[0]}"`;
+		// The event is the channel a HOST uses, so it must carry the text — and the
+		// studio still shows its own toast when it is not embedded.
+		const notice = host.querySelector('.nds-notice');
+		if (!notice) return 'the studio has no notice element';
+		if (notice.hidden) return 'the studio did not show its own notice';
+		return null;
+	});
+
 	checkAsync('an empty container is named, one line tall, and a click gives it a paragraph', async () => {
 		const host = mount([
 			'## Containers with nothing',

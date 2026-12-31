@@ -1377,6 +1377,41 @@ nui-canvas-studio {
 	outline: none;
 }
 
+/* ── canvas-level message ───────────────────────────────────────────────── */
+
+/* The embedded Doc Studio's own toast is a page-level element it does not show
+   when embedded, so its refusals are reported here instead. It sits at the
+   canvas level — NOT in a Box corner: the message is about the edit, and the
+   edit is what the user is looking at. Centred at the bottom of the canvas, it
+   clears the rail and reads over any slide content. */
+.ncs-notice {
+	position: absolute;
+	left: 50%;
+	bottom: var(--nui-space-double);
+	z-index: 340;
+	max-width: min(34rem, calc(100% - 2 * var(--nui-space-double)));
+	padding: var(--nui-space-half) var(--nui-space);
+	border: var(--border-thickness) solid var(--border-shade2);
+	border-radius: var(--border-radius3);
+	background-color: var(--surface-pop);
+	color: var(--text-on-pop);
+	box-shadow: 0 2px 6px var(--shadow-color), 0 12px 28px var(--shadow-color);
+	font-size: var(--font-size-small);
+	line-height: 1.5;
+	text-align: center;
+	transform: translateX(-50%);
+	pointer-events: none;
+}
+
+.ncs-notice[hidden] {
+	display: none;
+}
+
+/* The present HUD owns the bottom-right corner during a slideshow. */
+.ncs-root[data-ncs-present] .ncs-notice {
+	display: none;
+}
+
 .ncs-present-hud {
 	position: absolute;
 	right: var(--nui-space);

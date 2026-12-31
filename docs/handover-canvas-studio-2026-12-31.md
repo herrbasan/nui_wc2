@@ -36,8 +36,50 @@ State: `<nui-canvas-studio>` at `#page=experiments/canvas-studio` in `herrbasan/
 ## Open follow-ups for next session
 - ~~**Live visual polish of Table Editor + Media inside small Boxes**~~ — **DONE 2026-12-31.** The Box editing pill now yields to the embedded Table Editor: the doc studio re-dispatches the table's selection as `nui-table-selection-change` on the host element (the table's own `nui-selection-change` stops at the studio surface), and the Canvas Studio hides its pill while a table holds a selection. `Escape` on the table overlay clears the selection and the pill returns.
 - ~~**Inline Media URL / Library UX inside embedded Doc Studio**~~ — **DONE 2026-12-31.** The media placeholder now carries a URL field + `Use URL` (Enter applies), the `Media library` button is rendered ONLY when the host assigns `openMediaLibrary` (no more dead button), and failures are reported in place in `.nds-media-empty-error` — the studio's page-level notice is `display: none` in embedded mode, so the previous "no media library is wired" message was completely silent. A pasted URL must be absolute (`http`/`https`/`data`); a relative path is refused rather than resolved against the page.
-- **Rotated-box resize & drag math:** drag/resize handles currently operate in unrotated screen deltas; if rotated boxes are resized heavily, project pointer deltas into the box's local rotated basis (`cos(-θ)` / `sin(-θ)`).
+- ~~**Rotated-box resize & drag math**~~ — **DONE 2026-12-31 (session 3).** Two separate defects, both measured before fixing:
+  - **Resize was lost entirely on a rotated box.** The pointer moves on the SCREEN axes; a rotated box's edges lie along its OWN axes. The screen delta is now projected into the box's local basis first (`localX = vx·cos θ + vy·sin θ`, `localY = −vx·sin θ + vy·cos θ` — the inverse of CSS's clockwise rotation). Before the fix, dragging the east handle of a 90°-rotated box changed nothing at all: the frame stayed 194×374.
+  - **The editing pill landed on the rotated box's own content.** `selectionBounds()` used the unrotated `box.box`, so the pill was placed against a rectangle the user could not see. It now uses the axis-aligned hull of the ROTATED rectangle (`halfW = (w·|cos| + h·|sin|)/2`, `halfH = (w·|sin| + h·|cos|)/2`).
+  - **Move needed no change** — the rotation is about the box's own centre, so translating the local origin by a screen delta translates the visual centre identically. Measured: a 90°-rotated box dragged 100px right moved exactly 100px right.
 - **Flow ↔ Canvas bridge (optional):** decide whether `<nui-doc-studio>` also gets a view switcher or if nWorkspace hosts both as separate file/view modes over the same `.md` file.
+
+## Session 3 — 2026-12-31 (the silent-failure class, and rotation)
+
+Found by looking for usage patterns rather than reading notes. Both are real defects,
+each with a test that fails without the fix.
+
+### 1. Every refusal inside a Canvas Box was silent
+
+The doc studio's only message channel is `.nds-notice`, a PAGE-level toast. In embedded
+mode it is `display: none` — so every refusal and every warning it produced vanished:
+"cannot be inserted at the current selection", "Pasted HTML simplified to Markdown",
+"Saved with N unsupported nodes kept as source text", "Unsafe URL scheme rejected".
+A user pasting rich HTML into a Box got a silently degraded paste and no word about it.
+
+The fix is two-sided, because a component must not need a host to be legible:
+- The studio now dispatches **`nui-notice`** on the host element (`detail.message`), so
+  a host can render the message where the user is looking. The standalone studio keeps
+  its own toast AND emits the event.
+- The **Canvas Studio owns a canvas-level notice** (`.ncs-notice`), centred at the
+  bottom of the canvas — clear of the rail, legible over any slide, and not buried in a
+  Box corner. It auto-dismisses after 5s.
+
+### 2. Rotation: resize was lost, and the pill sat on the content
+
+See the follow-up list above.
+
+### Gotchas learned in session 3
+- **A `display: none` notice is a silent failure, not a cosmetic one.** The embedded
+  studio's toast was hidden by TWO rules (`nui-doc-studio[mode="embedded"] .nds-notice`
+  and `.ncs-embedded-doc .nds-notice`); a fix in one place would have left the other.
+- **The paste handler needs a LIVE selection.** A synthetic `ClipboardEvent` with no
+  `window.getSelection()` range is ignored — the test must place a range first.
+- **The Playground CACHES pages**, so a mutation from one test run survives a hash
+  navigation. A "the document already contains my edit" reading is usually the previous
+  test's leftover, not persistence. Reload with a cache-busting query to be sure.
+- **Rotation is about the box's own centre**, so translating the local origin by a
+  screen delta moves the visual centre by the same delta — MOVE needs no projection,
+  only RESIZE does.
+
 
 ## Session 2 — 2026-12-31 (follow-up items 1 and 2)
 
