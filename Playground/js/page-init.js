@@ -4355,13 +4355,40 @@ Approve the **platform investment** for FY2027.
 ![Roadmap milestones](${ROADMAP_STRIP})
 <!-- mb:/block -->
 `,
-			blank: '---\ntitle: Untitled Deck\nsurface: 16:9 landscape\n---\n\n<!-- mb:section data:surface="16:9 landscape" -->\n'
+			blank: '---\ntitle: Untitled Deck\nsurface: 16:9 landscape\n---\n\n<!-- mb:section data:surface="16:9 landscape" -->\n',
+			// A deck whose blocks hold directives they cannot carry. A block holds
+			// ordinary Markdown only (MD-Blocks §4.4), so the columns below are
+			// flattened — and the Canvas REPORTS that, because §1.1 invariant 5
+			// requires a degradation to never disappear silently. Without the
+			// report, this document loads as if nothing were lost.
+			degraded: `---
+title: "Degraded Deck"
+surface: 16:9 landscape
+---
+
+<!-- mb:section data:surface="16:9 landscape" -->
+
+<!-- mb:block data:box=[96,88,900,120] data:z=2 data:fill=none data:pad=none -->
+### A deck that lost structure
+<!-- mb:/block -->
+
+<!-- mb:block data:box=[96,260,880,420] data:z=2 data:fill=card data:radius=md data:pad=md -->
+<!-- mb:columns weights=[2,1] -->
+<!-- mb:col -->
+The columns directive lives inside a block, and a block holds Markdown only — so this column is flattened into plain text.
+
+<!-- mb:col -->
+The Canvas cannot carry it, and says so.
+<!-- mb:/columns -->
+<!-- mb:/block -->
+`
 		};
 
 		const SAMPLE_LABELS = {
 			deck: '3-Slide Presentation',
 			a4: 'Executive Brief',
-			blank: 'Blank Slide'
+			blank: 'Blank Slide',
+			degraded: 'Degraded Deck'
 		};
 
 		function renderMarkdown() {
