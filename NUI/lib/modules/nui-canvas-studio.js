@@ -21,7 +21,7 @@ import {
 	restoreSelection,
 	saveSelection
 } from './nui-doc-inline.js';
-import { markdownToHtml, markdownPresetClasses } from '../../markdown.js';
+import { markdownToHtml, markdownPresetClasses, serializeYaml } from '../../markdown.js';
 import '../../md-blocks.js';
 import './nui-doc-studio.js';
 
@@ -432,7 +432,7 @@ function snapAxis(raw, size, candidates, disableSnap) {
 class NuiCanvasStudio extends HTMLElement {
 	constructor() {
 		super();
-		this.state = { title: DEFAULT_TITLE, surface: DEFAULT_SURFACE, nextId: 1, pages: [{ surface: DEFAULT_SURFACE, boxes: [] }] };
+		this.state = { title: DEFAULT_TITLE, surface: DEFAULT_SURFACE, meta: null, nextId: 1, pages: [{ surface: DEFAULT_SURFACE, boxes: [] }] };
 		this.activePage = 0;
 		this.zoom = 'fit';
 		this.scale = 1;
@@ -974,6 +974,14 @@ class NuiCanvasStudio extends HTMLElement {
 		const frontmatter = doc.frontmatter && doc.frontmatter.data ? doc.frontmatter.data : {};
 		const title = frontmatter.title == null ? DEFAULT_TITLE : String(frontmatter.title);
 		const docSurface = normalizeSurfaceKey(frontmatter.surface) || DEFAULT_SURFACE;
+		// The Canvas manages `title` and `surface`; every OTHER frontmatter key
+		// belongs to the document and is carried through untouched. A deck's
+		// author, date, tags and custom metadata were destroyed on every save.
+		const meta = {};
+		for (const [key, value] of Object.entries(frontmatter)) {
+			if (key === 'title' || key === 'surface') continue;
+			meta[key] = value;
+		}
 
 		const pages = [];
 		let nextId = 1;
@@ -1004,7 +1012,7 @@ class NuiCanvasStudio extends HTMLElement {
 		if (!pages.length) pages.push({ surface: docSurface, boxes: [] });
 
 		const before = cloneState(this.state);
-		this.state = { title, surface: docSurface, nextId, pages };
+		this.state = { title, surface: docSurface, meta, nextId, pages };
 		this.activePage = 0;
 		this.selection.clear();
 		this.editingId = null;
@@ -1019,7 +1027,22 @@ class NuiCanvasStudio extends HTMLElement {
 	}
 
 	serialize() {
-		const lines = ['---', `title: ${JSON.stringify(String(this.state.title || DEFAULT_TITLE))}`, `surface: ${surfaceToken(this.state.surface)}`, '---', ''];
+		// `title` and `surface` are the Canvas' own; every other frontmatter key is
+		// carried through verbatim, so a deck's author, date, tags and custom
+		// metadata survive a load -> save round trip.
+		// The title keeps its quoted form: a title may hold a colon, and a saved
+		// deck's bytes should not shift because the Canvas touched them.
+		const lines = ['---', `title: ${JSON.stringify(String(this.state.title || DEFAULT_TITLE))}`, `surface: ${surfaceToken(this.state.surface)}`];
+		const meta = this.state.meta;
+		if (meta && Object.keys(meta).length) {
+			const extra = {};
+			for (const [key, value] of Object.entries(meta)) {
+				if (key === 'title' || key === 'surface') continue;
+				extra[key] = value;
+			}
+			if (Object.keys(extra).length) lines.push(serializeYaml(extra));
+		}
+		lines.push('---', '');
 		this.state.pages.forEach((page, index) => {
 			if (index > 0) {
 				lines.push('---', '');

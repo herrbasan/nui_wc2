@@ -1089,6 +1089,41 @@ const ROUNDTRIP_DOC = [
 		return null;
 	});
 
+	check('a loaded deck keeps every frontmatter key the Canvas does not manage', () => {
+		// The Canvas manages `title` and `surface`. Every OTHER frontmatter key
+		// belongs to the document: a deck's author, date, tags and custom metadata
+		// were destroyed on every save.
+		const source = [
+			'---',
+			'title: "Rich"',
+			'surface: 16:9 landscape',
+			'author: Someone',
+			'date: 2026-12-31',
+			'tags: [a, b]',
+			'nested:',
+			'  key: value',
+			'---',
+			'',
+			'<!-- mb:section data:surface="16:9 landscape" -->',
+			'',
+			'<!-- mb:block data:box=[100,100,600,300] -->',
+			'### Box',
+			'<!-- mb:/block -->',
+			''
+		].join('\n');
+		const host = mount(source);
+		const out = host.serialize();
+		for (const key of ['author: Someone', 'date: 2026-12-31', 'tags:', 'nested:', 'key: value']) {
+			if (!out.includes(key)) return `the frontmatter key "${key}" was lost on save`;
+		}
+		if (!out.includes('title:')) return 'the title was lost';
+		if (!out.includes('surface:')) return 'the surface was lost';
+		// And the round trip must be stable.
+		host.load(out, { resetHistory: true });
+		if (host.serialize() !== out) return 'save -> load -> save is not stable';
+		return null;
+	});
+
 	check('a Box renders its block preset, not plain Markdown', () => {
 		// A Box renders the block's CONTENT, so the preset has to be applied to the
 		// Box element or the canvas shows plain Markdown for a document that says

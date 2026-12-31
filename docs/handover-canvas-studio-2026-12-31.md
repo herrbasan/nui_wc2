@@ -124,6 +124,33 @@ canvas-specific.
 - **`getPageCount()` counts PAGES, not boxes** — a test that checks it after `addBox()`
   is checking the wrong thing.
 
+## Session 5 — 2026-12-31 (the frontmatter was destroyed on every save)
+
+The same question as session 4, asked of the frontmatter: *what happens to a deck's
+`author`, `date` and `tags` when the Canvas saves it?* They were destroyed.
+
+The Canvas manages `title` and `surface` and rebuilt the frontmatter from scratch with
+just those two. Every other key was dropped. The Doc Studio preserves the lot.
+
+The fix: the extra frontmatter is carried on the model (`state.meta`) and written back
+through the shared `serializeYaml()` — nested maps and sequences included. The title
+keeps its quoted form, because a title may hold a colon and a saved deck's bytes should
+not shift because the Canvas touched them.
+
+## Where the "half implemented" gaps actually were
+
+All five sessions' defects were the same SHAPE, and that shape is the useful finding:
+**a component that re-implements part of the MD-Blocks contract keeps only the part it
+understands, and drops the rest without a word.** The Canvas Studio re-implemented the
+block wrapper (losing the preset), the frontmatter (losing every key but two), and the
+screen-space geometry (losing rotation). The Doc Studio, which owns those contracts
+properly, had none of them.
+
+The class of usage pattern that was unsupported: **import an existing deck, change
+something, save it back.** A document author does that on the first day. Every deck
+that went through the Canvas came out degraded — and degraded silently, because the
+Canvas had no way to say so.
+
 
 ## Session 2 — 2026-12-31 (follow-up items 1 and 2)
 
